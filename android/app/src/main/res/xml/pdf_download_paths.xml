@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-path name="fsm_downloads" path="Download/EchElBeeFSM/" />
+    <files-path name="internal_fsm_downloads" path="EchElBeeFSM/" />
+    <cache-path name="fsm_app_updates" path="apk-updates/" />
+</paths>

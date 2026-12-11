@@ -1,0 +1,8 @@
+{
+  "projectId": "ech-el-bee-fsm",
+  "serviceAccountFile": "./service-account.json",
+  "mailSecret": "your-random-secret-with-at-least-32-characters",
+  "port": 3000,
+  "publicBase": "https://echelbee.in/fsm-api",
+  "mailEndpoint": "https://echelbee.in/fsm-portal/api/support-alert.php"
+}

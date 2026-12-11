@@ -1,0 +1,187 @@
+"use strict";
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const { initializeApp, cert } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
+const { getFirestore } = require("firebase-admin/firestore");
+const { createSessionService, ApiError } = require("./sessions");
+const { createMonitoringService } = require("./monitoring");
+const { createWorker } = require("./worker");
+
+function createHttpServer({ authApi, sessions, worker }) {
+  const buckets = new Map();
+  const statuses = {
+    "invalid-argument": 400,
+    unauthenticated: 401,
+    "permission-denied": 403,
+    "not-found": 404,
+    "already-exists": 409,
+    "resource-exhausted": 429,
+    unavailable: 503,
+  };
+  return http.createServer(async (req, res) => {
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    const origin = req.headers.origin;
+    if (
+      origin &&
+      ![
+        "https://echelbee.in",
+        "https://www.echelbee.in",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+      ].includes(origin)
+    ) {
+      res.writeHead(403);
+      return res.end(
+        JSON.stringify({
+          error: {
+            code: "permission-denied",
+            message: "Origin is not allowed.",
+          },
+        }),
+      );
+    }
+    if (origin) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    }
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Authorization, Content-Type",
+    );
+    res.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      return res.end();
+    }
+    const name = new URL(req.url, "http://localhost").pathname
+      .split("/")
+      .filter(Boolean)
+      .pop();
+    if (req.method === "GET" && name === "health")
+      return res.end(
+        JSON.stringify({ build: 60, version: "1.1.44", ...worker.status() }),
+      );
+    if (req.method !== "POST" || !Object.hasOwn(sessions, name)) {
+      res.writeHead(404);
+      return res.end(
+        JSON.stringify({
+          error: { code: "not-found", message: "Endpoint unavailable." },
+        }),
+      );
+    }
+    try {
+      const authorization = req.headers.authorization;
+      if (
+        typeof authorization !== "string" ||
+        !authorization.startsWith("Bearer ") ||
+        authorization.length > 8192
+      )
+        throw new ApiError("unauthenticated", "Sign in again.");
+      const token = await authApi.verifyIdToken(authorization.slice(7), true);
+      const now = Date.now(),
+        key = token.uid + ":" + name;
+      const bucket = buckets.get(key);
+      if (!bucket || now - bucket.start >= 60000)
+        buckets.set(key, { start: now, count: 1 });
+      else if (++bucket.count > 30)
+        throw new ApiError("resource-exhausted", "Wait a minute and retry.");
+      if (buckets.size > 10000)
+        for (const [key, value] of buckets)
+          if (now - value.start > 60000) buckets.delete(key);
+      let body = "";
+      for await (const chunk of req) {
+        body += chunk;
+        if (Buffer.byteLength(body) > 16384)
+          throw new ApiError("invalid-argument", "Request is too large.");
+      }
+      let data;
+      try {
+        data = JSON.parse(body);
+      } catch {
+        throw new ApiError("invalid-argument", "Invalid request.");
+      }
+      const result = await sessions[name]({
+        auth: { uid: token.uid, token },
+        data,
+      });
+      res.end(JSON.stringify({ data: result }));
+    } catch (error) {
+      const code =
+        typeof error.code === "string" && error.code.startsWith("auth/")
+          ? "unauthenticated"
+          : Object.hasOwn(statuses, error.code)
+            ? error.code
+            : "internal";
+      res.writeHead(statuses[code] || 500);
+      res.end(
+        JSON.stringify({
+          error: {
+            code,
+            message:
+              code === "internal"
+                ? "The server could not finish this action."
+                : error.message,
+          },
+        }),
+      );
+      if (code === "internal")
+        console.error("Backend request failed", error.code || error.name);
+    }
+  });
+}
+async function main() {
+  const configPath =
+    process.env.FSM_RUNTIME_CONFIG ||
+    path.join(__dirname, "private/runtime.json");
+  const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  if (
+    config.projectId !== "ech-el-bee-fsm" ||
+    typeof config.mailSecret !== "string" ||
+    config.mailSecret.length < 32
+  )
+    throw Error("Invalid private backend configuration");
+  const credentials = JSON.parse(
+    fs.readFileSync(
+      path.resolve(path.dirname(configPath), config.serviceAccountFile),
+      "utf8",
+    ),
+  );
+  if (credentials.project_id !== config.projectId)
+    throw Error("Credential project mismatch");
+  const app = initializeApp({
+    credential: cert(credentials),
+    projectId: config.projectId,
+  });
+  const db = getFirestore(app),
+    authApi = getAuth(app);
+  let monitoring;
+  const worker = createWorker({ db, monitoring: () => monitoring });
+  monitoring = createMonitoringService({
+    db,
+    schedule: worker.schedule,
+    config,
+  });
+  const sessions = createSessionService({ db, authApi });
+  const server = createHttpServer({ authApi, sessions, worker });
+  const port = Number(process.env.PORT || config.port || 3000);
+  server.listen(port, "0.0.0.0", () =>
+    console.log("FSM backend build 60 listening on port " + port),
+  );
+  await worker.start();
+  const stop = () => {
+    worker.stop();
+    server.close(() => process.exit(0));
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+}
+if (require.main === module)
+  main().catch((error) => {
+    console.error("Backend startup failed", error.code || error.name);
+    process.exit(1);
+  });
+module.exports = { createHttpServer };
