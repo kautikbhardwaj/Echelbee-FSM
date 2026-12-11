@@ -45,7 +45,7 @@ The configuration must name the expected repository and branch. It is intentiona
 
 ## Validation
 
-Eleven local tests exercise Git commit/push against disposable bare repositories, deletion backups, secret blocking, manual-index preservation, remote-divergence protection, mirrored updates/deletes, conflicting edits, unavailable folders and path-boundary checks.
+Twelve local tests exercise Git commit/push against disposable bare repositories, deletion backups, offline retry, secret blocking, manual-index preservation, remote-divergence protection, mirrored updates/deletes, conflicting edits, unavailable folders and path-boundary checks.
 
 ```powershell
 python -m unittest discover -s scripts/tests -v

@@ -121,6 +121,25 @@ class GitIntegrationTests(unittest.TestCase):
             sync.sync_once(self.repo, self.config)
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "manual.txt")
 
+    def test_offline_push_retries_without_losing_local_commit(self):
+        (self.repo / "main.txt").write_text("first")
+        sync.sync_once(self.repo, self.config)
+        offline = self.base / "offline-origin.git"
+        self.assertTrue(self.remote.resolve().is_relative_to(self.base.resolve()))
+        self.assertTrue(offline.resolve().is_relative_to(self.base.resolve()))
+        self.remote.rename(offline)
+        try:
+            (self.repo / "main.txt").write_text("saved while offline")
+            with self.assertRaisesRegex(sync.SyncError, "push failed"):
+                sync.sync_once(self.repo, self.config)
+            local_head = self.git("rev-parse", "HEAD")
+        finally:
+            offline.rename(self.remote)
+        result = sync.sync_once(self.repo, self.config)
+        self.assertFalse(result["committedChanges"])
+        self.assertEqual(result["head"], local_head)
+        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/main").split()[0], local_head)
+
     def test_embedded_secret_blocks_commit(self):
         (self.repo / "credentials.txt").write_bytes(b"client_secret = '" + b"sensitive-value" + b"'")
         with self.assertRaisesRegex(sync.SyncError, "safety check"):
