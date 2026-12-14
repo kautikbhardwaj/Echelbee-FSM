@@ -69,7 +69,9 @@ Future<Map<String, dynamic>> callFsmBackend(
     response = await http
         .post(
           !kReleaseMode && const bool.fromEnvironment('FSM_TEST_ENV')
-              ? Uri.parse('http://${kIsWeb ? '127.0.0.1' : '10.0.2.2'}:3001/fsm-api/$action')
+              ? Uri.parse(
+                  'http://${kIsWeb ? '127.0.0.1' : '10.0.2.2'}:3001/fsm-api/$action',
+                )
               : Uri.https('echelbee.in', '/fsm-api/$action'),
           headers: {
             'Authorization': 'Bearer $token',

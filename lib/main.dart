@@ -217,7 +217,8 @@ Future<void> _initializeFirebase() async {
     await FirebaseAuth.instance.useAuthEmulator(host, 9099);
     FirebaseFirestore.instance.useFirestoreEmulator(host, 8080);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      await const MethodChannel('in.echelbee.fsm/counterCapture').invokeMethod('configureTestEnvironment');
+      await const MethodChannel('in.echelbee.fsm/counterCapture')
+          .invokeMethod('configureTestEnvironment');
     }
   }
   final savedTheme = await _secureStorage.read(key: 'portal_theme');
