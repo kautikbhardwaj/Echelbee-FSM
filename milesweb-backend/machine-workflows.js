@@ -19,12 +19,16 @@ function createMachineWorkflows(c) {
     const sentinel = await db.doc('machineIdentities/' + digest([brand, serial])).get();
     if (sentinel.exists) return sentinel.get('machineId');
     // Read legacy IDs without replacing them: old report links and QR codes stay valid.
-    const matches = await db.collection('machines').where('serialKey', '==', serial).get();
+    const matches = await db.collection('machines').where('serialKey', 'in', [...new Set([serial, serial.toLowerCase()])]).get();
     const same = matches.docs.filter(d => !d.get('isDeleted') && brandKey(d.get('brand') || d.get('manufacturer')) === brand);
     if (same.length > 1) fail('failed-precondition', 'Several legacy records match this identity. An administrator must merge them first.');
     return same[0]?.id || null;
   }
   async function upsert(who, input, { source = 'manual', sourceId = null } = {}) {
+    if (input.id) {
+      const existing = await canRead(who, input.id);
+      input = { ...existing.data(), ...input };
+    }
     const serial = serialKey(input.serialNumber), brand = brandKey(input.brand || input.manufacturer);
     const matchingId = await identityMatch(brand, serial);
     if (input.id && matchingId && input.id !== matchingId) fail('already-exists', 'This manufacturer and serial number already belongs to another machine.');
@@ -175,8 +179,8 @@ function createMachineWorkflows(c) {
     const values = work.reportData.templateValues || {}, reporter = work.reportData.submittedBy || work.updatedBy || work.createdBy;
     const username = work.reportData.engineerName || work.engineerName || 'system';
     const owner = { uid: typeof reporter === 'string' ? reporter : 'system', username, role: 'admin' };
-    const serialNumber = work.machineSerialNumber || values.machineSerialNumber || values.serialNumber || values.serial || values['Machine Serial Number'] || '';
-    const model = work.machineModel || values.machineModel || values.model || values['Machine Model'] || '';
+    const serialNumber = work.machineSerialNumber || values.MachineSerialNumber || values.SerialNumber || values.machineSerialNumber || values.serialNumber || values.serial || values['Machine Serial Number'] || '';
+    const model = work.machineModel || values.MachineModel || values.Model || values.machineModel || values.model || values['Machine Model'] || '';
     if (!serialNumber && !model && !work.machineId) return;
     const marker = digest([event.params.id, work.reportData]);
     const prior = await db.doc('machineSourceEvents/' + marker).get(); if (prior.exists) return;
@@ -188,7 +192,7 @@ function createMachineWorkflows(c) {
       const entry = { workOrderId: event.params.id, serviceCallNumber: work.serviceCallNumber || work.callNumber || '', type: work.type || 'service_call', status: work.status, reportData: work.reportData, engineerName: username, engineerUsername: username, parts: work.reportData.parts || values.parts || [], remarks: work.reportData.remarks || work.scope || '', performedAt: work.completedAt || stamp(), createdAt: stamp() };
       tx.set(machine.collection('serviceHistory').doc(event.params.id), entry, { merge: true });
       tx.create(machine.collection('timeline').doc(marker), { ...entry, type: 'report_updated', source: 'serviceCalls', actorUsername: username });
-      tx.set(machine, { historyReaderUids: [...new Set([...(m.get('historyReaderUids') || []), ...(work.assignedEngineerIds || work.assignedToUids || [])])], lastServiceAt: work.completedAt || stamp(), updatedAt: stamp() }, { merge: true });
+      tx.set(machine, { historyReaderUids: [...new Set([...(m.get('historyReaderUids') || []), ...(work.assignedEngineerUids || [])])], lastServiceAt: work.completedAt || stamp(), updatedAt: stamp() }, { merge: true });
       tx.create(prior.ref, { machineId, workOrderId: event.params.id, createdAt: stamp() });
       tx.set(event.data.after.ref, { machineId }, { merge: true });
     });

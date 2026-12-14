@@ -5,7 +5,7 @@ const text = value => typeof value === 'string' ? value.trim() : '';
 const millis = value => value?.toMillis?.() ?? (typeof value === 'string' ? Date.parse(value) : typeof value === 'number' ? value : NaN);
 const dayKey = value => new Date(millis(value) + IST).toISOString().slice(0, 10);
 const monthKey = value => dayKey(value).slice(0, 7);
-const digest = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
+const digest = value => createHash('sha256').update(typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(value)).digest('hex');
 const round = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 const serialKey = value => text(value).toUpperCase().replace(/[\s\u200b]/g, '');
 function brandKey(value) {
@@ -61,6 +61,45 @@ function monthDays(period) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw Error('Invalid payroll month');
   const count = new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5)), 0)).getUTCDate();
   return Array.from({ length: count }, (_, i) => period + '-' + String(i + 1).padStart(2, '0'));
+}
+function leaveBalances({ joining, through, period, leaves, penalties, holidays, settings }) {
+  const joined = new Date(joining + 'T00:00:00Z'), end = new Date(through + 'T00:00:00Z');
+  const start = new Date(period + '-01T00:00:00Z'), previous = new Date(start.getTime() - 86400000);
+  const key = d => d.toISOString().slice(0, 10);
+  const completed = d => Math.max(0, Math.min(1200, (d.getUTCFullYear() - joined.getUTCFullYear()) * 12 + d.getUTCMonth() - joined.getUTCMonth() - (d.getUTCDate() < joined.getUTCDate() ? 1 : 0)));
+  function taken(type, first, last) {
+    const portions = new Map();
+    for (const leave of leaves.filter(l => l.status === 'approved' && l.leaveType === type)) {
+      const from = new Date(Math.max(first.getTime(), Date.parse(leave.startDate + 'T00:00:00Z'))), until = Math.min(last.getTime(), Date.parse(leave.endDate + 'T00:00:00Z'));
+      for (let at = from.getTime(); at <= until; at += 86400000) {
+        const date = new Date(at), day = key(date); if (date.getUTCDay() === 0 || holidays.has(day)) continue;
+        const set = portions.get(day) || new Set();
+        const half = ['first_half', 'second_half'].includes(leave.leavePortion) ? [leave.leavePortion] : leave.leavePortion === 'half' || leave.halfDay === true ? ['first_half'] : ['first_half', 'second_half'];
+        half.forEach(p => set.add(p)); portions.set(day, set);
+      }
+    }
+    return [...portions.values()].reduce((s, set) => s + set.size / 2, 0);
+  }
+  return ['Casual Leave', 'Sick Leave'].map(name => {
+    const monthly = Number(settings.monthlyLeaveAccrual?.[name] ?? (name === 'Casual Leave' ? 13 / 12 : 7 / 12));
+    const annual = Number(settings.annualLeaveEntitlements?.[name] || 0);
+    const rate = annual > 0 ? annual / 12 : monthly;
+    const relevantPenalties = penalties.filter(p => (p.leaveType || 'Casual Leave') === name);
+    function balanceThrough(date) {
+      if (date < joined) return 0;
+      let balance = 0;
+      for (let year = joined.getUTCFullYear(); year <= date.getUTCFullYear(); year++) {
+        const cap = settings.leaveCarryForwardCaps?.[name]; if (year > joined.getUTCFullYear() && Number.isFinite(cap)) balance = Math.min(balance, cap);
+        const from = new Date(Math.max(joined.getTime(), Date.UTC(year, 0, 1))), last = new Date(Math.min(date.getTime(), Date.UTC(year, 11, 31)));
+        balance += rate * Math.max(0, completed(last) - completed(new Date(from.getTime() - 86400000)));
+        balance -= taken(name, from, last);
+        balance -= relevantPenalties.filter(p => p.period?.startsWith(year + '-') && p.period <= key(last).slice(0, 7)).reduce((s, p) => s + Number(p.penaltyDays || 0), 0);
+      }
+      return balance;
+    }
+    const opening = balanceThrough(previous), due = Math.max(0, completed(end) - completed(previous)) * rate, used = taken(name, start, end), latePenaltyDays = relevantPenalties.filter(p => p.period === period).reduce((s, p) => s + Number(p.penaltyDays || 0), 0), closing = balanceThrough(end);
+    return { name, opening: round(opening), due: round(due), taken: used + latePenaltyDays, adjustment: round(closing - (opening + due - used - latePenaltyDays)), latePenaltyDays, latePenaltyUnpaidDays: Math.max(0, latePenaltyDays - Math.max(0, opening + due - used)), unpaid: 0, closing: round(closing) };
+  });
 }
 function payrollCalculation({ salary, snapshot, adjustments = [] }) {
   const policy = attendancePolicy(snapshot.policy || {});
@@ -166,4 +205,4 @@ function counterAnomalies(previous, next, { maximumIncrease = 100000, newEpoch =
   if (Object.keys(next).length && Object.entries(next).every(([key, value]) => previous[key] === value)) result.push('duplicate_reading');
   return result;
 }
-module.exports = { IST, text, millis, dayKey, monthKey, digest, round, serialKey, brandKey, attendancePolicy, policyForDate, classifyPunches, monthDays, payrollCalculation, parseCounterText, counterAnomalies };
+module.exports = { IST, text, millis, dayKey, monthKey, digest, round, serialKey, brandKey, attendancePolicy, policyForDate, classifyPunches, monthDays, leaveBalances, payrollCalculation, parseCounterText, counterAnomalies };
