@@ -1223,7 +1223,13 @@ class _AdminShellState extends State<AdminShell> {
                         onSignOut: () => FirebaseAuth.instance.signOut(),
                       ),
                       Expanded(
-                        child: IndexedStack(index: _index, children: pages),
+                        child: IndexedStack(
+                          index: _index,
+                          children: [
+                            for (final (index, page) in pages.indexed)
+                              HeroMode(enabled: index == _index, child: page),
+                          ],
+                        ),
                       ),
                       if (!wide)
                         NavigationBar(
@@ -3663,7 +3669,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         onSignOut: _signOut,
                       ),
                       Expanded(
-                        child: IndexedStack(index: _index, children: pages),
+                        child: IndexedStack(
+                          index: _index,
+                          children: [
+                            for (final (index, page) in pages.indexed)
+                              HeroMode(enabled: index == _index, child: page),
+                          ],
+                        ),
                       ),
                       if (!wide)
                         NavigationBar(
