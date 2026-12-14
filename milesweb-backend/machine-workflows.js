@@ -43,7 +43,8 @@ function createMachineWorkflows(c) {
       const changes = {};
       for (const key of fields) if (typeof input[key] === 'string') changes[key] = clean(input[key], key === 'remarks' || key === 'siteAddress' ? 2000 : 200);
       const incoming = { ...changes, brand, manufacturer: brand, serialNumber: clean(input.serialNumber), serialKey: serial };
-      const conflicts = Object.entries(incoming).filter(([key, value]) => before.verificationStatus === 'verified' && before[key] && value && before[key] !== value);
+      const protectedFields = ['brand','serialKey','model','customerId','customerName','organizationName','siteAddress'];
+      const conflicts = Object.entries(incoming).filter(([key, value]) => protectedFields.includes(key) && before[key] && value && before[key] !== value && !(key === 'brand' && before[key] === 'UNIDENTIFIED'));
       const adminVerifiedEdit = who.role === 'admin' && input.confirmVerifiedChange === true;
       if (conflicts.length && !adminVerifiedEdit) {
         const review = db.collection('machineReviewQueue').doc(digest([ref.id, source, sourceId || incoming]));
@@ -179,7 +180,8 @@ function createMachineWorkflows(c) {
   };
   async function indexWorkOrder(event) {
     const work = event.data.after.data();
-    if (!work || work.isDeleted || !work.reportData) return;
+    if (!work || work.isDeleted) return;
+    work.reportData ||= {};
     const values = work.reportData.templateValues || {}, reporter = work.reportData.submittedBy || work.updatedBy || work.createdBy;
     const username = work.reportData.engineerName || work.engineerName || 'system';
     const owner = { uid: typeof reporter === 'string' ? reporter : 'system', username, role: 'admin' };

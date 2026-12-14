@@ -10,6 +10,7 @@ const { createMonitoringService } = require("./monitoring");
 const { createWorkflowContext } = require('./workflow-common');
 const { createAttendanceWorkflows } = require('./attendance-workflows');
 const { createMachineWorkflows } = require('./machine-workflows');
+const { createWorkflowEvents } = require('./workflow-events');
 const { createWorkflowNotifications } = require('./workflow-notifications');
 const { createWorker } = require("./worker");
 
@@ -168,8 +169,9 @@ async function main() {
   const attendance = createAttendanceWorkflows(context);
   const machines = createMachineWorkflows(context);
   const notifications = createWorkflowNotifications(context);
+  const events = createWorkflowEvents(context, { attendance, machines });
   let monitoring;
-  const worker = createWorker({ db, monitoring: () => monitoring, attendance, machines, notifications });
+  const worker = createWorker({ db, monitoring: () => monitoring, attendance, machines, notifications, events });
   monitoring = createMonitoringService({
     db,
     schedule: worker.schedule,
@@ -182,7 +184,9 @@ async function main() {
     console.log("FSM backend build 61 listening on port " + port),
   );
   await worker.start();
+  events.start();
   const stop = () => {
+    events.stop();
     worker.stop();
     server.close(() => process.exit(0));
   };

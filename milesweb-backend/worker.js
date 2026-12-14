@@ -2,7 +2,7 @@
 const { createHash } = require("node:crypto");
 const { FieldValue, Timestamp } = require("firebase-admin/firestore");
 
-function createWorker({ db, monitoring, attendance, machines, notifications, log = console.error }) {
+function createWorker({ db, monitoring, attendance, machines, notifications, events, log = console.error }) {
   const timers = new Map(),
     unsubscribers = [],
     ready = new Set(),
@@ -271,7 +271,8 @@ function createWorker({ db, monitoring, attendance, machines, notifications, log
         service.resetConnectivityFailures,
       ),
       watchEvents('attendance', 'createdAt', async event => { await service.saveAttendanceLocation(event); if (attendance) await attendance.recordAttendanceEvent(event); }),
-      ...(machines ? [watchEvents('serviceCalls', 'updatedAt', machines.indexWorkOrder)] : []),
+      ...(machines ? [watchEvents('serviceCalls', 'updatedAt', events ? events.workOrder : machines.indexWorkOrder)] : []),
+      ...(events ? [watchEvents('leaveRequests','updatedAt',events.leave)] : []),
     ]);
   }
   function stop() {
@@ -284,7 +285,7 @@ function createWorker({ db, monitoring, attendance, machines, notifications, log
     schedule,
     start,
     stop,
-    status: () => ({ ready: ready.size === 8 + (machines ? 1 : 0) + (notifications ? 1 : 0), streams: [...ready] }),
+    status: () => ({ ready: ready.size === 8 + (machines ? 1 : 0) + (notifications ? 1 : 0) + (events ? 1 : 0), streams: [...ready] }),
   };
 }
 module.exports = { createWorker };
