@@ -1128,7 +1128,7 @@ class EmployeeLocationService : Service() {
             "devicePlatform" to "android",
             "deviceModel" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
             "deviceIdentifier" to employeeDeviceId,
-            "networkStatus" to if (isNetworkAvailable()) "online" else "offline",
+            "networkStatus" to networkStatusLabel(),
             "locationServicesEnabled" to isDeviceLocationEnabled(),
             "trackingStatus" to "active",
             "syncStatus" to "pending",
@@ -1370,12 +1370,24 @@ class EmployeeLocationService : Service() {
             val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             val network = manager.activeNetwork ?: return false
             val capabilities = manager.getNetworkCapabilities(network) ?: return false
-            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            // Android's validation probe can be blocked while Firebase is
+            // reachable. The server acknowledgement decides upload success.
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         } catch (_: Exception) {
             false
         }
     }
+
+    private fun networkStatusLabel(): String = try {
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val capabilities = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+        when {
+            capabilities == null -> "offline"
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> "online"
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> "unknown"
+            else -> "offline"
+        }
+    } catch (_: Exception) { "unknown" }
 
     @Suppress("DEPRECATION")
     private fun registerCallStateListener(uid: String) {
