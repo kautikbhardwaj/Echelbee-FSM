@@ -41,6 +41,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   final _earlyGrace = TextEditingController(text: '0');
   final _lateEvery = TextEditingController(text: '3');
   bool _independentGrace = false;
+  Set<int> _weeklyOffs = {0};
   String _salaryBasis = 'working_days';
   DateTime _policyEffective = DateTime.now();
   final _casualCarry = TextEditingController();
@@ -102,6 +103,10 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
         _earlyGrace.text = '${data['earlyDepartureGraceMinutes'] ?? 0}';
         _lateEvery.text = '${data['latePenaltyEvery'] ?? 3}';
         _independentGrace = data['independentDepartureGrace'] == true;
+        _weeklyOffs = (data['weeklyOffDays'] as List? ?? [0])
+            .whereType<num>()
+            .map((d) => d.toInt())
+            .toSet();
         _salaryBasis =
             [
               'working_days',
@@ -209,6 +214,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
           'lateArrivalGraceMinutes': grace,
           'earlyDepartureGraceMinutes': int.tryParse(_earlyGrace.text) ?? grace,
           'independentDepartureGrace': _independentGrace,
+          'weeklyOffDays': _weeklyOffs.toList()..sort(),
           'effectiveDate':
               '${_policyEffective.year}-${_policyEffective.month.toString().padLeft(2, '0')}-${_policyEffective.day.toString().padLeft(2, '0')}',
           'latePenaltyEvery': int.tryParse(_lateEvery.text) ?? 3,
@@ -500,6 +506,33 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                     ],
                     onChanged: (v) =>
                         setState(() => _salaryBasis = v ?? 'working_days'),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    children: List.generate(
+                      7,
+                      (day) => FilterChip(
+                        label: Text(
+                          [
+                            'Sun',
+                            'Mon',
+                            'Tue',
+                            'Wed',
+                            'Thu',
+                            'Fri',
+                            'Sat',
+                          ][day],
+                        ),
+                        selected: _weeklyOffs.contains(day),
+                        onSelected: (v) => setState(() {
+                          if (v)
+                            _weeklyOffs.add(day);
+                          else
+                            _weeklyOffs.remove(day);
+                        }),
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   const Text(

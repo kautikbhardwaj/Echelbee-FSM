@@ -27,6 +27,7 @@ function attendancePolicy(raw = {}) {
     minimumHalfDayMinutes: n('minimumHalfDayMinutes', 0, 1440),
     salaryBasis: ['working_days', 'calendar_days', 'fixed_days'].includes(raw.salaryBasis) ? raw.salaryBasis : 'working_days',
     fixedSalaryDays: Math.max(1, n('fixedSalaryDays', 30, 31)),
+    weeklyOffDays: Array.isArray(raw.weeklyOffDays) ? [...new Set(raw.weeklyOffDays.filter(d=>Number.isInteger(d)&&d>=0&&d<=6))] : [0],
   };
 }
 function policyForDate(date, base, versions = [], employee = {}) {
@@ -39,16 +40,17 @@ function policyForDate(date, base, versions = [], employee = {}) {
 function classifyPunches(date, checkIn, checkOut, policy, { holiday = false, paidLeave = false } = {}) {
   policy = attendancePolicy(policy);
   const weekday = new Date(date + 'T12:00:00Z').getUTCDay();
+  const weeklyOff = policy.weeklyOffDays.includes(weekday);
   const start = policy.workStartMinute;
   const end = weekday === 6 ? policy.saturdayEndMinute : policy.workEndMinute;
   const timeMinute = punch => { const at = millis(punch?.eventAt); if (!Number.isFinite(at)) return null; const d = new Date(at + IST); return d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60; };
   const inAt = timeMinute(checkIn), outAt = timeMinute(checkOut);
-  const exempt = weekday === 0 || holiday || paidLeave || policy.exempt === true || checkIn?.latePenaltyExempt || checkIn?.attendanceRegularized || checkIn?.officialDutyExempt;
+  const exempt = weeklyOff || holiday || paidLeave || policy.exempt === true || checkIn?.latePenaltyExempt || checkIn?.attendanceRegularized || checkIn?.officialDutyExempt;
   const late = !exempt && inAt !== null && inAt > start + policy.lateArrivalGraceMinutes;
   const early = !exempt && outAt !== null && outAt < end - policy.earlyDepartureGraceMinutes;
   const minutesWorked = inAt !== null && outAt !== null ? Math.max(0, (millis(checkOut.eventAt) - millis(checkIn.eventAt)) / 60000) : 0;
   const outsideDate = [checkIn, checkOut].some(p => p && Number.isFinite(millis(p.eventAt)) && dayKey(p.eventAt) !== date);
-  let code = weekday === 0 ? 'WO' : holiday ? 'H' : !checkIn && !checkOut ? 'A' : !checkIn ? 'MC' : !checkOut ? 'MO' : 'P';
+  let code = weeklyOff ? 'WO' : holiday ? 'H' : !checkIn && !checkOut ? 'A' : !checkIn ? 'MC' : !checkOut ? 'MO' : 'P';
   let portion = code === 'P' || code === 'H' ? 1 : 0;
   if (code === 'P' && weekday === 6 && outAt < end - policy.earlyDepartureGraceMinutes) { code = 'HD'; portion = 0.5; }
   if (code === 'P' && policy.minimumFullDayMinutes > 0 && minutesWorked < Math.max(0, policy.minimumFullDayMinutes - policy.lateArrivalGraceMinutes - policy.earlyDepartureGraceMinutes)) {
@@ -72,7 +74,7 @@ function leaveBalances({ joining, through, period, leaves, penalties, holidays, 
     for (const leave of leaves.filter(l => l.status === 'approved' && l.leaveType === type)) {
       const from = new Date(Math.max(first.getTime(), Date.parse(leave.startDate + 'T00:00:00Z'))), until = Math.min(last.getTime(), Date.parse(leave.endDate + 'T00:00:00Z'));
       for (let at = from.getTime(); at <= until; at += 86400000) {
-        const date = new Date(at), day = key(date); if (date.getUTCDay() === 0 || holidays.has(day)) continue;
+        const date = new Date(at), day = key(date); if ((settings.weeklyOffDays||[0]).includes(date.getUTCDay()) || holidays.has(day)) continue;
         const set = portions.get(day) || new Set();
         const half = ['first_half', 'second_half'].includes(leave.leavePortion) ? [leave.leavePortion] : leave.leavePortion === 'half' || leave.halfDay === true ? ['first_half'] : ['first_half', 'second_half'];
         half.forEach(p => set.add(p)); portions.set(day, set);

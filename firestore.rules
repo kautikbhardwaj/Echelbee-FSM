@@ -1213,10 +1213,10 @@ service cloud.firestore {
       allow get, list: if admin()
         || (activeEmployee() && resource.data.userId == request.auth.uid && resource.data.status in ['processed','paid'])
         || (exitGraceEmployee() && resource.data.userId == request.auth.uid && resource.data.status in ['processed','paid']);
-      allow create: if admin() && validPayrollPeriod() && request.resource.data.status == 'draft';
+      allow create: if false;
       allow update: if admin() && validPayrollPeriod()
         && request.resource.data.userId == resource.data.userId
-        && ((resource.data.status == 'draft' && request.resource.data.status == 'draft') ||
+        && (false ||
           (resource.data.status == 'processed' && request.resource.data.status == 'paid'
             && request.resource.data.paidAt == request.time
             && request.resource.data.paidByUid == request.auth.uid

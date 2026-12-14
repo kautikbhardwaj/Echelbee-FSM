@@ -10,7 +10,7 @@ function createAttendanceWorkflows(c) {
     c.own(who, uid);
     const doc = await db.doc('users/' + uid).get();
     if (!doc.exists || doc.get('role') !== 'employee' || doc.get('isDeleted')) fail('not-found', 'Employee not available.');
-    return { who, employee: { uid, ...doc.data() } };
+    return { who, employee: { ...doc.data(), uid, username:doc.get('username')||'', fullName:doc.get('fullName')||doc.get('username')||'Employee' } };
   }
   async function policies() {
     const [base, history] = await Promise.all([db.doc('appSettings/organization').get(), db.collection('attendancePolicyVersions').get()]);
@@ -25,7 +25,7 @@ function createAttendanceWorkflows(c) {
     const employee = { ...person.data(), uid };
     if (!person.exists) fail('not-found', 'Employee record not found.');
     const holidaySet = new Set(holidays.docs.map(d => d.get('date')));
-    const joining = employee.dateOfJoining || employee.employmentStartDate || '1900-01-01';
+    const joining = employee.dateOfJoining || employee.employmentStartDate || days[0];
     const exit = typeof employee.exitDate === 'string' ? employee.exitDate : employee.exitDateAt ? dayKey(employee.exitDateAt) : null;
     const recordByDay = {};
     for (const punch of punches.filter(p => p.workDate?.startsWith(period) && !p.voided)) (recordByDay[punch.workDate] ||= {})[punch.eventType === 'checkIn' ? 'checkIn' : 'checkOut'] = punch;
@@ -131,7 +131,7 @@ function createAttendanceWorkflows(c) {
     const { who, employee } = await target(auth, data.userId, false);
     const summary = await monthly(employee.uid, data.period);
     const [approval, payroll] = await Promise.all([db.doc('monthlyAttendance/' + summary.id).get(), db.doc('payrollEntries/' + summary.id).get()]);
-    return wire({ ...summary, approval: approval.data() || { status: 'open' }, payrollStatus: payroll.get('status') || 'not_processed' });
+    return wire({ ...(approval.get('locked')&&approval.get('snapshot')?approval.get('snapshot'):summary), sourceInputsChanged:approval.get('locked')&&approval.get('inputHash')!==summary.inputHash, approval: approval.data() || { status: 'open' }, payrollStatus: payroll.get('status') || 'not_processed' });
   };
   actions.attendanceDashboard = async ({ auth, data }) => {
     await actor(auth, { administrator: true }); monthDays(data.period);
@@ -165,6 +165,7 @@ function createAttendanceWorkflows(c) {
   };
   actions.approveAttendanceMonth = async ({ auth, data }) => {
     const { who, employee } = await target(auth, data.userId);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(employee.dateOfJoining||employee.employmentStartDate||''))fail('failed-precondition','Add the employee joining date before approving attendance.');
     const summary = await monthly(employee.uid, data.period);
     if (data.inputHash !== summary.inputHash) fail('failed-precondition', 'Attendance changed. Refresh and review the current records.');
     if (summary.pendingMandatoryReviews || summary.pendingRegularizations) fail('failed-precondition', 'Resolve attendance discrepancies and regularization requests before approval.');
