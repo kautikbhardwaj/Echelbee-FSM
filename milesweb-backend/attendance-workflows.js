@@ -21,7 +21,8 @@ function createAttendanceWorkflows(c) {
     const [person, policy, punches, holidays, leaves, decisions, penalties, regularizations] = await Promise.all([
       db.doc('users/' + uid).get(), policies(), getByUser('attendance', uid), db.collection('holidays').where('isDeleted', '==', false).get(), getByUser('leaveRequests', uid), getByUser('attendanceViolationReviews', uid), getByUser('lateArrivalPenaltyLedger', uid), getByUser('attendanceChangeRequests', uid),
     ]);
-    const employee = { uid, ...person.data() };
+    const employee = { ...person.data(), uid };
+    if (!person.exists) fail('not-found', 'Employee record not found.');
     const holidaySet = new Set(holidays.docs.map(d => d.get('date')));
     const joining = employee.dateOfJoining || employee.employmentStartDate || '1900-01-01';
     const exit = typeof employee.exitDate === 'string' ? employee.exitDate : employee.exitDateAt ? dayKey(employee.exitDateAt) : null;
@@ -73,7 +74,7 @@ function createAttendanceWorkflows(c) {
     const approvedPenalties = penalties.filter(p => p.period === period);
     const leaveBalanceSnapshot = c.leaveBalances({ joining, through: exit && exit < days.at(-1) ? exit : days.at(-1), period, leaves, penalties, holidays: holidaySet, settings: policy.base });
     const summary = { id: uid + '_' + period, userId: uid, username: employee.username, employeeName: employee.fullName, employeeId: employee.employeeId || '', department: employee.department || '', designation: employee.designation || '', period, calendarDays: days.length, activeCalendarDays: active.length, workingDays: working.length, activeWorkingDays: activeWorking.length, weeklyOffs: rows.filter(r => r.code === 'WO').length, holidays: active.filter(r => r.code === 'H').length, presentDays: active.filter(r => ['P', 'REG'].includes(r.code) && r.portion === 1).length, absentDays: active.filter(r => r.code === 'A').length, halfDays: active.filter(r => r.code === 'HD').length, approvedPaidLeaveDays: active.reduce((s, r) => s + (r.leave?.paid ? r.leave.portion : 0), 0), unpaidDays: unpaidBreakdown.reduce((sum, r) => sum + r.days, 0), lateArrivals: lateRows.length, earlyDepartures: active.filter(r => r.early).length, missingCheckIns: active.filter(r => r.code === 'MC').length, missingCheckouts: active.filter(r => r.code === 'MO').length, pendingRegularizations: pendingRequests.length, pendingMandatoryReviews: pending.length, proposedLeaveDays: Math.floor(lateRows.length / attendancePolicy(policy.base).latePenaltyEvery), approvedLeaveDeductionDays: approvedPenalties.reduce((s, p) => s + Number(p.penaltyDays || 0), 0), negativeLeaveBalance: Math.min(0, ...leaveBalanceSnapshot.map(l => l.closing)), payableDays: activeWorking.reduce((s, r) => s + r.portion, 0), unpaidBreakdown, leaveBalanceSnapshot, policy: attendancePolicy(policy.base), days: rows };
-    summary.inputHash = digest(wire({ punches: punches.filter(p => p.workDate?.startsWith(period)), holidays: [...holidaySet].sort(), leaves: leaves.filter(l => l.startDate <= days.at(-1) && l.endDate >= days[0]), decisions: decisions.filter(d => d.period === period), penalties: penalties.filter(p => p.period <= period), policy, employee: { joining, exit, exemption: employee.attendanceExemption || null } }));
+    summary.inputHash = digest(wire({ punches: punches.filter(p => p.workDate?.startsWith(period)), holidays: [...holidaySet].sort(), leaves: leaves.filter(l => l.startDate <= days.at(-1) && l.endDate >= days[0]), decisions: decisions.filter(d => d.period === period), penalties: penalties.filter(p => p.period <= period), policy: { versions: policy.versions.filter(p => p.effectiveDate <= days.at(-1)), base: policy.versions.some(p => p.effectiveDate <= days[0]) ? null : policy.base }, employee: { joining, exit, exemption: employee.attendanceExemption || null } }));
     return summary;
   }
   actions.setEmployeeWebAccess = async ({ auth, data }) => {
@@ -109,11 +110,13 @@ function createAttendanceWorkflows(c) {
     const who = await actor(auth, { administrator: true });
     const input = data.policy || {}, why = reason(data.reason);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.effectiveDate || '')) fail('invalid-argument', 'Choose an effective date.');
+    for (const [key, max] of Object.entries({workStartMinute:1439,workEndMinute:1439,saturdayEndMinute:1439,lateArrivalGraceMinutes:180,earlyDepartureGraceMinutes:180,latePenaltyEvery:30})) { if (input[key] !== undefined && (!Number.isInteger(input[key]) || input[key] < (key === 'latePenaltyEvery' ? 1 : 0) || input[key] > max)) fail('invalid-argument', 'Invalid attendance setting: ' + key); }
     const policy = attendancePolicy(input);
     if (policy.workStartMinute >= policy.workEndMinute || policy.workStartMinute >= policy.saturdayEndMinute) fail('invalid-argument', 'Closing times must follow reporting time.');
     const ref = db.collection('attendancePolicyVersions').doc();
     await db.runTransaction(async tx => {
-      const settings = await tx.get(db.doc('appSettings/organization'));
+      const [settings, baseline] = await tx.getAll(db.doc('appSettings/organization'), db.doc('attendancePolicyVersions/legacy_baseline'));
+      if (!baseline.exists) tx.create(baseline.ref, { ...attendancePolicy(settings.data() || {}), id:'legacy_baseline', effectiveDate:'1900-01-01', revision:0, createdAt:stamp(), changedByUsername:who.username });
       const revision = Number(settings.get('attendancePolicyRevision') || 0) + 1;
       tx.create(ref, { ...policy, id: ref.id, revision, changedByUsername: who.username, reason: why, createdAt: stamp() });
       if (policy.effectiveDate <= dayKey(Date.now())) tx.set(settings.ref, { ...policy, attendancePolicyRevision: revision, updatedAt: stamp() }, { merge: true });

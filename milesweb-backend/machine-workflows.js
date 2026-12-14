@@ -77,7 +77,7 @@ function createMachineWorkflows(c) {
     const query = who.role === 'admin' ? db.collection('machines') : db.collection('machines').where('historyReaderUids', 'array-contains', who.uid);
     const records = (await query.get()).docs.map(doc => ({ ...doc.data(), id: doc.id })).filter(m => !m.isDeleted && !m.mergedInto);
     const counts = { all: records.length, RICOH: 0, SHARP: 0, UNIDENTIFIED: 0, incomplete: 0, amc: 0, on_call: 0 };
-    for (const row of records) { counts[brandKey(row.brand || row.manufacturer)]++; if (row.needsReview || !row.serialNumber || !row.model || !row.customerName) counts.incomplete++; counts[row.serviceMode === 'amc' ? 'amc' : 'on_call']++; }
+    for (const row of records) { counts[brandKey(row.brand || row.manufacturer)]++; if (row.needsReview || brandKey(row.brand || row.manufacturer) === 'UNIDENTIFIED' || !row.serialNumber || !row.model || !row.customerName) counts.incomplete++; counts[row.serviceMode === 'amc' ? 'amc' : 'on_call']++; }
     const search = clean(data.search).toLowerCase();
     const rows = records.filter(m => (!data.brand || brandKey(m.brand || m.manufacturer) === data.brand) && (!data.serviceMode || m.serviceMode === data.serviceMode) && (!data.incomplete || m.needsReview || !m.model || !m.serialNumber || !m.customerName) && (!search || [m.customerName, m.organizationName, m.model, m.serialNumber, m.location, m.contactName, m.contactPhone].some(v => clean(v).toLowerCase().includes(search))));
     return wire({ counts, rows: rows.sort((a, b) => clean(a.customerName).localeCompare(clean(b.customerName))) });
