@@ -29,6 +29,20 @@ String workflowMinute(Object? value) {
   return '${(n ~/ 60).toString().padLeft(2, '0')}:${(n % 60).toString().padLeft(2, '0')}';
 }
 
+class WorkflowMachineSummary extends StatefulWidget {
+  const WorkflowMachineSummary({super.key, required this.onOpen});
+  final VoidCallback onOpen;
+  @override State<WorkflowMachineSummary> createState() => _WorkflowMachineSummaryState();
+}
+class _WorkflowMachineSummaryState extends State<WorkflowMachineSummary> {
+  late final Future<Map<String,dynamic>> _data = callFsmBackend('machineDirectory', {});
+  @override Widget build(BuildContext context) => FutureBuilder<Map<String,dynamic>>(future:_data,builder:(context,snapshot){
+    if(!snapshot.hasData)return const SizedBox.shrink();
+    final counts=workflowMap(snapshot.data!['counts']);final pending=counts['incomplete'] as num? ?? 0;
+    return Card(color:pending>0?Theme.of(context).colorScheme.tertiaryContainer:null,child:ListTile(leading:const Icon(Icons.print_outlined),title:Text('Machine register · ${counts['all'] ?? 0} machines'),subtitle:Text('RICOH ${counts['RICOH'] ?? 0} · SHARP ${counts['SHARP'] ?? 0} · Unidentified ${counts['UNIDENTIFIED'] ?? 0}\n$pending record(s) need completion or verification'),isThreeLine:true,trailing:const Icon(Icons.arrow_forward),onTap:widget.onOpen));
+  });
+}
+
 void workflowMessage(BuildContext context, Object error) {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
