@@ -15,7 +15,7 @@ const { createWorkflowEvents } = require('./workflow-events');
 const { createWorkflowNotifications } = require('./workflow-notifications');
 const { createWorker } = require("./worker");
 
-function createHttpServer({ authApi, sessions, worker, relational }) {
+function createHttpServer({ authApi, sessions, worker, relational, allowedOrigins = [] }) {
   const buckets = new Map();
   const statuses = {
     "invalid-argument": 400,
@@ -40,6 +40,7 @@ function createHttpServer({ authApi, sessions, worker, relational }) {
         "https://www.echelbee.in",
         "http://localhost:8080",
         "http://127.0.0.1:8080",
+        ...allowedOrigins,
       ].includes(origin)
     ) {
       res.writeHead(403);
@@ -181,7 +182,7 @@ async function main() {
     config,
   });
   const sessions = { ...createSessionService({ db, authApi }), ...attendance.actions, ...machines.actions, ...notifications.actions };
-  const server = createHttpServer({ authApi, sessions, worker, relational });
+  const server = createHttpServer({ authApi, sessions, worker, relational, allowedOrigins = [] });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>
     console.log("FSM backend build 61 listening on port " + port),

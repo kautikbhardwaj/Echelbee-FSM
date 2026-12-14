@@ -212,6 +212,14 @@ Future<void> _initializeFirebase() async {
   await Firebase.initializeApp(
     options: kIsWeb ? DefaultFirebaseOptions.web : null,
   );
+  if (!kReleaseMode && const bool.fromEnvironment('FSM_TEST_ENV')) {
+    final host = kIsWeb ? '127.0.0.1' : '10.0.2.2';
+    await FirebaseAuth.instance.useAuthEmulator(host, 9099);
+    FirebaseFirestore.instance.useFirestoreEmulator(host, 8080);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      await const MethodChannel('in.echelbee.fsm/counterCapture').invokeMethod('configureTestEnvironment');
+    }
+  }
   final savedTheme = await _secureStorage.read(key: 'portal_theme');
   final legacyTheme = await _secureStorage.read(key: 'theme_mode');
   final wasDark =
