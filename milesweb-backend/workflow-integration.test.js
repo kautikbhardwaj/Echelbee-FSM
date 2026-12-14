@@ -1,0 +1,59 @@
+"use strict";
+const {test,before}=require('node:test');
+const assert=require('node:assert/strict');
+if(!process.env.FIRESTORE_EMULATOR_HOST || process.env.GCLOUD_PROJECT!=='demo-echelbee-location-rules') throw Error('Demo emulator required');
+const {initializeApp}=require('firebase-admin/app');initializeApp();
+const {getFirestore,Timestamp}=require('firebase-admin/firestore');const db=getFirestore();
+const {createWorkflowContext}=require('./workflow-common');const {createAttendanceWorkflows}=require('./attendance-workflows');const {createMachineWorkflows}=require('./machine-workflows');
+const c=createWorkflowContext({db,authApi:{createCustomToken:async()=> 'synthetic-token'}}),attendance=createAttendanceWorkflows(c),machine=createMachineWorkflows(c);
+const prefix='wf_'+Date.now(),admin=prefix+'_admin',a=prefix+'_a',b=prefix+'_b';
+const auth=uid=>({uid,token:{fsmSession:'synthetic-session',firebase:{sign_in_provider:'password'}}});
+before(async()=>{
+  await db.doc('users/'+admin).set({username:'test_admin',fullName:'Synthetic Administrator',accountStatus:'active',role:'admin'});
+  await db.doc('appSettings/organization').set({workStartMinute:570,workEndMinute:1065,saturdayEndMinute:870,lateArrivalGraceMinutes:0,monthlyLeaveAccrual:{'Casual Leave':13/12,'Sick Leave':7/12}});
+  for(const uid of [a,b]){
+    await db.doc('users/'+uid).set({username:uid===a?'test_a':'test_b',fullName:uid===a?'Synthetic A':'Synthetic B',employeeId:uid===a?'TEST-A':'TEST-B',accountStatus:'active',role:'employee',dateOfJoining:'2026-01-01',isDeleted:false});
+    await db.doc('activeEmployeeSessions/'+uid).set({sessionId:'synthetic-session',status:'active'});
+    await db.collection('salaryRecords').add({userId:uid,baseMonthlySalary:27000,effectiveFrom:'2026-01-01',salarySlabs:[]});
+    for(const day of c.monthDays('2026-10')){
+      if(new Date(day+'T12:00:00Z').getUTCDay()===0)continue;
+      if(uid===b&&['01','02','03','05','06','07','08','09'].includes(day.slice(8))){await db.collection('leaveRequests').add({userId:uid,status:'approved',leaveType:Number(day.slice(8))<=5?'Casual Leave':'Unpaid Leave',startDate:day,endDate:day});continue;}
+      for(const [type,time]of [['checkIn','09:30:00'],['checkOut',new Date(day+'T12:00:00Z').getUTCDay()===6?'14:30:00':'17:45:00']])await db.doc(`attendance/${uid}_${day}_${type==='checkIn'?'in':'out'}`).set({userId:uid,workDate:day,eventType:type,eventAt:Timestamp.fromDate(new Date(day+'T'+time+'+05:30')),createdAt:Timestamp.now()});
+    }
+  }
+});
+test('unapproved payroll is blocked per employee; approved attendance finalizes once and preserves net salary',async()=>{
+  await assert.rejects(attendance.actions.finalizeApprovedPayroll({auth:auth(admin),data:{userId:a,period:'2026-10'}}),/approval is pending/);
+  for(const uid of [a,b]){
+    const month=await attendance.monthly(uid,'2026-10');assert.equal(month.pendingMandatoryReviews,0);
+    await attendance.actions.approveAttendanceMonth({auth:auth(admin),data:{userId:uid,period:'2026-10',inputHash:month.inputHash}});
+    const result=await attendance.actions.finalizeApprovedPayroll({auth:auth(admin),data:{userId:uid,period:'2026-10'}});
+    assert.equal(result.payroll.netPay,uid===a?27000:23000);
+    assert.equal(result.payroll.unpaidLeaveDays,uid===a?0:4);
+    await assert.rejects(attendance.actions.finalizeApprovedPayroll({auth:auth(admin),data:{userId:uid,period:'2026-10'}}),/already finalized/);
+    await assert.rejects(attendance.actions.reopenAttendanceMonth({auth:auth(admin),data:{userId:uid,period:'2026-10',reason:'Test reopen attempt'}}),/cannot be reopened/);
+  }
+  await assert.rejects(attendance.actions.employeeDeductions({auth:auth(a),data:{userId:b}}),/own records/);
+  const own=await attendance.actions.employeeDeductions({auth:auth(a),data:{}});assert.equal(own.entries.length,1);
+});
+test('web access defaults off and enabling it never changes the native session',async()=>{
+  const data={deviceId:'a'.repeat(64),proof:'b'.repeat(64)};
+  await assert.rejects(attendance.actions.claimEmployeeWeb({auth:auth(a),data}),/not enabled web access/);
+  await attendance.actions.setEmployeeWebAccess({auth:auth(admin),data:{userId:a,enabled:true}});
+  const web=await attendance.actions.claimEmployeeWeb({auth:auth(a),data});assert.ok(web.sessionId);
+  await attendance.actions.setEmployeeWebAccess({auth:auth(admin),data:{userId:a,enabled:false}});
+  assert.equal((await db.doc('activeEmployeeSessions/'+a).get()).get('sessionId'),'synthetic-session');
+  assert.equal((await db.doc('employeeWebSessions/'+a).get()).exists,false);
+});
+test('provisional machines, counter retries, duplicate identities and immutable reset history work together',async()=>{
+  const created=await machine.actions.machineUpsert({auth:auth(a),data:{machine:{brand:'UNIDENTIFIED',serialNumber:prefix+'-001',customerName:''}}});
+  const submitted=await machine.actions.counterSubmit({auth:auth(a),data:{idempotencyKey:'counter_one',machine:{id:created.machineId},counters:{total:100},originalText:'Total: 100'}});
+  const duplicate=await machine.actions.counterSubmit({auth:auth(a),data:{idempotencyKey:'counter_one',machine:{id:created.machineId},counters:{total:999}}});assert.equal(duplicate.submissionId,submitted.submissionId);
+  await machine.actions.counterReview({auth:auth(admin),data:{machineId:created.machineId,counterId:submitted.submissionId,decision:'verified',reason:'Photo reading confirmed',acknowledgeAnomalies:true}});
+  const lower=await machine.actions.counterSubmit({auth:auth(a),data:{idempotencyKey:'counter_two',machine:{id:created.machineId},counters:{total:20}}});
+  await assert.rejects(machine.actions.counterReview({auth:auth(admin),data:{machineId:created.machineId,counterId:lower.submissionId,decision:'verified',reason:'Lower reading',acknowledgeAnomalies:true}}),/new counter epoch/);
+  await machine.actions.counterReview({auth:auth(admin),data:{machineId:created.machineId,counterId:lower.submissionId,decision:'verified',reason:'Documented replacement board',acknowledgeAnomalies:true,newEpoch:true}});
+  const details=await machine.actions.machineDetails({auth:auth(a),data:{machineId:created.machineId}});assert.equal(details.counters.length,2);assert.equal(details.machine.counterEpoch,1);assert.equal(details.machine.lifetimeCounters.total,120);
+  await assert.rejects(machine.actions.machineDetails({auth:auth(b),data:{machineId:created.machineId}}),/not assigned/);
+  const same=await machine.actions.machineUpsert({auth:auth(admin),data:{machine:{brand:'UNIDENTIFIED',serialNumber:prefix+'-001'}}});assert.equal(same.machineId,created.machineId);
+});

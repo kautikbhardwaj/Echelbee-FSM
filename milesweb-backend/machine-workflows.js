@@ -135,14 +135,18 @@ function createMachineWorkflows(c) {
       if (!prior.exists || prior.get('status') !== 'pending_verification') fail('failed-precondition', 'Only a pending reading can be reviewed.');
       const counters = prior.get('counters');
       const anomalies = c.counterAnomalies(m.get('lastVerifiedCounters') || {}, counters, { maximumIncrease: m.get('maximumCounterIncrease') || 100000 });
+      if (data.decision === 'verified' && anomalies.some(a => a.startsWith('counter_decreased_')) && data.newEpoch !== true) fail('failed-precondition', 'A decreasing counter requires a documented reset or board replacement and a new counter epoch.');
       if (data.decision === 'verified' && anomalies.length && data.acknowledgeAnomalies !== true) fail('failed-precondition', 'Review and explicitly acknowledge the counter anomaly before verification.');
       if (data.newEpoch === true && data.decision !== 'verified') fail('invalid-argument', 'A counter reset must be verified.');
       const epoch = Number(m.get('counterEpoch') || 0) + (data.newEpoch === true ? 1 : 0);
-      tx.update(counter, { status: data.decision, verifiedByUsername: who.username, verifiedByUid: who.uid, reviewedAt: stamp(), reviewReason: why, epoch, updatedAt: stamp() });
+      const offsets = { ...(m.get('lifetimeCounterOffsets') || {}) };
+      if (data.newEpoch === true) for (const [field, value] of Object.entries(m.get('lastVerifiedCounters') || {})) offsets[field] = Number(offsets[field] || 0) + value;
+      const lifetimeCounters = Object.fromEntries(Object.entries(counters).map(([field, value]) => [field, Number(offsets[field] || 0) + value]));
+      tx.update(counter, { status: data.decision, verifiedByUsername: who.username, verifiedByUid: who.uid, reviewedAt: stamp(), reviewReason: why, epoch, lifetimeCounters, updatedAt: stamp() });
       tx.set(db.doc('counterSubmissions/' + counter.id), { status: data.decision, updatedAt: stamp() }, { merge: true });
       if (data.decision === 'verified') {
         const oldTime = Date.parse(m.get('lastCounterObservedAt') || '');
-        if (!Number.isFinite(oldTime) || Date.parse(prior.get('observedAt')) >= oldTime || data.newEpoch === true) tx.update(machine, { lastVerifiedCounters: counters, lastCounterObservedAt: prior.get('observedAt'), lastCounterAt: stamp(), lastCounterByUsername: prior.get('submittedByUsername'), lastImageHashes: prior.get('imageHashes'), counterEpoch: epoch, updatedAt: stamp() });
+        if (!Number.isFinite(oldTime) || Date.parse(prior.get('observedAt')) >= oldTime || data.newEpoch === true) tx.update(machine, { lastVerifiedCounters: counters, lifetimeCounterOffsets: offsets, lifetimeCounters, lastCounterObservedAt: prior.get('observedAt'), lastCounterAt: stamp(), lastCounterByUsername: prior.get('submittedByUsername'), lastImageHashes: prior.get('imageHashes'), counterEpoch: epoch, updatedAt: stamp() });
       }
       tx.create(machine.collection('timeline').doc(), { type: data.newEpoch === true ? 'counter_epoch_reset' : 'counter_' + data.decision, counterId: counter.id, actorUsername: who.username, reason: why, previousCounters: m.get('lastVerifiedCounters') || {}, counters, epoch, createdAt: stamp() });
       audit(tx, who, 'counter_' + data.decision, counter.path, { status: prior.get('status') }, { status: data.decision, counters, epoch }, why);
