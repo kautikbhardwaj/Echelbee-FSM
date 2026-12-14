@@ -38,14 +38,14 @@ function createWorkflowEvents(c, { attendance, machines }) {
       if(!holiday.docs.some(d=>!d.get('isDeleted'))){
         const employees=await c.db.collection('users').where('role','==','employee').where('accountStatus','==','active').get();
         for(const doc of employees.docs.filter(d=>!d.get('isDeleted'))){
-          const person={uid:doc.id,...doc.data()};if(person.dateOfJoining>today||(person.exitDate&&person.exitDate<today))continue;
+          const person={uid:doc.id,...doc.data()};if(person.dateOfJoining>today||(person.exitDate&&person.exitDate<today)||c.millis(person.exitDateAt)<=Date.now())continue;
           const effective=c.policyForDate(today,versions.base,versions.versions,person);
           const leave=await c.db.collection('leaveRequests').where('userId','==',doc.id).where('status','==','approved').get();
-          if(leave.docs.some(d=>d.get('startDate')<=today&&d.get('endDate')>=today&&!['first_half','second_half','half'].includes(d.get('leavePortion'))&&!d.get('halfDay')))continue;
+          if(leave.docs.some(d=>d.get('startDate')<=today&&d.get('endDate')>=today&&!['first_half','second_half','half'].includes(d.get('leavePortion'))&&!d.get('halfDay')&&d.get('dayPortion')!==0.5))continue;
           const [checkin,checkout]=await c.db.getAll(c.db.doc('attendance/'+doc.id+'_'+today+'_in'),c.db.doc('attendance/'+doc.id+'_'+today+'_out'));
           const end=local.getUTCDay()===6?effective.saturdayEndMinute:effective.workEndMinute;
           const category=!checkin.exists&&minute>effective.workStartMinute+effective.lateArrivalGraceMinutes?'missing_check_in':checkin.exists&&!checkout.exists&&minute>end+15?'missing_check_out':null;
-          if(category)await c.employeeAndAdminNotification(person,'attendance_'+category,category==='missing_check_in'?'Missing check-in':'Missing checkout',today+': no '+category.replaceAll('_',' ')+' record has reached the database. Review attendance or request a correction.',today,{period:today.slice(0,7)});
+          if(category)await c.employeeAndAdminNotification(person,'attendance_'+category,category==='missing_check_in'?'Missing check-in':'Missing checkout',today+': no '+category.replaceAll('_',' ')+' record has reached the database. Review attendance or request a correction.',today,{period:today.slice(0,7)},true);
         }
       }
     }
@@ -81,6 +81,6 @@ function createWorkflowEvents(c, { attendance, machines }) {
     await state.set({completedDate:today,updatedAt:c.stamp()},{merge:true});
   }
   function start(){tick().catch(e=>console.error('Daily workflow',e.code||e.name));timer=setInterval(()=>tick().catch(e=>console.error('Daily workflow',e.code||e.name)),600000);timer.unref();}
-  return {workOrder,leave,start,stop:()=>clearInterval(timer),administrators};
+  return {workOrder,leave,tick,start,stop:()=>clearInterval(timer),administrators};
 }
 module.exports={createWorkflowEvents};
