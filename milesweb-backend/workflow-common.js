@@ -18,7 +18,7 @@ function createWorkflowContext({ db, authApi, config = {} }) {
       const session = await db.doc((isWeb ? 'employeeWebSessions/' : 'activeEmployeeSessions/') + auth.uid).get();
       if (session.get('status') !== 'active' || session.get('sessionId') !== (isWeb ? auth.token.fsmWebSession : auth.token?.fsmSession) || (isWeb && data.webAccessEnabled !== true)) fail('permission-denied', 'The device session is no longer active.');
     }
-    return { uid: auth.uid, ...data, username: data.username || '', ref: row.ref };
+    return { ...data, uid: auth.uid, username: data.username || '', ref: row.ref };
   }
   const own = (person, uid) => { if (person.role !== 'admin' && person.uid !== uid) fail('permission-denied', 'You may only access your own records.'); };
   function audit(tx, who, action, target, before = null, after = null, why = '', period = null) {

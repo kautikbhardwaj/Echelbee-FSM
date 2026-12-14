@@ -111,7 +111,7 @@ function parseCounterText(raw, { confidence = null, lines = [], templates = [] }
   const serialMatch = raw.match(/(?:Serial\s*(?:No\.?|Number)?|S\s*\/\s*N|\bS\.?N\.?)\s*[:#-]?\s*([A-Z0-9][A-Z0-9-]{4,31})/i);
   const serialNumber = serialMatch ? serialKey(serialMatch[1]) : '';
   const model = rows.map(row => row.match(/(?:Model(?:\s*(?:No\.?|Number))?\s*[:#-]?\s*)([A-Z][A-Z0-9 -]{2,30})/i)?.[1]).find(Boolean)
-    || rows.map(row => row.match(/\b(?:BP|MX|AR|IM|MP|SP|M|P)[ -]?(?:C|MC)?\d{3,5}[A-Z0-9-]{0,8}\b/i)?.[0]).find(Boolean) || '';
+    || rows.map(row => row.match(/\b(?:BP|MX|AR|IM|MP|SP|M|P)[ -]?(?:C|MC)?\d{2,5}(?:[A-Z]\d{1,4})?[A-Z0-9-]{0,8}\b/i)?.[0]).find(Boolean) || '';
   const number = value => /^\s*[\d, ]{1,18}\s*$/.test(value) ? Number(value.replace(/[, ]/g, '')) : null;
   function nearbyValue(index, row, match) {
     const tail = row.slice(match.index + match[0].length).replace(/^\s*[:=-]?\s*/, '');
@@ -133,7 +133,7 @@ function parseCounterText(raw, { confidence = null, lines = [], templates = [] }
         if (counters[key] !== undefined && counters[key] !== value) warnings.push('conflicting_' + key);
         else { counters[key] = value; fieldConfidence[key] = confidence === null ? null : Math.min(1, Math.max(0, Number(confidence) > 1 ? Number(confidence) / 100 : Number(confidence))); }
       }
-      matched = true; break;
+      matched = value !== null; break;
     }
     const pair = row.match(/^([^:]{2,70})\s*:\s*(.{1,160})$/);
     if (pair && !matched) extendedAttributes[pair[1].trim()] = pair[2].trim();
