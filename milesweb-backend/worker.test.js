@@ -21,6 +21,7 @@ async function until(predicate) {
 }
 test("pending tasks survive a worker restart and execute once", async () => {
   let count = 0;
+  const taskData = { uid: "durable-worker-case", requestId: "durable-" + process.pid + "-" + Date.now() };
   const handlers = {
     expireLocationRequest: async () => {
       count++;
@@ -42,8 +43,8 @@ test("pending tasks survive a worker restart and execute once", async () => {
   try {
     await worker.schedule(
       "expireLocationRequest",
-      { uid: "durable-worker-case", requestId: "durable-one" },
-      { scheduleTime: new Date(Date.now() + 500) },
+      taskData,
+      { scheduleTime: new Date(Date.now() + 2000) },
     );
     await worker.start();
     await until(() => worker.status().ready);
@@ -51,10 +52,7 @@ test("pending tasks survive a worker restart and execute once", async () => {
     worker = createWorker(options);
     await worker.start();
     await until(() => count === 1);
-    await worker.schedule("expireLocationRequest", {
-      uid: "durable-worker-case",
-      requestId: "durable-one",
-    });
+    await worker.schedule("expireLocationRequest", taskData);
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(count, 1);
   } finally {
