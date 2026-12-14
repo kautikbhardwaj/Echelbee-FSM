@@ -551,7 +551,8 @@ service cloud.firestore {
       }
       allow get, list: if admin()
         || (activeEmployee() && resource.data.userId == request.auth.uid);
-      allow create: if activeEmployee() && validPenaltyRequest();
+      // The backend computes qualifying groups and creates proposals.
+      allow create: if false;
       allow update: if admin()
         && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([

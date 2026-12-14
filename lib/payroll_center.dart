@@ -38,6 +38,11 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   final _casualMonthly = TextEditingController(text: '1.0833');
   final _sickMonthly = TextEditingController(text: '0.5833');
   final _lateGrace = TextEditingController(text: '0');
+  final _earlyGrace = TextEditingController(text: '0');
+  final _lateEvery = TextEditingController(text: '3');
+  bool _independentGrace = false;
+  String _salaryBasis = 'working_days';
+  DateTime _policyEffective = DateTime.now();
   final _casualCarry = TextEditingController();
   final _sickCarry = TextEditingController();
   final _annualCarry = TextEditingController();
@@ -45,7 +50,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   int _endMinute = weekdayWorkEndMinute;
   int _saturdayMinute = saturdayFullDayCutoffMinute;
   bool _specialLeaveEnabled = true;
-  String _latePenaltyExcessPolicy = 'automatic_lop';
+  String _latePenaltyExcessPolicy = 'manual_review';
   bool _loading = true;
   bool _saving = false;
   bool _uploading = false;
@@ -67,6 +72,8 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     _casualMonthly.dispose();
     _sickMonthly.dispose();
     _lateGrace.dispose();
+    _earlyGrace.dispose();
+    _lateEvery.dispose();
     _casualCarry.dispose();
     _sickCarry.dispose();
     _annualCarry.dispose();
@@ -92,6 +99,17 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
             (data['saturdayEndMinute'] as int?) ?? saturdayFullDayCutoffMinute;
         _interval.text = '${data['locationFetchIntervalMinutes'] ?? 7}';
         _lateGrace.text = '${data['lateArrivalGraceMinutes'] ?? 0}';
+        _earlyGrace.text = '${data['earlyDepartureGraceMinutes'] ?? 0}';
+        _lateEvery.text = '${data['latePenaltyEvery'] ?? 3}';
+        _independentGrace = data['independentDepartureGrace'] == true;
+        _salaryBasis =
+            [
+              'working_days',
+              'calendar_days',
+              'fixed_days',
+            ].contains(data['salaryBasis'])
+            ? data['salaryBasis'] as String
+            : 'working_days';
         if (leaves is Map) {
           _casual.text = '${leaves['Casual Leave'] ?? 0}';
           _sick.text = '${leaves['Sick Leave'] ?? 0}';
@@ -107,10 +125,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
           _annualCarry.text = '${carry['Annual Leave'] ?? ''}';
         }
         _specialLeaveEnabled = data['specialLeaveEnabled'] != false;
-        _latePenaltyExcessPolicy =
-            data['latePenaltyExcessPayrollPolicy'] == 'manual_review'
-            ? 'manual_review'
-            : 'automatic_lop';
+        _latePenaltyExcessPolicy = 'manual_review';
       });
     } on FirebaseException {
       // Continue with the defaults when organization settings are unavailable.
@@ -184,36 +199,42 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     }
     setState(() => _saving = true);
     try {
-      await _firestore.collection('appSettings').doc('organization').set({
-        'workStartMinute': _startMinute,
-        'workEndMinute': _endMinute,
-        'saturdayEndMinute': _saturdayMinute,
-        'locationFetchIntervalMinutes': interval,
-        'lateArrivalGraceMinutes': grace,
-        'latePenaltyEvery': 3,
-        'latePenaltyLeaveType': 'Casual Leave',
-        'latePenaltyApprovalRequired': true,
-        'latePenaltyExcessPayrollPolicy': _latePenaltyExcessPolicy,
-        'leaveCarryForwardCaps': {
-          if (casualCarry != null) 'Casual Leave': casualCarry,
-          if (sickCarry != null) 'Sick Leave': sickCarry,
-          if (annualCarry != null) 'Annual Leave': annualCarry,
+      await callFsmBackend('saveAttendancePolicy', {
+        'reason': 'Organization policy updated from settings',
+        'policy': {
+          'workStartMinute': _startMinute,
+          'workEndMinute': _endMinute,
+          'saturdayEndMinute': _saturdayMinute,
+          'locationFetchIntervalMinutes': interval,
+          'lateArrivalGraceMinutes': grace,
+          'earlyDepartureGraceMinutes': int.tryParse(_earlyGrace.text) ?? grace,
+          'independentDepartureGrace': _independentGrace,
+          'effectiveDate':
+              '${_policyEffective.year}-${_policyEffective.month.toString().padLeft(2, '0')}-${_policyEffective.day.toString().padLeft(2, '0')}',
+          'latePenaltyEvery': int.tryParse(_lateEvery.text) ?? 3,
+          'latePenaltyLeaveType': 'Casual Leave',
+          'latePenaltyApprovalRequired': true,
+          'latePenaltyExcessPayrollPolicy': _latePenaltyExcessPolicy,
+          'leaveCarryForwardCaps': {
+            if (casualCarry != null) 'Casual Leave': casualCarry,
+            if (sickCarry != null) 'Sick Leave': sickCarry,
+            if (annualCarry != null) 'Annual Leave': annualCarry,
+          },
+          'annualLeaveEntitlements': {
+            'Casual Leave': casual,
+            'Sick Leave': sick,
+            'Annual Leave': annual,
+          },
+          'monthlyLeaveAccrual': {
+            'Casual Leave': casualMonthly,
+            'Sick Leave': sickMonthly,
+          },
+          'specialLeaveEnabled': _specialLeaveEnabled,
+          'specialLeavePaidOnApproval': true,
+          'salaryBasis': _salaryBasis,
+          'updatedByUid': widget.administratorUid,
         },
-        'annualLeaveEntitlements': {
-          'Casual Leave': casual,
-          'Sick Leave': sick,
-          'Annual Leave': annual,
-        },
-        'monthlyLeaveAccrual': {
-          'Casual Leave': casualMonthly,
-          'Sick Leave': sickMonthly,
-        },
-        'specialLeaveEnabled': _specialLeaveEnabled,
-        'specialLeavePaidOnApproval': true,
-        'salaryBasis': 'scheduled_workdays',
-        'updatedByUid': widget.administratorUid,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      });
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Settings saved.')));
@@ -414,29 +435,75 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                       helperText: '0 means any check-in after the configured start time is late. Maximum 180 minutes.',
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Every 3 eligible late arrivals in a calendar month create one pending Casual Leave deduction. It has no payroll effect until an administrator approves it.',
+                  const SizedBox(height: 18),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Set a separate departure grace period'),
+                    value: _independentGrace,
+                    onChanged: (v) => setState(() => _independentGrace = v),
                   ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    initialValue: _latePenaltyExcessPolicy,
+                  if (_independentGrace)
+                    TextField(
+                      controller: _earlyGrace,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Early-departure grace (minutes)',
+                      ),
+                    ),
+                  const SizedBox(height: 18),
+                  TextField(
+                    controller: _lateEvery,
+                    keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
-                      labelText: 'Approved penalty beyond paid leave balance',
+                      labelText: 'Qualifying late arrivals per leave proposal',
+                      helperText: 'Default 3. Proposals require administrator approval.',
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Policy effective date'),
+                    subtitle: Text(
+                      '${_policyEffective.year}-${_policyEffective.month.toString().padLeft(2, '0')}-${_policyEffective.day.toString().padLeft(2, '0')}',
+                    ),
+                    trailing: const Icon(Icons.calendar_month),
+                    onTap: () async {
+                      final d = await showDatePicker(
+                        context: context,
+                        initialDate: _policyEffective,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2100),
+                      );
+                      if (d != null && mounted)
+                        setState(() => _policyEffective = d);
+                    },
+                  ),
+                  const SizedBox(height: 18),
+                  DropdownButtonFormField<String>(
+                    initialValue: _salaryBasis,
+                    decoration: const InputDecoration(
+                      labelText: 'Salary divisor',
                     ),
                     items: const [
                       DropdownMenuItem(
-                        value: 'automatic_lop',
-                        child: Text('Include excess days as Loss of Pay'),
+                        value: 'working_days',
+                        child: Text('Working days (six-day week)'),
                       ),
                       DropdownMenuItem(
-                        value: 'manual_review',
-                        child: Text('Flag for admin review before Loss of Pay'),
+                        value: 'calendar_days',
+                        child: Text('Calendar days'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'fixed_days',
+                        child: Text('Fixed 30 days'),
                       ),
                     ],
-                    onChanged: (value) => setState(
-                      () => _latePenaltyExcessPolicy = value ?? 'automatic_lop',
-                    ),
+                    onChanged: (v) =>
+                        setState(() => _salaryBasis = v ?? 'working_days'),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Negative leave balances always require an explicit administrator payroll decision. Finalized attendance and payroll remain locked.',
                   ),
                 ],
               ),

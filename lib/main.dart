@@ -27,7 +27,6 @@ import 'firestore_error_messages.dart';
 import 'machine_service_history.dart';
 import 'location_fetch_requests.dart';
 import 'location_policy.dart';
-import 'late_arrival_penalties.dart';
 import 'work_order_policy.dart';
 import 'payroll_center.dart';
 import 'payroll_payslip.dart';
@@ -3658,6 +3657,8 @@ class DashboardTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 18),
+        const _AttendanceScheduleCard(checkInAt: null),
+        const SizedBox(height: 12),
         Card(
           color: Theme.of(context).colorScheme.secondaryContainer,
           child: Padding(
@@ -3934,17 +3935,7 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
           'accuracyMeters': position.accuracy,
         },
       });
-      if (saved && action == 'checkIn') {
-        unawaited(
-          proposeLateArrivalPenalty(
-            firestore: db,
-            userId: uid,
-            employeeName: widget.employeeName,
-            employeeId: widget.employeeId,
-            punchIn: punchCapturedAt,
-          ).catchError((Object _) {}),
-        );
-      }
+      if (saved && action == 'checkIn') {}
       if (saved && position != null && locationCapturedAt != null) {
         final sessionId = '${uid}_$day';
         final locationRecord = <String, dynamic>{

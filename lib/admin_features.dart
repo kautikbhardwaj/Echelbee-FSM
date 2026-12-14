@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'fsm_backend.dart';
+import 'workflow_portal.dart';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:excel/excel.dart' show Excel, TextCellValue;
@@ -135,6 +136,16 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
               onRefresh: _refresh,
             ),
             const SizedBox(height: 14),
+            WorkflowMachineSummary(onOpen: () => widget.onOpenTab(9)),
+            ListTile(
+              leading: const Icon(Icons.approval_outlined),
+              title: const Text('Monthly attendance approval'),
+              subtitle: const Text(
+                'Review, resolve and lock attendance before payroll',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => widget.onOpenTab(10),
+            ),
             if (snapshot.hasError) ...[
               _AdminNotice(
                 text: snapshot.error is FirebaseException
