@@ -76,6 +76,6 @@ test('all configured grace boundaries are inclusive to the second and departure 
 
 
 test('month-end joining anniversaries credit leave on the last day of shorter months',()=>{
- const result=leaveBalances({joining:'2026-01-31',through:'2026-02-28',period:'2026-02',leaves:[],penalties:[],holidays:new Set(),settings:{monthlyLeaveAccrual:{'Casual Leave':1,'Sick Leave':0}}});
+ const result=d.leaveBalances({joining:'2026-01-31',through:'2026-02-28',period:'2026-02',leaves:[],penalties:[],holidays:new Set(),settings:{monthlyLeaveAccrual:{'Casual Leave':1,'Sick Leave':0}}});
  assert.equal(result.find(r=>r.name==='Casual Leave').due,1);
 });
