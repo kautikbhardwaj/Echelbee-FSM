@@ -3935,7 +3935,6 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
           'accuracyMeters': position.accuracy,
         },
       });
-      if (saved && action == 'checkIn') {}
       if (saved && position != null && locationCapturedAt != null) {
         final sessionId = '${uid}_$day';
         final locationRecord = <String, dynamic>{

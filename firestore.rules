@@ -1423,6 +1423,7 @@ service cloud.firestore {
     match /attendancePolicyVersions/{recordId} { allow read: if admin() || activeEmployee(); }
     match /attendanceViolationReviews/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
     match /attendanceViolations/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
+    match /latePenaltyReversals/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
     match /payrollDeductionApprovals/{recordId} { allow read: if admin(); }
     match /payrollClarifications/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
     match /machineReviewQueue/{recordId} { allow read: if admin(); }

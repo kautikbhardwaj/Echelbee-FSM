@@ -1324,7 +1324,7 @@ class EmployeePayslipsPage extends StatelessWidget {
                     _parseDate('${data['period']}-01') ?? DateTime.now(),
                   ),
                 ),
-                subtitle: Text('Paid · ₹${_money(data['netPay'])}'),
+                subtitle: Text('${data['status']} · ₹${_money(data['netPay'])}'),
                 trailing: PopupMenuButton<String>(
                   onSelected: (format) =>
                       downloadPayslip(context, data, asPdf: format == 'pdf'),
@@ -1447,7 +1447,7 @@ class EmployeeExitPortal extends StatelessWidget {
                       .where((doc) {
                         final row = doc.data();
                         final period = _parseDate('${row['period']}-01');
-                        return row['status'] == 'paid' &&
+                        return ['processed', 'paid'].contains(row['status']) &&
                             period != null &&
                             !period.isBefore(firstAllowed) &&
                             payrollPeriodMayBeIssued('${row['period']}', exit);
@@ -1490,7 +1490,7 @@ class EmployeeExitPortal extends StatelessWidget {
                                 DateTime.now(),
                           ),
                         ),
-                        subtitle: Text('Paid · ₹${_money(data['netPay'])}'),
+                        subtitle: Text('${data['status']} · ₹${_money(data['netPay'])}'),
                         trailing: PopupMenuButton<String>(
                           onSelected: (format) => downloadPayslip(
                             context,
@@ -1804,7 +1804,7 @@ class _PayrollEmployeeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = item.entry?['status'] as String? ?? 'not processed';
-    final amount = item.entry?['status'] == 'paid'
+    final amount = ['processed','paid'].contains(item.entry?['status'])
         ? (item.entry?['netPay'] as num? ?? item.netPay).toDouble()
         : item.netPay;
     return Card(
@@ -2474,7 +2474,7 @@ Future<_MonthlyPayrollData> _calculateMonth(
         unpaidDays: unpaidDays,
         adjustment: adjustmentAmount,
         remarks: remarks,
-        netPay: proration.netPay,
+        netPay: entry != null && ['processed','paid'].contains(entry['status']) ? (entry['netPay'] as num).toDouble() : proration.netPay,
         earningsBreakdown: earningsBreakdown,
         deductionsBreakdown: deductionsBreakdown,
         leaveBalanceSnapshot: leaveBalanceSnapshot
