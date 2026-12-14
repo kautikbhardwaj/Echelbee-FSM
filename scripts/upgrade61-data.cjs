@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib');
 const sdk=require('node:module').createRequire(path.resolve(__dirname,'../milesweb-backend/package.json'));
 const {initializeApp,cert}=sdk('firebase-admin/app'),{getFirestore,Timestamp,GeoPoint,FieldPath}=sdk('firebase-admin/firestore');
+const {getAuth}=sdk('firebase-admin/auth');
 const {digest,brandKey,serialKey,attendancePolicy}=require('../milesweb-backend/workflow-domain');
 const folder=process.env.FSM_PRIVATE_DIR,credential=process.env.GOOGLE_APPLICATION_CREDENTIALS;
 if(!folder||!path.isAbsolute(folder)||folder.startsWith(path.resolve(__dirname,'..')+path.sep))throw Error('Choose an absolute private directory outside the public repository.');
