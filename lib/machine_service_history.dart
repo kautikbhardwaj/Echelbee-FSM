@@ -145,9 +145,6 @@ Future<void> indexWorkOrderMachine({
     transaction.update(machine, {
       if (readers.isNotEmpty)
         'historyReaderUids': FieldValue.arrayUnion(readers.toList()),
-      if (model.isNotEmpty) 'model': model,
-      if (const {'amc', 'on_call'}.contains(serviceMode))
-        'serviceMode': serviceMode,
       'updatedAt': FieldValue.serverTimestamp(),
     });
     if (finished && !alreadyIndexed) {

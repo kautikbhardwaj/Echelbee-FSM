@@ -17,6 +17,7 @@ import 'employee_lifecycle.dart';
 import 'field_report_templates.dart';
 import 'firestore_error_messages.dart';
 import 'machine_service_history.dart';
+import 'fsm_backend.dart';
 import 'pdf_download.dart';
 import 'work_order_policy.dart';
 import 'trash_center.dart';
@@ -4207,11 +4208,7 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
     );
     if (selected == null || selected == current) return;
     try {
-      await machine.reference.update({
-        'serviceMode': selected,
-        'updatedAt': FieldValue.serverTimestamp(),
-        'updatedByUid': widget.administratorUid,
-      });
+      await callFsmBackend('machineLifecycleEvent', {'machineId': machine.id, 'type': 'contract_updated', 'details': {'serviceMode': selected}, 'reason': 'Administrator changed service agreement', 'idempotencyKey': DateTime.now().microsecondsSinceEpoch.toRadixString(16)});
     } on FirebaseException catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -205,18 +205,19 @@ function createAttendanceWorkflows(c) {
   };
   actions.decidePayrollDeduction = async ({ auth, data }) => {
     const { who, employee } = await target(auth, data.userId); monthDays(data.period);
-    if (!['approve_lop', 'reject', 'waive', 'carry_forward', 'future_leave', 'approve_credit'].includes(data.decision)) fail('invalid-argument', 'Choose an authorized adjustment decision.');
-    const why = reason(data.reason), key = id(data.idempotencyKey || digest([employee.uid, data.period, data.category, data.reference]));
+    if (!['approve_lop', 'reject', 'waive', 'carry_forward', 'future_leave', 'approve_credit', 'approve_debit'].includes(data.decision)) fail('invalid-argument', 'Choose an authorized adjustment decision.');
+    const why = reason(data.reason), key = digest([employee.uid, data.period, data.category || 'negative_leave_adjustment', data.reference || 'monthly_decision']);
     const days = Number(data.days || 0), amount = Number(data.amount || 0);
     if (!Number.isFinite(days) || days < 0 || days > 31 || !Number.isFinite(amount) || amount < 0 || amount > 10000000) fail('invalid-argument', 'Invalid adjustment units.');
     monthDays(data.period);
     const ref = db.doc('payrollDeductionApprovals/' + key);
     await db.runTransaction(async tx => {
       const [prior, month, payroll] = await tx.getAll(ref, db.doc('monthlyAttendance/' + employee.uid + '_' + data.period), db.doc('payrollEntries/' + employee.uid + '_' + data.period));
-      if (prior.exists) fail('already-exists', 'This adjustment decision was already recorded.');
       if (month.get('locked') || ['processed', 'paid'].includes(payroll.get('status'))) fail('failed-precondition', 'Reopen attendance before changing adjustments; finalized payroll requires a future-period adjustment.');
-      tx.create(ref, { userId: employee.uid, username: employee.username, period: data.period, decision: data.decision, status: 'approved', category: c.text(data.category) || 'negative_leave_adjustment', days, amount, reason: why, employeeRemarks: c.text(data.employeeRemarks), reference: c.text(data.reference), dates: Array.isArray(data.dates) ? data.dates.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)) : [], approvedByUsername: who.username, approvedAt: stamp(), createdAt: stamp() });
-      audit(tx, who, 'payroll_adjustment_decided', ref.path, null, { decision: data.decision, days, amount, employeeUsername: employee.username }, why, data.period);
+      if(prior.exists)tx.create(ref.collection('history').doc(),{...prior.data(),supersededAt:stamp(),supersededByUsername:who.username});
+      tx.set(ref, { userId: employee.uid, username: employee.username, period: data.period, decision: data.decision, status: 'approved', category: c.text(data.category) || 'negative_leave_adjustment', days, amount, reason: why, employeeRemarks: c.text(data.employeeRemarks), reference: c.text(data.reference), dates: Array.isArray(data.dates) ? data.dates.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)) : [], approvedByUsername: who.username, approvedAt: stamp(), createdAt: prior.get('createdAt') || stamp(), revision:Number(prior.get('revision')||0)+1 });
+      if(data.category==='manual_salary_adjustment')tx.set(db.doc('payrollAdjustments/'+employee.uid+'_'+data.period),{userId:employee.uid,period:data.period,amount:data.decision==='approve_debit'?-amount:amount,remarks:why,updatedByUid:who.uid,updatedAt:stamp()},{merge:true});
+      audit(tx, who, 'payroll_adjustment_decided', ref.path, prior.exists?{decision:prior.get('decision'),days:prior.get('days'),amount:prior.get('amount')}:null, { decision: data.decision, days, amount, employeeUsername: employee.username }, why, data.period);
     });
     return { id: ref.id };
   };
