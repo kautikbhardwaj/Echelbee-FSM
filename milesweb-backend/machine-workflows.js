@@ -97,6 +97,22 @@ function createMachineWorkflows(c) {
     });
     return ref.id;
   }
+  actions.machineBulkImport = async ({auth,data})=>{
+    const who=await actor(auth,{administrator:true});
+    if(!/^[a-f0-9]{64}$/.test(data.batchId||'')||!Number.isInteger(data.offset)||data.offset<0||data.offset>1000000||!Array.isArray(data.rows)||!data.rows.length||data.rows.length>50)fail('invalid-argument','Upload between one and 50 machine rows per batch.');
+    const results=[];
+    for(const[index,row]of data.rows.entries()){
+      const rowIndex=data.offset+index,key=digest([data.batchId,rowIndex]),receipt=db.doc('machineImportRows/'+key);
+      try{
+        const existing=await receipt.get();if(existing.exists){results.push({row:rowIndex+2,machineId:existing.get('machineId'),saved:true,reused:true});continue;}
+        const input={...row,id:'import_'+key};delete input.confirmVerifiedChange;
+        const machineId=await upsert(who,input,{source:'bulk_import',sourceId:key});
+        await receipt.set({batchId:data.batchId,rowIndex,machineId,originalInput:row,importedByUsername:who.username,createdAt:stamp()});
+        results.push({row:rowIndex+2,machineId,saved:true});
+      }catch(error){results.push({row:rowIndex+2,saved:false,code:error.code||'failed',message:error.message});}
+    }
+    return {results};
+  };
   actions.machineUpsert = async ({ auth, data }) => {
     const who = await actor(auth);
     if (who.role !== 'admin' && data.machine?.id) await canRead(who, data.machine.id);
