@@ -1,0 +1,113 @@
+"use strict";
+const fs=require('node:fs');const path=require('node:path');
+const sqlite=require('node:sqlite');const Database=sqlite.Database||sqlite.DatabaseSync;
+const {digest,brandKey,serialKey,text}=require('./workflow-domain');
+function encode(value){
+  if(value?.toMillis && Number.isInteger(value.seconds))return {__firestoreType:'timestamp',seconds:value.seconds,nanoseconds:value.nanoseconds};
+  if(value?.path&&value?.firestore)return {__firestoreType:'reference',path:value.path};
+  if(Array.isArray(value))return value.map(encode);
+  if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,encode(v)]));
+  return value===undefined?null:value;
+}
+function openRelationalStore(filename){
+  if(filename!==':memory:')fs.mkdirSync(path.dirname(filename),{recursive:true,mode:0o700});
+  const sql=new Database(filename,{enableForeignKeyConstraints:true,timeout:5000});
+  sql.exec(fs.readFileSync(path.join(__dirname,'db/schema.sql'),'utf8'));
+  if(filename!==':memory:')fs.chmodSync(filename,0o600);
+  const run=(query,...args)=>sql.prepare(query).run(...args);
+  const get=(query,...args)=>sql.prepare(query).get(...args);
+  const uid=value=>{if(!value)return null;run('INSERT OR IGNORE INTO principals(uid) VALUES(?)',String(value));return String(value);};
+  const machine=value=>{if(!value)return null;run("INSERT OR IGNORE INTO machines(id,manufacturer_id) VALUES(?,'UNIDENTIFIED')",String(value));return String(value);};
+  const customer=value=>{if(!value)return null;run('INSERT OR IGNORE INTO customers(id) VALUES(?)',String(value));return String(value);};
+  const time=value=>value?.toDate?.().toISOString()|| (typeof value==='string'?value:null);
+  const entityTables={attendanceViolations:'attendance_violations',lateArrivalPenaltyLedger:'leave_deduction_approvals',payrollDeductionApprovals:'payroll_deduction_approvals'};
+  function project(sourcePath,data,removed=false){
+    const json=JSON.stringify(encode(data)),hash=digest([json,removed]);
+    if(get('SELECT revision_hash FROM source_records WHERE path=?',sourcePath)?.revision_hash===hash)return false;
+    const segments=sourcePath.split('/'),collection=segments.at(-2),id=segments.at(-1),at=new Date().toISOString();
+    sql.exec('BEGIN IMMEDIATE');
+    try{
+      run('INSERT INTO source_records VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET revision_hash=excluded.revision_hash,payload=excluded.payload,archived=excluded.archived,synchronized_at=excluded.synchronized_at',sourcePath,hash,json,removed?1:0,at);
+      run('INSERT OR IGNORE INTO source_revisions VALUES(?,?,?,?,?)',sourcePath,hash,json,removed?1:0,at);
+      if(collection==='users'){
+        run('INSERT INTO principals VALUES(?,?,?,?) ON CONFLICT(uid) DO UPDATE SET username=excluded.username,archived=excluded.archived,payload=excluded.payload',id,data.username||null,data.isDeleted||removed?1:0,json);
+        run('INSERT INTO employee_web_permissions VALUES(?,?,?,?) ON CONFLICT(uid) DO UPDATE SET enabled=excluded.enabled,revision=excluded.revision,payload=excluded.payload',id,data.webAccessEnabled===true?1:0,data.webAccessRevision||0,json);
+      }else if(collection==='customers')run('INSERT INTO customers VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,payload=excluded.payload',id,data.name||data.customerName||'',json);
+      else if(collection==='machines'){
+        const brand=brandKey(data.brand||data.manufacturer),model=text(data.model),modelId=model?digest([brand,model.toUpperCase()]):null,serial=serialKey(data.serialNumber),identity=serial&&!data.isDeleted&&!data.mergedInto?digest([brand,serial]):null;
+        if(modelId)run('INSERT OR IGNORE INTO machine_models VALUES(?,?,?)',modelId,brand,model);
+        const duplicate=identity?get('SELECT id FROM machines WHERE identity_key=? AND id<>?',identity,id):null;
+        if(duplicate)run('INSERT OR REPLACE INTO integrity_conflicts VALUES(?,?,?,?,?,0)',digest(sourcePath),sourcePath,'Duplicate normalized machine identity',JSON.stringify({machineId:id,otherMachineId:duplicate.id}),at);
+        if(data.mergedInto)machine(data.mergedInto);
+        run('INSERT INTO machines VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET manufacturer_id=excluded.manufacturer_id,model_id=excluded.model_id,customer_id=excluded.customer_id,serial_key=excluded.serial_key,identity_key=excluded.identity_key,organization=excluded.organization,location=excluded.location,service_mode=excluded.service_mode,needs_review=excluded.needs_review,archived=excluded.archived,merged_into=excluded.merged_into,payload=excluded.payload',id,brand,modelId,customer(data.customerId),serial||null,duplicate?null:identity,data.customerName||data.organizationName||'',data.location||'',data.serviceMode||'on_call',data.needsReview||duplicate||brand==='UNIDENTIFIED'?1:0,data.isDeleted||removed?1:0,data.mergedInto||null,json);
+        run('DELETE FROM machine_readers WHERE machine_id=?',id);for(const reader of data.historyReaderUids||[])run('INSERT OR IGNORE INTO machine_readers VALUES(?,?)',id,uid(reader));
+        if(data.contractNumber||data.amcStartDate||data.amcEndDate)run('INSERT OR REPLACE INTO machine_contracts VALUES(?,?,?,?,?,?)',id,id,data.serviceMode||'on_call',data.amcStartDate||null,data.amcEndDate||null,json);
+      }else if(collection==='counterReadings'){
+        const m=machine(segments[1]),record=sourcePath;
+        run('INSERT OR REPLACE INTO counter_readings VALUES(?,?,?,?,?,?,?)',record,m,uid(data.submittedByUid),data.observedAt||null,data.epoch||0,data.status||'pending_verification',json);
+        for(const [field,value]of Object.entries(data.counters||{}))if(Number.isSafeInteger(value)&&value>=0)run('INSERT OR REPLACE INTO counter_values VALUES(?,?,?)',record,field,value);
+        run('INSERT OR REPLACE INTO ocr_extractions VALUES(?,?,?,?)',record,data.originalText||'',typeof data.confidence==='number'?data.confidence:null,json);
+        for(const attachment of data.attachmentIds||[]){run('INSERT OR IGNORE INTO attachments(id,payload) VALUES(?,?)',attachment,'{}');run('INSERT OR IGNORE INTO machine_attachments VALUES(?,?)',m,attachment);}
+      }else if(collection==='serviceHistory'){
+        const m=machine(segments[1]),record=sourcePath;
+        run('INSERT OR REPLACE INTO service_records VALUES(?,?,?,?,?)',record,m,data.workOrderId||id,time(data.performedAt||data.completedAt),json);
+        if((data.type||data.workType)==='installation')run('INSERT OR REPLACE INTO installation_records VALUES(?,?,?,?,?)',record,m,data.workOrderId||id,time(data.performedAt||data.completedAt),json);
+        for(const [i,part]of (Array.isArray(data.replacementParts||data.parts)?data.replacementParts||data.parts:[]).entries()){
+          const name=typeof part==='string'?part:part.name||part.description||part.partName||'';
+          const table=/toner|ink|cartridge|consumable/i.test(name)?'consumables_history':'parts_replacements';
+          run(`INSERT OR REPLACE INTO ${table} VALUES(?,?,?,?,?)`,record+'_'+i,record,m,name,JSON.stringify(encode(part)));
+        }
+      }else if(collection==='timeline'){
+        const m=machine(segments[1]);run('INSERT OR REPLACE INTO lifecycle_events VALUES(?,?,?,?,?)',sourcePath,m,data.type||'',time(data.createdAt),json);
+        run('INSERT OR REPLACE INTO machine_audits VALUES(?,?,?,?,?)',sourcePath,m,uid(data.actorUid),time(data.createdAt),json);
+        if(data.updatedValue?.customerId)run('INSERT OR REPLACE INTO customer_assignment_history VALUES(?,?,?,?,?)',sourcePath,m,customer(data.updatedValue.customerId),time(data.createdAt),json);
+        if(data.updatedValue?.siteAddress||data.updatedValue?.location)run('INSERT OR REPLACE INTO machine_location_history VALUES(?,?,?,?,?)',sourcePath,m,time(data.createdAt),data.updatedValue.location||data.updatedValue.siteAddress,json);
+      }else if(collection==='machineAttachments')run('INSERT INTO attachments VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET owner_uid=excluded.owner_uid,sha256=excluded.sha256,mime=excluded.mime,size=excluded.size,payload=excluded.payload',id,uid(data.ownerUid),data.sha256||null,data.mime||null,data.size||0,json);
+      else if(collection==='machineReviewQueue')run('INSERT OR REPLACE INTO machine_reviews VALUES(?,?,?,?,?)',id,machine(data.machineId),data.status||'',data.assignedToUsername||'',json);
+      else if(collection==='counterOcrTemplates')run('INSERT OR REPLACE INTO ocr_templates VALUES(?,?,?)',id,brandKey(data.brand),json);
+      else if(collection==='attendanceViolations')run('INSERT OR REPLACE INTO attendance_violations VALUES(?,?,?,?,?,?)',id,uid(data.userId),data.period||'',data.date||'',data.category||'',json);
+      else if(entityTables[collection])run(`INSERT OR REPLACE INTO ${entityTables[collection]} VALUES(?,?,?,?)`,id,uid(data.userId),data.period||'',json);
+      else if(collection==='monthlyAttendance')run('INSERT INTO monthly_attendance VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,locked=excluded.locked,payload=excluded.payload',id,uid(data.userId),data.period||'',data.revision||0,data.locked?1:0,json);
+      else if(collection==='payrollEntries'){
+        let approval=data.attendanceApprovalId||null;
+        if(approval&&!get('SELECT id FROM monthly_attendance WHERE id=?',approval))run("INSERT OR IGNORE INTO monthly_attendance VALUES(?,?,?,0,0,'{}')",approval,uid(data.userId),data.period||'');
+        run('INSERT INTO payroll_records VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET attendance_id=excluded.attendance_id,status=excluded.status,net_pay=excluded.net_pay,payload=excluded.payload',id,uid(data.userId),data.period||'',approval,data.status||'',Number(data.netPay)||0,json);
+      }else if(collection==='notifications')run('INSERT OR REPLACE INTO notification_history VALUES(?,?,?,?,?,?,?)',id,uid(data.userId||data.recipientUid),data.category||data.type||'',data.severity||'information',data.status||'',time(data.createdAt),json);
+      sql.exec('COMMIT');return true;
+    }catch(error){sql.exec('ROLLBACK');throw error;}
+  }
+  function listMachines({brand='',serviceMode='',search='',incomplete=false,uid:reader=null,limit=100,offset=0}={}){
+    const predicates=['m.archived=0','m.merged_into IS NULL'],args=[];
+    if(brand){predicates.push('m.manufacturer_id=?');args.push(brand);}
+    if(serviceMode){predicates.push('m.service_mode=?');args.push(serviceMode);}
+    if(incomplete)predicates.push("(m.needs_review=1 OR m.serial_key IS NULL OR m.model_id IS NULL OR m.organization='')");
+    if(reader){predicates.push('EXISTS(SELECT 1 FROM machine_readers r WHERE r.machine_id=m.id AND r.uid=?)');args.push(reader);}
+    if(search){predicates.push('(m.organization LIKE ? ESCAPE \'\\\' OR m.serial_key LIKE ? ESCAPE \'\\\' OR m.location LIKE ? ESCAPE \'\\\' OR m.payload LIKE ? ESCAPE \'\\\')');const q='%'+search.replace(/[\\%_]/g,'\\$&')+'%';args.push(q,q,q,q);}
+    const where=predicates.join(' AND '),total=get('SELECT COUNT(*) n FROM machines m WHERE '+where,...args).n;
+    const rows=sql.prepare('SELECT m.id,m.payload FROM machines m WHERE '+where+' ORDER BY m.organization,m.id LIMIT ? OFFSET ?').all(...args,Math.min(500,Math.max(1,limit)),Math.max(0,offset));
+    return {total,rows:rows.map(r=>({...JSON.parse(r.payload),id:r.id})),offset,nextOffset:offset+rows.length<total?offset+rows.length:null};
+  }
+  return {sql,project,listMachines,integrity:()=>({foreignKeyErrors:sql.prepare('PRAGMA foreign_key_check').all(),check:sql.prepare('PRAGMA quick_check').get(),records:get('SELECT COUNT(*) n FROM source_records').n,conflicts:get('SELECT COUNT(*) n FROM integrity_conflicts WHERE resolved=0').n}),backup:target=>sqlite.backup(sql,target),close:()=>sql.close()};
+}
+function createRelationalProjection({db,filename,log=console.error}){
+  const store=openRelationalStore(filename),subscriptions=[],expected=new Set(),ready=new Set(),machineWatches=new Set();let lastError=null,backupDate=null,backupBusy=false,closed=false;
+  const roots=['users','customers','machines','machineAttachments','machineReviewQueue','counterOcrTemplates','counterSubmissions','serviceCalls','attendance','attendanceArchives','attendanceChangeRequests','attendanceViolations','attendanceViolationReviews','attendancePolicyVersions','leaveRequests','lateArrivalPenaltyRequests','lateArrivalPenaltyLedger','latePenaltyReversals','monthlyAttendance','payrollEntries','payrollDeductionApprovals','payrollAdjustments','payrollClarifications','salaryRecords','notifications','supportAlerts','locationAttemptEvents','locations','appSettings','holidays','auditLogs'];
+  function watch(query,name){
+    if(closed)return;expected.add(name);
+    const stop=query.onSnapshot(snapshot=>{
+      try{for(const change of snapshot.docChanges()){
+        store.project(change.doc.ref.path,change.doc.data(),change.type==='removed');
+        if(name==='machines'&&!machineWatches.has(change.doc.id)&&change.type!=='removed'){
+          machineWatches.add(change.doc.id);for(const child of ['counterReadings','serviceHistory','timeline'])watch(change.doc.ref.collection(child),'machines/'+change.doc.id+'/'+child);
+        }
+      }ready.add(name);lastError=null;}catch(error){ready.delete(name);lastError=error.code||error.name;log('Relational projection',name,lastError);}
+    },error=>{ready.delete(name);lastError=error.code||error.name;log('Relational listener',name,lastError);if(!closed)setTimeout(()=>watch(query,name),30000).unref();});subscriptions.push(stop);
+  }
+  async function dailyBackup(){
+    const date=new Date().toISOString().slice(0,10);if(backupDate===date||backupBusy||ready.size!==expected.size)return;
+    backupBusy=true;try{const directory=path.join(path.dirname(filename),'database-backups');fs.mkdirSync(directory,{recursive:true,mode:0o700});const destination=path.join(directory,'fsm-'+date+'.sqlite');await store.backup(destination);fs.chmodSync(destination,0o600);backupDate=date;}finally{backupBusy=false;}
+  }
+  let backupTimer;
+  return {...store,start(){roots.forEach(name=>watch(db.collection(name),name));backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,backupDate}),stop(){closed=true;clearInterval(backupTimer);subscriptions.forEach(stop=>stop());store.close();}};
+}
+module.exports={openRelationalStore,createRelationalProjection,encode};
