@@ -247,7 +247,9 @@ class _AdminCustomerDirectoryPageState
 
   List<List<String>> _readSpreadsheetRows(Uint8List bytes, String extension) {
     if (extension == 'csv') {
-      final text = String.fromCharCodes(bytes);
+      final text = utf8.decode(bytes).replaceFirst('\uFEFF', '');
+      if (text.split(RegExp(r'\r?\n')).first.contains(','))
+        return readMachineCsv(text);
       return text
           .split(RegExp(r'\r?\n'))
           .where((line) => line.trim().isNotEmpty)
@@ -617,6 +619,7 @@ class _AdminCustomerDirectoryPageState
         }
         if (prepared.isNotEmpty) {
           await batch.commit();
+          imported += prepared.length;
           final machineRows = prepared
               .map((entry) => machineFromCustomerImport(entry.$1, entry.$2))
               .whereType<Map<String, dynamic>>()
@@ -633,7 +636,6 @@ class _AdminCustomerDirectoryPageState
                 machineFailures.add('Row ${row['row']}: ${row['message']}');
             }
           }
-          imported += prepared.length;
         }
         if (mounted) setState(() => _imported = imported);
       }

@@ -103,6 +103,7 @@ class EmployeeLocationService : Service() {
     private var failedFetchThreshold = DEFAULT_FAILURE_THRESHOLD
     private var approvedLeaveRanges: List<Pair<String, String>> = emptyList()
     private var holidayDates: Set<String> = emptySet()
+    private var weeklyOffDays: Set<Int> = setOf(0)
     private var leaveDataReady = false
     private var holidayDataReady = false
     private var telephonyManager: TelephonyManager? = null
@@ -259,6 +260,7 @@ class EmployeeLocationService : Service() {
                 approvedLeaveRanges = snapshot?.documents.orEmpty().mapNotNull { document ->
                     val data = document.data ?: return@mapNotNull null
                     if (data["status"] != "approved") return@mapNotNull null
+                    if(data["leavePortion"] in listOf("half","first_half","second_half") || (data["dayPortion"] as? Number)?.toDouble()==0.5 || data["halfDay"]==true) return@mapNotNull null
                     val start = data["startDate"] as? String ?: return@mapNotNull null
                     val end = data["endDate"] as? String ?: return@mapNotNull null
                     start to end
@@ -285,6 +287,7 @@ class EmployeeLocationService : Service() {
                     Log.e(TAG, "Could not load Admin location interval", error)
                     return@addSnapshotListener
                 }
+                weeklyOffDays = (snapshot?.get("weeklyOffDays") as? List<*>)?.mapNotNull { (it as? Number)?.toInt()?.takeIf { day -> day in 0..6 } }?.toSet() ?: setOf(0)
                 workStartMinute = (snapshot?.getLong("workStartMinute") ?: WEEKDAY_START_MINUTES.toLong()).toInt()
                 workEndMinute = (snapshot?.getLong("workEndMinute") ?: WEEKDAY_END_MINUTES.toLong()).toInt()
                 saturdayEndMinute = (snapshot?.getLong("saturdayEndMinute") ?: SATURDAY_CUTOFF_MINUTES.toLong()).toInt()
