@@ -17,7 +17,7 @@ async function main(){
   const manifest=JSON.parse(fs.readFileSync(path.join(root,'outputs/android-release/milesweb-build61/android-release-61.json')));
   assert.equal(manifest.versionCode,61);assert.equal(manifest.releaseNotes,'');
   const health=await(await fetch('https://echelbee.in/fsm-api/health')).json();assert.equal(health.ready,true);assert.equal(health.build,61);
-  const version=await(await fetch('https://echelbee.in/fsm-portal/version.json?verify=60')).json();assert.equal(version.build,'61');assert.equal(version.version,manifest.versionName);
+  const version=await(await fetch('https://echelbee.in/fsm-portal/version.json?verify=61')).json();assert.equal(version.build,'61');assert.equal(version.version,manifest.versionName);
   const url='https://echelbee.in/fsm-portal/app-updates/EchElBeeFSM_build_61.apk';
   const response=await fetch(url,{signal:AbortSignal.timeout(240000)});assert.equal(response.status,200);
   const hash=crypto.createHash('sha256');let bytes=0;

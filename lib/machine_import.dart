@@ -59,11 +59,11 @@ Future<void> importMachineSpreadsheet(BuildContext context) async {
     final selected = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['csv', 'xlsx'],
-      withData: true,
     );
-    if (selected == null) return;
-    final file = selected.files.single, bytes = file.bytes;
-    if (bytes == null || bytes.length > 10 * 1024 * 1024)
+    if (selected.isEmpty) return;
+    final file = selected.single;
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty || bytes.length > 10 * 1024 * 1024)
       throw StateError('Choose a CSV or XLSX file smaller than 10 MB.');
     List<List<String>> rows;
     if (file.extension?.toLowerCase() == 'csv') {
