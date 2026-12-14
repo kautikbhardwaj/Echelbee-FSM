@@ -107,3 +107,14 @@ test('two approved leave halves combine without introducing false absence',async
  for(const portion of ['first_half','second_half'])await db.collection('leaveRequests').add({userId:uid,startDate:'2026-10-31',endDate:'2026-10-31',leaveType:'Casual Leave',leavePortion:portion,status:'approved'});
  const month=await attendance.monthly(uid,'2026-10');assert.equal(month.unpaidDays,0);assert.equal(month.approvedPaidLeaveDays,1);assert.equal(month.days.at(-1).portion,1);
 });
+
+
+test('overdue work and held-leave notices are durable and duplicate-safe',async()=>{
+ const events=require('./workflow-events').createWorkflowEvents(c,{attendance,machines:machine});
+ const ref=db.doc('serviceCalls/'+prefix+'_overdue');await ref.set({status:'assigned',workType:'service',serviceCallNumber:'SYNTHETIC-SC',customerName:'Synthetic Customer',dueAt:Timestamp.fromMillis(Date.now()-3600000),updatedAt:Timestamp.now()});
+ await events.tick();await events.tick();
+ const notices=(await db.collection('notifications').where('category','==','work_escalation').get()).docs.filter(d=>d.get('payload.workOrderId')===ref.id);assert.equal(notices.length,1);assert.equal(notices[0].get('emailTo'),'support@echelbee.in');
+ const held={userId:a,status:'held',leaveType:'Casual Leave',startDate:'2026-12-20',endDate:'2026-12-20',updatedAt:Timestamp.now()};
+ const event={params:{id:prefix+'_held'},data:{after:{data:()=>held}}};await events.leave(event);await events.leave(event);
+ assert.equal((await db.collection('notifications').where('userId','==',a).where('category','==','leave_held').get()).size,1);
+});
