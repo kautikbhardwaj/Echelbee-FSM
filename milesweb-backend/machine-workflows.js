@@ -48,18 +48,21 @@ function createMachineWorkflows(c) {
     return ref.id;
   }
   async function upsert(who, input, { source = 'manual', sourceId = null } = {}) {
+    let requestedExisting = false;
     if (input.id) {
-      const existing = await canRead(who, input.id);
-      input = { ...existing.data(), ...input };
+      const found = await db.doc('machines/' + id(input.id)).get();
+      if(found.exists){const existing = await canRead(who, input.id);input = { ...existing.data(), ...input };requestedExisting=true;}
+      else if(who.role!=='admin')fail('not-found','Machine not found.');
     }
     if(who.role==='admin'&&input.confirmVerifiedChange===true)reason(input.reason);
     if(!input.customerId&&(input.organizationName||input.customerName))input.customerId=await ensureCustomer(input,who);
     const serial = serialKey(input.serialNumber), brand = brandKey(input.brand || input.manufacturer);
     const matchingId = await identityMatch(brand, serial);
     if (matchingId && who.role !== 'admin') await canRead(who, matchingId);
-    if (input.id && matchingId && input.id !== matchingId) fail('already-exists', 'This manufacturer and serial number already belongs to another machine.');
+    if (input.id && matchingId && input.id !== matchingId && requestedExisting) fail('already-exists', 'This manufacturer and serial number already belongs to another machine.');
+    if(matchingId&&!requestedExisting)input.id=matchingId;
     const ref = db.doc('machines/' + (input.id ? id(input.id) : matchingId || db.collection('machines').doc().id));
-    if (input.id) await canRead(who, input.id);
+    if (input.id && (requestedExisting || matchingId)) await canRead(who, input.id);
     const identity = serial ? db.doc('machineIdentities/' + digest([brand, serial])) : null;
     await db.runTransaction(async tx => {
       const refs = [ref, ...(identity ? [identity] : [])];
