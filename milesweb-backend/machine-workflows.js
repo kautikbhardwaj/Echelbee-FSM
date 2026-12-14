@@ -11,6 +11,7 @@ function createMachineWorkflows(c) {
     const doc = await db.doc('machines/' + id(machineId)).get();
     if (!doc.exists) fail('not-found', 'Machine not found.');
     const row = doc.data();
+    if(row.isDeleted)fail('failed-precondition','This machine is in Trash. Restore it before adding activity.');
     if (who.role !== 'admin' && row.createdByUid !== who.uid && !(row.historyReaderUids || []).includes(who.uid)) fail('permission-denied', 'This machine is not assigned to you.');
     if (row.mergedInto) {
       const next = await db.doc('machines/' + id(row.mergedInto)).get();
@@ -65,6 +66,7 @@ function createMachineWorkflows(c) {
       const [prior, unique] = await tx.getAll(...refs);
       if (unique?.exists && unique.get('machineId') !== ref.id) fail('already-exists', 'Machine identity already registered.');
       const before = prior.data() || {};
+      if(before.isDeleted)fail('failed-precondition','Restore this machine from Trash before updating it.');
       const changes = {};
       for (const key of fields) if (typeof input[key] === 'string') changes[key] = clean(input[key], key === 'remarks' || key === 'siteAddress' ? 2000 : 200);
       const incoming = { ...changes, brand, manufacturer: brand, serialNumber: clean(input.serialNumber), serialKey: serial };
@@ -277,7 +279,7 @@ function createMachineWorkflows(c) {
     const work = event.data.after.data();
     if (!work || work.isDeleted) return;
     work.reportData ||= {};
-    const values = work.reportData.templateValues || {}, reporter = work.reportSubmittedByUid || work.reportData.submittedBy || work.updatedBy || work.createdBy;
+    const values = work.reportData.templateValues || {}, reporter = work.reportSubmittedByUid || work.reportData.submittedBy || work.updatedByUid || work.createdByUid || work.updatedBy || work.createdBy;
     const engineer = typeof reporter === 'string' ? (await db.doc('users/' + id(reporter)).get()).data() : null;
     const username = engineer?.username || work.engineerUsername || 'system';
     const owner = { uid: typeof reporter === 'string' ? reporter : 'system', username, role: 'admin' };
@@ -286,15 +288,17 @@ function createMachineWorkflows(c) {
     if (!serialNumber && !model && !work.machineId) return;
     const marker = digest([event.params.id, work.reportData, work.status, work.assignedEngineerUids || [], serialNumber, model]);
     const prior = await db.doc('machineSourceEvents/' + marker).get(); if (prior.exists) return;
-    const machineId = await upsert(owner, { id: work.machineId || null, serialNumber, model, brand: work.machineBrand || values.brand || model, customerName: work.customerName || work.organizationName || '', customerId: work.customerId || '', siteAddress: work.address || work.organizationAddress || '', contactPhone: work.phone || work.contactPhone || '', location: work.location || '', remarks: 'Imported from ' + (work.type || 'service') + ' report' }, { source: work.type || 'service_call', sourceId: event.params.id });
+    const machineId = await upsert(owner, { id: work.machineId || null, serialNumber, model, ...(work.machineBrand || values.brand || /\b(RICOH|SHARP)\b/i.test(model) ? {brand:work.machineBrand || values.brand || model}:{}), customerName: work.customerName || work.organizationName || '', customerId: work.customerId || '', siteAddress: work.address || work.organizationAddress || '', contactPhone: work.customerPhone || work.phone || work.contactPhone || '', location: work.location || '', remarks: 'Linked from ' + (work.workType || 'service') + ' work order' }, { source: work.workType || 'service', sourceId: event.params.id });
     const machine = db.doc('machines/' + machineId);
     await db.runTransaction(async tx => {
       const [markerDoc, m] = await tx.getAll(prior.ref, machine);
       if (markerDoc.exists) return;
-      const entry = { workOrderId: event.params.id, serviceCallNumber: work.serviceCallNumber || work.callNumber || '', type: work.type || 'service_call', status: work.status, reportData: work.reportData, engineerName: username, engineerUsername: username, parts: work.reportData.parts || values.parts || [], remarks: work.reportData.remarks || work.scope || '', performedAt: work.completedAt || stamp(), createdAt: stamp() };
-      tx.set(machine.collection('serviceHistory').doc(event.params.id), entry, { merge: true });
-      tx.create(machine.collection('timeline').doc(marker), { ...entry, type: 'report_updated', source: 'serviceCalls', actorUsername: username });
-      tx.set(machine, { historyReaderUids: [...new Set([...(m.get('historyReaderUids') || []), ...(work.assignedEngineerUids || [])])], lastServiceAt: work.completedAt || stamp(), updatedAt: stamp() }, { merge: true });
+      const parts=[];for(let index=1;index<=11;index++){const prefix='SparePart'+index,description=values[prefix+'Description'],quantity=Number(values[prefix+'QuantityUsed']);if(description&&quantity>0)parts.push({description,partNumber:values[prefix+'PartNumber']||'',serialNumber:values[prefix+'SerialNumber']||'',quantityUsed:quantity});}
+      const completed=work.status==='completed'&&Object.keys(work.reportData).length>0;
+      const entry = { workOrderId: event.params.id, serviceCallNumber: work.serviceCallNumber || work.callNumber || '', type: work.workType || 'service', workType:work.workType||'service', status: work.status, reportData: work.reportData, engineerName: engineer?.fullName||username, engineerUsername: username, replacementParts:parts, parts: work.reportData.parts || values.parts || [], meterReadings:Object.fromEntries(Object.entries(values).filter(([key])=>key.startsWith('Meter'))), remarks: work.reportData.workPerformed || work.reportData.engineerRemarks || work.scope || '', ...(completed?{performedAt:work.completedAt||work.reportSubmittedAt||stamp()}:{}), createdAt: stamp() };
+      if(completed)tx.set(machine.collection('serviceHistory').doc(event.params.id), entry, { merge: true });
+      tx.create(machine.collection('timeline').doc(marker), { ...entry, type: completed?'report_completed':'work_order_'+work.status, source: 'serviceCalls', actorUsername: username });
+      tx.set(machine, { historyReaderUids: [...new Set([...(m.get('historyReaderUids') || []), ...(work.assignedEngineerUids || [])])], ...(completed?{lastServiceAt:work.completedAt||work.reportSubmittedAt||stamp()}:{}), updatedAt: stamp() }, { merge: true });
       tx.create(prior.ref, { machineId, workOrderId: event.params.id, createdAt: stamp() });
       tx.set(event.data.after.ref, { machineId }, { merge: true });
     });

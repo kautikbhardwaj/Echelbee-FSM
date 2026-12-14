@@ -11,7 +11,13 @@ function createWorkflowEvents(c, { attendance, machines }) {
   }
   async function workOrder(event) {
     const work=event.data.after.data();if(!work||work.isDeleted)return;
-    await machines.indexWorkOrder(event);
+    try { await machines.indexWorkOrder(event); }
+    catch(error) {
+      if(!['invalid-argument','failed-precondition','not-found','already-exists','permission-denied'].includes(error.code))throw error;
+      const issue=c.db.doc('systemIssues/'+c.digest(['work-order-machine',event.params.id,error.code]));
+      await issue.set({type:'machine_link_review',workOrderId:event.params.id,status:'open',reason:error.message,updatedAt:c.stamp()},{merge:true});
+      await administrators('machine_link_review','Work order machine needs review',error.message,event.params.id+'_'+error.code,{}, {workOrderId:event.params.id});
+    }
     const assigned=[...new Set([...(work.assignedEngineerUids||[]),...(work.assignedToUid?[work.assignedToUid]:[])])];
     const eventId=c.digest([event.params.id,work.status,assigned,work.dueAt]);
     for(const uid of assigned){const person=(await c.db.doc('users/'+uid).get()).data();if(!person)continue;

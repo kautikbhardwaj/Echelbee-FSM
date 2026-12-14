@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import 'customer_directory.dart';
+import 'fsm_backend.dart';
 import 'work_order_policy.dart';
 
 String _clean(Object? value) => value is String ? value.trim() : '';
@@ -61,88 +62,19 @@ Future<DocumentReference<Map<String, dynamic>>> registerMachine({
   required Map<String, dynamic> details,
   String? preferredId,
 }) async {
-  final machines = database.collection('machines');
-  final serial = _clean(details['serialNumber']);
-  final key = _normalized(serial);
-  final modelKey = _normalized(_clean(details['model']));
-  final siteKey = _normalized(_clean(details['siteAddress']));
-  final preferredKey = _clean(preferredId);
-  final matches = await machines
-      .where('customerId', isEqualTo: customerId)
-      .get();
-  if (matches.docs.any(
-    (doc) => doc.id == preferredKey && doc.data()['isDeleted'] == true,
-  )) {
-    throw StateError('This machine is in Trash. Restore it before linking it.');
-  }
-  final serialMatches = key.isEmpty
-      ? <QueryDocumentSnapshot<Map<String, dynamic>>>[]
-      : matches.docs
-            .where(
-              (doc) => _normalized(_clean(doc.data()['serialNumber'])) == key,
-            )
-            .toList();
-  final active = matches.docs
-      .where((doc) => doc.data()['isDeleted'] != true)
-      .toList();
-  final preferred = active.where((doc) => doc.id == preferredKey).firstOrNull;
-  final weakMatches = modelKey.isEmpty
-      ? <QueryDocumentSnapshot<Map<String, dynamic>>>[]
-      : active.where((doc) {
-          final data = doc.data();
-          return _clean(data['serialNumber']).isEmpty &&
-              _normalized(_clean(data['model'])) == modelKey &&
-              (siteKey.isEmpty ||
-                  _normalized(_clean(data['siteAddress'])) == siteKey);
-        }).toList();
-  final reusableWeakMatch = weakMatches.length == 1 ? weakMatches.single : null;
-  final identity = key.isNotEmpty
-      ? 'serial:$key'
-      : preferredKey.isNotEmpty
-      ? 'source:$preferredKey'
-      : 'new:${DateTime.now().microsecondsSinceEpoch}';
-  final encoded = base64Url
-      .encode(utf8.encode('$customerId\u0000$identity'))
-      .replaceAll('=', '');
-  final fallback = key.isNotEmpty
-      ? machines.doc('serial_$encoded')
-      : preferredKey.isNotEmpty
-      ? machines.doc('asset_$encoded')
-      : machines.doc();
-  final ref =
-      preferred?.reference ??
-      reusableWeakMatch?.reference ??
-      active.where((doc) => doc.id == fallback.id).firstOrNull?.reference ??
-      fallback;
-  await database.runTransaction((transaction) async {
-    final data = (await transaction.get(ref)).data();
-    if (data?['isDeleted'] == true ||
-        serialMatches.any((doc) => doc.data()['isDeleted'] == true)) {
-      throw StateError(
-        'This machine is in Trash. Restore it before linking it.',
-      );
-    }
-    final serviceMode = _clean(details['serviceMode']);
-    transaction.set(ref, {
+  final candidate =
+      '${details['brand'] ?? details['manufacturer'] ?? details['model'] ?? ''}';
+  final upper = candidate.toUpperCase();
+  final result = await callFsmBackend('machineUpsert', {
+    'machine': {
+      ...details,
+      'id': preferredId,
       'customerId': customerId,
-      for (final field in details.entries)
-        if (field.value != null &&
-            (field.value is! String || _clean(field.value).isNotEmpty))
-          field.key: field.value,
-      'serialKey': key,
-      'serviceMode': const {'amc', 'on_call'}.contains(serviceMode)
-          ? serviceMode
-          : _clean(data?['serviceMode']).isNotEmpty
-          ? data!['serviceMode']
-          : 'on_call',
-      'status': data?['status'] ?? 'installed',
-      'isDeleted': false,
-      'createdByUid': data?['createdByUid'] ?? administratorUid,
-      'createdAt': data?['createdAt'] ?? FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+      if (upper.contains('RICOH') || upper.contains('SHARP'))
+        'brand': upper.contains('RICOH') ? 'RICOH' : 'SHARP',
+    },
   });
-  return ref;
+  return database.collection('machines').doc(result['machineId'] as String);
 }
 
 Future<void> indexWorkOrderMachine({
