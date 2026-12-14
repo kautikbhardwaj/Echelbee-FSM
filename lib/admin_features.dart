@@ -5183,190 +5183,24 @@ class LateArrivalPenaltyApprovalsPage extends StatelessWidget {
     remarkController.dispose();
     if (confirmed != true || !context.mounted) return;
 
-    final db = FirebaseFirestore.instance;
-    final requestRef = request.reference;
-    final ledgerRef = db.collection('lateArrivalPenaltyLedger').doc(request.id);
-    final notificationRef = db
-        .collection('notifications')
-        .doc('late_penalty_${request.id}_$decision');
-    final auditRef = db.collection('auditLogs').doc();
     try {
-      if (decision == 'approved') {
-        final eligibleDates = (data['lateDates'] as List? ?? const [])
-            .whereType<String>()
-            .toList();
-        final eligibility = await Future.wait([
-          db
-              .collection('leaveRequests')
-              .where('userId', isEqualTo: data['userId'])
-              .where('status', isEqualTo: 'approved')
-              .get(),
-          db.collection('holidays').get(),
-        ]);
-        final approvedLeaves =
-            (eligibility[0] as QuerySnapshot<Map<String, dynamic>>).docs
-                .map((doc) => doc.data())
-                .toList();
-        final holidayDates =
-            (eligibility[1] as QuerySnapshot<Map<String, dynamic>>).docs
-                .where((doc) => doc.data()['isDeleted'] != true)
-                .map((doc) => doc.data()['date'])
-                .whereType<String>()
-                .toSet();
-        for (final day in eligibleDates) {
-          final date = DateTime.tryParse(day);
-          if (date == null ||
-              date.weekday == DateTime.sunday ||
-              holidayDates.contains(day)) {
-            throw StateError(
-              'A linked date is no longer an eligible scheduled workday. Refresh and review the request.',
-            );
-          }
-          final hasLeave = approvedLeaves.any((leave) {
-            final start = DateTime.tryParse('${leave['startDate']}');
-            final end = DateTime.tryParse('${leave['endDate']}');
-            return start != null &&
-                end != null &&
-                !date.isBefore(DateTime(start.year, start.month, start.day)) &&
-                !date.isAfter(DateTime(end.year, end.month, end.day));
-          });
-          if (hasLeave) {
-            throw StateError(
-              'Approved leave now covers $day. Review the request before deciding.',
-            );
-          }
-        }
-      }
-      await db.runTransaction((transaction) async {
-        final current = await transaction.get(requestRef);
-        final ledger = await transaction.get(ledgerRef);
-        final notification = await transaction.get(notificationRef);
-        if (!current.exists || current.data()?['status'] != 'pending') {
-          throw StateError(
-            'This request was already reviewed. Refresh the list.',
-          );
-        }
-        if (decision == 'approved' && ledger.exists) {
-          throw StateError(
-            'A leave ledger entry already exists for this request.',
-          );
-        }
-        final currentData = current.data()!;
-        final linkedIds =
-            (currentData['lateAttendanceIds'] as List? ?? const [])
-                .whereType<String>()
-                .toList();
-        final dates = (currentData['lateDates'] as List? ?? const [])
-            .whereType<String>()
-            .toList();
-        if (linkedIds.length != 3 || dates.length != 3) {
-          throw StateError(
-            'The request is missing its three linked attendance records.',
-          );
-        }
-        final linkedPunches = await Future.wait(
-          linkedIds.map(
-            (id) => transaction.get(db.collection('attendance').doc(id)),
-          ),
-        );
-        if (linkedIds.toSet().length != 3 || dates.toSet().length != 3) {
-          throw StateError(
-            'A late-arrival deduction must link three separate workdays.',
-          );
-        }
-        final grace = (currentData['graceMinutes'] as num?)?.toInt() ?? 0;
-        for (var index = 0; index < linkedPunches.length; index++) {
-          final row = linkedPunches[index].data();
-          final stamp = row?['eventAt'];
-          final lateDate = DateTime.tryParse(dates[index]);
-          if (!linkedPunches[index].exists ||
-              row?['userId'] != currentData['userId'] ||
-              row?['eventType'] != 'checkIn' ||
-              row?['voided'] == true ||
-              row?['workDate'] != dates[index] ||
-              stamp is! Timestamp ||
-              !isLateArrival(
-                stamp.toDate(),
-                graceMinutes: grace,
-                startMinute:
-                    currentData['startMinute'] as int? ??
-                    standardWorkStartMinute,
-              ) ||
-              lateDate == null ||
-              lateDate.weekday == DateTime.sunday ||
-              row?['latePenaltyExempt'] == true ||
-              row?['officialDutyExempt'] == true ||
-              row?['attendanceRegularized'] == true ||
-              row?['adminApprovedException'] == true ||
-              row?['source'] == 'admin_approved_request' ||
-              row?['source'] == 'admin_standard_day') {
-            throw StateError(
-              'A linked attendance record changed or is no longer eligible. Review the attendance history before deciding.',
-            );
-          }
-        }
-        transaction.update(requestRef, {
-          'status': decision,
-          'reviewedByUid': administratorUid,
-          'reviewedAt': FieldValue.serverTimestamp(),
-          'reviewerRemarks': remarks,
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-        if (decision == 'approved') {
-          transaction.set(ledgerRef, {
-            'userId': currentData['userId'],
-            'employeeName': currentData['employeeName'],
-            'employeeId': currentData['employeeId'],
-            'period': currentData['period'],
-            'groupNumber': currentData['groupNumber'],
-            'penaltyDays': currentData['penaltyDays'],
-            'leaveType': currentData['leaveType'],
-            'lateDates': currentData['lateDates'],
-            'approvalRequestId': request.id,
-            'approvedByUid': administratorUid,
-            'approvedAt': FieldValue.serverTimestamp(),
-            'createdAt': FieldValue.serverTimestamp(),
-          });
-        }
-        transaction.set(auditRef, {
-          'action': 'late_arrival_penalty_$decision',
-          'performedByUid': administratorUid,
-          'targetUserId': currentData['userId'],
-          'targetRecord': 'lateArrivalPenaltyRequests/${request.id}',
-          'period': currentData['period'],
-          'lateDates': currentData['lateDates'],
-          'penaltyDays': currentData['penaltyDays'],
-          'reviewerRemarks': remarks,
-          'createdAt': FieldValue.serverTimestamp(),
-          'outcome': 'success',
-        });
-        if (!notification.exists) {
-          transaction.set(notificationRef, {
-            'userId': currentData['userId'],
-            'type': 'late_arrival_penalty_$decision',
-            'title': decision == 'approved'
-                ? 'Late-arrival leave deduction approved'
-                : 'Late-arrival leave request rejected',
-            'message': decision == 'approved'
-                ? 'One Casual Leave day was deducted after administrator approval.'
-                : 'Your late-arrival leave request was rejected. Your leave balance was not changed.',
-            'referenceId': request.id,
-            'read': false,
-            'createdAt': FieldValue.serverTimestamp(),
-          });
-        }
+      await callFsmBackend('reviewLateDeduction', {
+        'id': request.id,
+        'decision': decision,
+        'reason': remarks.isEmpty
+            ? 'Administrator reviewed late-arrival proposal'
+            : remarks,
       });
-      if (context.mounted) {
+      if (context.mounted)
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               decision == 'approved'
-                  ? 'Approved leave deduction recorded for payroll.'
-                  : 'Request rejected; payroll is unchanged.',
+                  ? 'Approved leave deduction recorded. Salary impact requires payroll approval.'
+                  : 'Proposal rejected.',
             ),
           ),
         );
-      }
     } on StateError catch (error) {
       if (context.mounted)
         ScaffoldMessenger.of(context)
@@ -5388,9 +5222,9 @@ class LateArrivalPenaltyApprovalsPage extends StatelessWidget {
   ) async {
     final ids = (data['lateAttendanceIds'] as List? ?? const [])
         .whereType<String>()
-        .take(3)
+        .take(30)
         .toList();
-    if (ids.length != 3) return const [null, null, null];
+    if (ids.isEmpty) return const [];
     final docs = await Future.wait(
       ids.map(
         (id) =>

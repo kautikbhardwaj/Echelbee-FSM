@@ -254,6 +254,48 @@ function createAttendanceWorkflows(c) {
     await db.runTransaction(async tx => { const prior = await tx.get(ref); if (!prior.exists) fail('not-found', 'Query not found.'); tx.update(ref, { status: data.status, response: why, reviewedByUsername: who.username, updatedAt: stamp() }); audit(tx, who, 'payroll_query_reviewed', ref.path, { status: prior.get('status') }, { status: data.status }, why, prior.get('period')); });
     return { saved: true };
   };
+  async function reconcileLateProposals(employee, summary) {
+    const rows = summary.days.filter(d => d.active && !d.future && d.late && !['waive', 'reject_violation'].includes(d.review?.decision));
+    const every = attendancePolicy(summary.policy).latePenaltyEvery;
+    for (let offset = 0; offset + every <= rows.length; offset += every) {
+      const group = offset / every + 1, dates = rows.slice(offset, offset + every).map(r => r.date);
+      const ref = db.doc('lateArrivalPenaltyRequests/' + employee.uid + '_' + summary.period + '_late_' + group);
+      await db.runTransaction(async tx => {
+        const prior = await tx.get(ref); if (prior.exists) return;
+        tx.create(ref, { userId: employee.uid, username: employee.username, employeeName: employee.fullName, employeeId: employee.employeeId || '', period: summary.period, groupNumber: group, penaltyDays: 1, leaveType: 'Casual Leave', lateDates: dates, lateAttendanceIds: dates.map(date => employee.uid + '_' + date + '_in'), graceMinutes: rows[offset].policy.lateArrivalGraceMinutes, startMinute: rows[offset].policy.workStartMinute, policyRevision: rows[offset].policyRevision, every, status: 'pending', createdAt: stamp(), updatedAt: stamp() });
+      });
+    }
+  }
+  actions.reviewLateDeduction = async ({ auth, data }) => {
+    const who = await actor(auth, { administrator: true });
+    if (!['approved', 'rejected', 'waived'].includes(data.decision)) fail('invalid-argument', 'Choose an approval decision.');
+    const ref = db.doc('lateArrivalPenaltyRequests/' + id(data.id)), request = await ref.get();
+    if (!request.exists) fail('not-found', 'Deduction proposal not found.');
+    const uid = request.get('userId'), period = request.get('period'), summary = await monthly(uid, period);
+    const dates = request.get('lateDates') || [];
+    if (data.decision === 'approved' && (dates.length !== (request.get('every') || 3) || new Set(dates).size !== dates.length || dates.some(date => !summary.days.some(day => day.date === date && day.late && !day.needsReview)))) fail('failed-precondition', 'A linked punch or exemption changed. Review the qualifying attendance before approving.');
+    const why = reason(data.reason || 'Administrator reviewed late-arrival proposal');
+    await db.runTransaction(async tx => {
+      const [current, ledger, month, payroll] = await tx.getAll(ref, db.doc('lateArrivalPenaltyLedger/' + ref.id), db.doc('monthlyAttendance/' + uid + '_' + period), db.doc('payrollEntries/' + uid + '_' + period));
+      if (current.get('status') !== 'pending' || ledger.exists) fail('already-exists', 'This proposal was already reviewed.');
+      if (month.get('locked') || ['processed', 'paid'].includes(payroll.get('status'))) fail('failed-precondition', 'Attendance is locked. Reopen it before reviewing deductions.');
+      tx.update(ref, { status: data.decision, reviewerRemarks: why, reviewedByUid: who.uid, reviewedByUsername: who.username, reviewedAt: stamp(), updatedAt: stamp() });
+      if (data.decision === 'approved') tx.create(ledger.ref, { userId: uid, username: request.get('username') || '', employeeName: request.get('employeeName'), employeeId: request.get('employeeId') || '', period, groupNumber: request.get('groupNumber'), penaltyDays: 1, leaveType: 'Casual Leave', lateDates: dates, approvalRequestId: ref.id, approvedByUid: who.uid, approvedByUsername: who.username, approvedAt: stamp(), createdAt: stamp() });
+      audit(tx, who, 'late_deduction_' + data.decision, ref.path, { status: 'pending' }, { status: data.decision, lateDates: dates, employeeUsername: request.get('username') || '' }, why, period);
+    });
+    await notification({ recipientUid: uid, employee: { fullName: request.get('employeeName'), username: request.get('username') || '', employeeId: request.get('employeeId') || '' }, category: 'late_leave_decision', title: 'Late-arrival leave decision', message: `${period}: proposal ${data.decision}. ${why} Salary impact, if any, requires a separate payroll decision.`, eventId: ref.id + '_' + data.decision, action: { kind: 'attendance', period } });
+    return { saved: true };
+  };
+  actions.bulkAttendanceReview = async ({ auth, data }) => {
+    await actor(auth, { administrator: true });
+    if (!Array.isArray(data.dates) || !data.dates.length || data.dates.length > 31 || new Set(data.dates).size !== data.dates.length) fail('invalid-argument', 'Select between one and 31 distinct attendance dates.');
+    const results = [];
+    for (const date of data.dates) {
+      try { await actions.reviewAttendanceViolation({ auth, data: { ...data, date } }); results.push({ date, saved: true }); }
+      catch (error) { results.push({ date, saved: false, message: error.message, code: error.code }); }
+    }
+    return { results };
+  };
   async function recordAttendanceEvent(event) {
     const punch = event.data.after.data();
     if (!punch?.userId || punch.voided) return;
@@ -262,6 +304,7 @@ function createAttendanceWorkflows(c) {
     const employee = { uid: employeeDoc.id, ...employeeDoc.data() }, summary = await monthly(employee.uid, punch.workDate.slice(0, 7));
     const day = summary.days.find(d => d.date === punch.workDate);
     if (!day) return;
+    await reconcileLateProposals(employee, summary);
     for (const category of ['late', 'early']) {
       const ref = db.doc('attendanceViolations/' + employee.uid + '_' + punch.workDate + '_' + category);
       if (!day[category]) { if ((await ref.get()).exists) await ref.set({ active: false, updatedAt: stamp() }, { merge: true }); continue; }

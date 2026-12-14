@@ -26,6 +26,8 @@ Future<Map<String, dynamic>> callFsmBackend(
     'employeeDeductions',
     'raisePayrollQuery',
     'reviewPayrollQuery',
+    'reviewLateDeduction',
+    'bulkAttendanceReview',
     'machineUpsert',
     'machineDirectory',
     'machineDetails',

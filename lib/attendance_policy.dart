@@ -99,7 +99,9 @@ bool isLateArrival(
   final weekday =
       india.weekday >= DateTime.monday && india.weekday <= DateTime.saturday;
   final safeGrace = graceMinutes.clamp(0, 180);
-  return weekday && india.hour * 60 + india.minute > startMinute + safeGrace;
+  return weekday &&
+      india.hour * 60 + india.minute + india.second / 60 >
+          startMinute + safeGrace;
 }
 
 /// Each complete block of eligible late arrivals proposes one leave day.
