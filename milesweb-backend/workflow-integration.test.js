@@ -89,3 +89,21 @@ test('carry-forward groups span months once and a waiver reverses the linked lea
  await attendance.actions.reviewAttendanceViolation({auth:auth(admin),data:{userId:uid,date:'2026-09-28',decision:'waive',reason:'Approved prior-month exemption'}});
  assert.equal((await c.getByUser('latePenaltyReversals',uid)).length,1);assert.equal((await attendance.monthly(uid,'2026-10')).approvedLeaveDeductionDays,0);
 });
+
+
+test('bulk approval preserves individual stale-record and mandatory-review gates',async()=>{
+ const good=prefix+'_bulk_good',bad=prefix+'_bulk_bad';
+ for(const uid of [good,bad]){await db.doc('users/'+uid).set({username:uid===good?'bulk_good':'bulk_bad',fullName:'Synthetic bulk employee',role:'employee',accountStatus:'active',dateOfJoining:'2026-10-31'});}
+ for(const[type,time]of [['checkIn','09:30:00'],['checkOut','14:30:00']])await db.doc(`attendance/${good}_2026-10-31_${type==='checkIn'?'in':'out'}`).set({userId:good,workDate:'2026-10-31',eventType:type,eventAt:Timestamp.fromDate(new Date('2026-10-31T'+time+'+05:30'))});
+ const months=await Promise.all([good,bad].map(uid=>attendance.monthly(uid,'2026-10')));
+ const result=await attendance.actions.bulkApproveAttendanceMonths({auth:auth(admin),data:{period:'2026-10',employees:months.map(m=>({userId:m.userId,inputHash:m.inputHash})),reason:'Synthetic independent bulk approval'}});
+ assert.equal(result.results.find(r=>r.userId===good).approved,true);assert.equal(result.results.find(r=>r.userId===bad).approved,false);
+ assert.equal((await db.doc('monthlyAttendance/'+bad+'_2026-10').get()).exists,false);
+ await assert.rejects(attendance.actions.bulkApproveAttendanceMonths({auth:auth(a),data:{period:'2026-10',employees:[],reason:'Unauthorized test'}}),/Administrator/);
+});
+
+test('two approved leave halves combine without introducing false absence',async()=>{
+ const uid=prefix+'_halves';await db.doc('users/'+uid).set({username:'two_halves',fullName:'Synthetic Half Days',role:'employee',accountStatus:'active',dateOfJoining:'2026-10-31'});
+ for(const portion of ['first_half','second_half'])await db.collection('leaveRequests').add({userId:uid,startDate:'2026-10-31',endDate:'2026-10-31',leaveType:'Casual Leave',leavePortion:portion,status:'approved'});
+ const month=await attendance.monthly(uid,'2026-10');assert.equal(month.unpaidDays,0);assert.equal(month.approvedPaidLeaveDays,1);assert.equal(month.days.at(-1).portion,1);
+});

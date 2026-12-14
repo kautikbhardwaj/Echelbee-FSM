@@ -223,7 +223,10 @@ service cloud.firestore {
       allow get: if admin()
         || (self(uid) && resource.data.get('isDeleted', false) != true);
       allow list: if admin();
-      allow update: if admin()
+      allow update: if (admin()
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'attendanceExemption', 'webAccessEnabled', 'webAccessRevision'
+          ]))
         || (self(uid)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'fullName', 'mobileNumber', 'emergencyContact', 'address', 'updatedAt'
