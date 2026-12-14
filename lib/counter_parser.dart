@@ -44,26 +44,60 @@ Map<String, dynamic> parseCounterLocally(
             .firstOrNull;
         final bounds = matching?['bounds'];
         if (bounds is Map) {
-          final top = (bounds['top'] as num? ?? 0).toDouble(),
-              left = (bounds['left'] as num? ?? 0).toDouble(),
-              height = (bounds['height'] as num? ?? 20).toDouble();
+          double position(Map b, String k) => (b[k] as num? ?? 0).toDouble();
+          double alignment(Map b) =>
+              (position(b, 'top') +
+                      position(b, 'height') / 2 -
+                      position(bounds, 'top') -
+                      position(bounds, 'height') / 2 -
+                      position(bounds, 'slope') *
+                          (position(b, 'left') +
+                              position(b, 'width') / 2 -
+                              position(bounds, 'left') -
+                              position(bounds, 'width') / 2))
+                  .abs();
           final candidates =
               lines.whereType<Map>().where((line) {
                 final b = line['bounds'];
-                return b is Map &&
-                    number('${line['text']}') != null &&
-                    ((b['top'] as num? ?? 0) - top).abs() <
-                        (height > 20 ? height : 20) &&
-                    (b['left'] as num? ?? 0) > left;
+                if (b is! Map ||
+                    number('${line['text']}') == null ||
+                    position(b, 'left') <= position(bounds, 'left'))
+                  return false;
+                final height = [
+                  position(bounds, 'height'),
+                  position(b, 'height'),
+                  20.0,
+                ].reduce((a, b) => a > b ? a : b);
+                return alignment(b) < height;
               }).toList()..sort(
-                (a, b) => ((a['bounds']['left'] as num).compareTo(
-                  b['bounds']['left'] as num,
-                )),
+                (a, b) =>
+                    alignment(a['bounds']).compareTo(alignment(b['bounds'])),
               );
           if (candidates.isNotEmpty) n = number('${candidates.first['text']}');
         }
       }
-      n ??= i + 1 < rows.length ? number(rows[i + 1]) : null;
+      if (n == null && i + 1 < rows.length) {
+        final label = lines
+            .whereType<Map>()
+            .where((line) => '${line['text']}'.trim() == rows[i])
+            .firstOrNull?['bounds'];
+        final next = lines
+            .whereType<Map>()
+            .where((line) => '${line['text']}'.trim() == rows[i + 1])
+            .firstOrNull?['bounds'];
+        if (label is! Map) {
+          n = number(rows[i + 1]);
+        } else if (next is Map) {
+          final gap = (next['top'] as num) - (label['top'] as num);
+          final height = (label['height'] as num? ?? 20).toDouble();
+          final width = (label['width'] as num? ?? 80).toDouble();
+          if (gap >= 0 &&
+              gap < (height > 20 ? height : 20) * 2.5 &&
+              ((next['left'] as num) - (label['left'] as num)).abs() <
+                  (width > 80 ? width : 80))
+            n = number(rows[i + 1]);
+        }
+      }
       if (n != null && n >= 0) counters[alias.key] = n;
       break;
     }
