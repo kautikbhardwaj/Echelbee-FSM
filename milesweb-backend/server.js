@@ -1,4 +1,5 @@
 "use strict";
+const {createSiteHealth}=require('./site-health');
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -174,6 +175,7 @@ async function main() {
   const machines = createMachineWorkflows(context);
   const notifications = createWorkflowNotifications(context);
   const events = createWorkflowEvents(context, { attendance, machines });
+  const siteHealth = createSiteHealth(context);
   let monitoring;
   const worker = createWorker({ db, monitoring: () => monitoring, attendance, machines, notifications, events });
   monitoring = createMonitoringService({
@@ -190,9 +192,11 @@ async function main() {
   relational.start();
   await worker.start();
   events.start();
+  siteHealth.start();
   const stop = () => {
     relational.stop();
     events.stop();
+    siteHealth.stop();
     worker.stop();
     server.close(() => process.exit(0));
   };
