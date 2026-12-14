@@ -2,6 +2,9 @@ package `in`.echelbee.fsm
 
 import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.android.gms.tasks.Tasks
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.net.HttpURLConnection
@@ -70,12 +73,16 @@ internal object SupportMailSender {
                     connection.readTimeout = 15000
                     connection.doOutput = true
                     connection.setRequestProperty("Content-Type", "application/json")
+                    val profile=try { Tasks.await(FirebaseFirestore.getInstance().collection("users").document(uid).get(),8,TimeUnit.SECONDS) }catch(_:Exception){null}
                     val payload = JSONObject()
                         .put("idToken", token)
                         .put("uid", uid)
                         .put("alertId", alertId)
                         .put("employeeName", employeeName)
                         .put("employeeId", employeeId)
+                        .put("username",profile?.getString("username").orEmpty())
+                        .put("department",profile?.getString("department").orEmpty())
+                        .put("designation",profile?.getString("designation").orEmpty())
                         .put("alertType", alertType)
                         .put("message", message)
                         .put("failureThreshold", failureThreshold)
