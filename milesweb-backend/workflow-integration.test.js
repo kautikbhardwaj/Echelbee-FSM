@@ -118,3 +118,23 @@ test('overdue work and held-leave notices are durable and duplicate-safe',async(
  const event={params:{id:prefix+'_held'},data:{after:{data:()=>held}}};await events.leave(event);await events.leave(event);
  assert.equal((await db.collection('notifications').where('userId','==',a).where('category','==','leave_held').get()).size,1);
 });
+
+
+test('waived or paid negative leave is settled once and cannot be deducted again next month',async()=>{
+ await db.doc('appSettings/organization').set({monthlyLeaveAccrual:{'Casual Leave':0,'Sick Leave':0}},{merge:true});
+ for(const decision of ['waive','approve_lop']){
+  const uid=prefix+'_negative_'+decision;
+  await db.doc('users/'+uid).set({username:'negative_'+decision,fullName:'Synthetic Negative Leave',employeeId:'NEG-'+decision,role:'employee',accountStatus:'active',dateOfJoining:'2026-10-31'});
+  await db.collection('salaryRecords').add({userId:uid,baseMonthlySalary:27000,effectiveFrom:'2026-01-01'});
+  await db.collection('leaveRequests').add({userId:uid,startDate:'2026-10-31',endDate:'2026-10-31',leaveType:'Casual Leave',status:'approved'});
+  let month=await attendance.monthly(uid,'2026-10');assert.equal(month.negativeLeaveBalance,-1);
+  await assert.rejects(attendance.actions.approveAttendanceMonth({auth:auth(admin),data:{userId:uid,period:'2026-10',inputHash:month.inputHash}}),/negative leave/);
+  await attendance.actions.decidePayrollDeduction({auth:auth(admin),data:{userId:uid,period:'2026-10',decision,days:1,reason:'Synthetic authorized negative leave decision'}});
+  month=await attendance.monthly(uid,'2026-10');await attendance.actions.approveAttendanceMonth({auth:auth(admin),data:{userId:uid,period:'2026-10',inputHash:month.inputHash}});
+  const preview=await attendance.actions.previewApprovedPayroll({auth:auth(admin),data:{userId:uid,period:'2026-10'}});
+  const final=await attendance.actions.finalizeApprovedPayroll({auth:auth(admin),data:{userId:uid,period:'2026-10',calculationHash:preview.calculation.calculationHash}});
+  assert.equal(final.payroll.netPay,decision==='waive'?1000:0);
+  assert.equal((await c.getByUser('leaveAdjustmentLedger',uid)).length,1);
+  assert.equal((await attendance.monthly(uid,'2026-11')).negativeLeaveBalance,0);
+ }
+});
