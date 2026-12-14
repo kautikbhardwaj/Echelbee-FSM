@@ -5,7 +5,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
@@ -109,6 +112,34 @@ class EmployeeLocationService : Service() {
     private var incomingNumber: String = ""
     private val handler = Handler(Looper.getMainLooper())
     private val db by lazy { FirebaseFirestore.getInstance() }
+    private var providerReceiverRegistered = false
+    private var lastProviderEnabled: Boolean? = null
+    private val providerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val enabled = isDeviceLocationEnabled()
+            if (lastProviderEnabled == enabled) return
+            lastProviderEnabled = enabled
+            val uid = employeeUid ?: return
+            // Provider changes invalidate existing fused callbacks. Restart only
+            // inside the authorized attendance window, and request a fresh fix
+            // immediately on recovery rather than waiting another full interval.
+            stopLocationUpdates()
+            lastScheduledAttemptAt = 0L
+            refreshSchedule()
+            if (enabled && isLocationTrackingTime()) checkLocationFailure(uid, force = true)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        lastProviderEnabled = isDeviceLocationEnabled()
+        ContextCompat.registerReceiver(this, providerReceiver,
+            IntentFilter().apply {
+                addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
+                addAction(LocationManager.MODE_CHANGED_ACTION)
+            }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        providerReceiverRegistered = true
+    }
 
     private val scheduleRefresh = object : Runnable {
         override fun run() {
@@ -764,13 +795,13 @@ class EmployeeLocationService : Service() {
         else if (activeCallRef == null) unregisterCallStateListener()
     }
 
-    private fun checkLocationFailure(uid: String) {
+    private fun checkLocationFailure(uid: String, force: Boolean = false) {
         val now = System.currentTimeMillis()
         val lastAcknowledged = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
             .getLong("last_location_synced_at_$uid", 0L)
-        if (!LocationQueuePolicy.shouldRequestScheduledFix(
+        if (scheduledFixInFlight || (!force && !LocationQueuePolicy.shouldRequestScheduledFix(
                 now, lastAcknowledged, lastScheduledAttemptAt, updateIntervalMs, scheduledFixInFlight,
-            )) return
+            ))) return
         lastScheduledAttemptAt = now
         if (!isDeviceLocationEnabled()) {
             recordTimedFailure(
@@ -798,6 +829,7 @@ class EmployeeLocationService : Service() {
         LocationServices.getFusedLocationProviderClient(this)
             .getCurrentLocation(request, cancellation.token)
             .addOnSuccessListener { location ->
+                if (scheduledFixCancellation !== cancellation) return@addOnSuccessListener
                 scheduledFixInFlight = false
                 scheduledFixCancellation = null
                 if (!isLocationTrackingTime()) return@addOnSuccessListener
@@ -805,6 +837,7 @@ class EmployeeLocationService : Service() {
                 else recordTimedFailure(uid, "location_not_updated", System.currentTimeMillis(), "location_provider_timeout")
             }
             .addOnFailureListener { failure ->
+                if (scheduledFixCancellation !== cancellation) return@addOnFailureListener
                 scheduledFixInFlight = false
                 scheduledFixCancellation = null
                 if (isLocationTrackingTime()) recordTimedFailure(
@@ -961,11 +994,16 @@ class EmployeeLocationService : Service() {
         locationStartPending = true
         client.requestLocationUpdates(request, callback, Looper.getMainLooper())
             .addOnSuccessListener {
+                if (locationCallback !== callback) {
+                    client.removeLocationUpdates(callback)
+                    return@addOnSuccessListener
+                }
                 locationStartPending = false
                 locationUpdatesActive = true
                 Log.i(TAG, "Scheduled location updates started for $uid")
             }
             .addOnFailureListener { error ->
+                if (locationCallback !== callback) return@addOnFailureListener
                 locationStartPending = false
                 locationCallback = null
                 Log.e(TAG, "Could not start location updates", error)
@@ -1513,6 +1551,10 @@ class EmployeeLocationService : Service() {
 
     override fun onDestroy() {
         stopTracking()
+        if (providerReceiverRegistered) {
+            unregisterReceiver(providerReceiver)
+            providerReceiverRegistered = false
+        }
         super.onDestroy()
     }
 
