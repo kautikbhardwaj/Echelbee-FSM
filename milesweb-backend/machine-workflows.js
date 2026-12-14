@@ -106,6 +106,7 @@ function createMachineWorkflows(c) {
       try{
         const existing=await receipt.get();if(existing.exists){results.push({row:rowIndex+2,machineId:existing.get('machineId'),saved:true,reused:true});continue;}
         const input={...row,id:'import_'+key};delete input.confirmVerifiedChange;
+        if(row.serviceMode)input.serviceMode=/^amc$/i.test(String(row.serviceMode).trim())?'amc':'on_call';
         const machineId=await upsert(who,input,{source:'bulk_import',sourceId:key});
         await receipt.set({batchId:data.batchId,rowIndex,machineId,originalInput:row,importedByUsername:who.username,createdAt:stamp()});
         results.push({row:rowIndex+2,machineId,saved:true});
@@ -138,7 +139,8 @@ function createMachineWorkflows(c) {
     const who = await actor(auth), doc = await canRead(who, data.machineId);
     const [counters, timeline, service, reviews] = await Promise.all(['counterReadings', 'timeline', 'serviceHistory'].map(name => doc.ref.collection(name).get()).concat(who.role === 'admin' ? db.collection('machineReviewQueue').where('machineId', '==', doc.id).get() : Promise.resolve({ docs: [] })));
     const list = q => q.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (c.millis(b.createdAt) || 0) - (c.millis(a.createdAt) || 0));
-    return wire({ machine: { id: doc.id, ...doc.data() }, counters: list(counters), timeline: list(timeline), service: list(service), reviews: list(reviews) });
+    const imports=who.role==='admin'?await db.collection('machineImportRows').where('machineId','==',doc.id).limit(50).get():{docs:[]};
+    return wire({ machine: { id: doc.id, ...doc.data() }, counters: list(counters), timeline: list(timeline), service: list(service), reviews: list(reviews),imports:list(imports) });
   };
   actions.counterExtract = async ({ auth, data }) => {
     await actor(auth);

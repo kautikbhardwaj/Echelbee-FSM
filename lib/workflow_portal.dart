@@ -1053,6 +1053,27 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
                   ),
               ],
             ),
+            for (final source in workflowRows(data['imports']))
+              Card(
+                child: ExpansionTile(
+                  title: const Text('Imported source data'),
+                  subtitle: Text(
+                    'By @${source['importedByUsername']} · ${workflowTime(source['createdAt'])}',
+                  ),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        workflowMap(
+                          workflowMap(
+                            source['originalInput'],
+                          )['importOriginalColumns'],
+                        ).entries.map((e) => '${e.key}: ${e.value}').join('\n'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,

@@ -138,3 +138,12 @@ test('waived or paid negative leave is settled once and cannot be deducted again
   assert.equal((await attendance.monthly(uid,'2026-11')).negativeLeaveBalance,0);
  }
 });
+
+
+test('machine bulk import preserves missing identities, raw fields and retries without duplicates',async()=>{
+ const data={batchId:'a'.repeat(64),offset:0,rows:[{brand:'SHARP',serialNumber:'BULK-TEST-001',model:'BP-20M31',customerName:'Synthetic Import Organization',serviceMode:'AMC',importOriginalColumns:{'Unknown printed field':'Preserve this'}},{customerName:'Synthetic provisional import'}]};
+ const first=await machine.actions.machineBulkImport({auth:auth(admin),data});assert.equal(first.results.filter(r=>r.saved).length,2);
+ const retry=await machine.actions.machineBulkImport({auth:auth(admin),data});assert.deepEqual(retry.results.map(r=>r.machineId),first.results.map(r=>r.machineId));
+ const record=await machine.actions.machineDetails({auth:auth(admin),data:{machineId:first.results[0].machineId}});assert.equal(record.machine.serviceMode,'amc');assert.equal(record.imports[0].originalInput.importOriginalColumns['Unknown printed field'],'Preserve this');
+ await assert.rejects(machine.actions.machineBulkImport({auth:auth(a),data}),/Administrator/);
+});

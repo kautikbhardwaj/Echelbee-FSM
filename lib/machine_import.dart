@@ -56,7 +56,7 @@ Future<void> importMachineSpreadsheet(BuildContext context) async {
     'contractNumber': 'Contract reference',
   };
   try {
-    final selected = await FilePicker.platform.pickFiles(
+    final selected = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['csv', 'xlsx'],
       withData: true,
