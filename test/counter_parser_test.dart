@@ -23,4 +23,41 @@ void main() {
       expect((r['counters'] as Map)['bwTotal'], 555000);
     },
   );
+  test('rotated report geometry follows the label baseline without borrowing another row', () {
+    final r = parseCounterLocally(
+      'Total\nScanner\n765\n123',
+      lines: [
+        {
+          'text': 'Total',
+          'bounds': {
+            'left': 100,
+            'top': 100,
+            'width': 100,
+            'height': 20,
+            'slope': 0.1,
+          },
+        },
+        {
+          'text': 'Scanner',
+          'bounds': {
+            'left': 100,
+            'top': 200,
+            'width': 100,
+            'height': 20,
+            'slope': 0.1,
+          },
+        },
+        {
+          'text': '765',
+          'bounds': {'left': 600, 'top': 150, 'width': 100, 'height': 20},
+        },
+        {
+          'text': '123',
+          'bounds': {'left': 600, 'top': 250, 'width': 100, 'height': 20},
+        },
+      ],
+    );
+    expect((r['counters'] as Map)['total'], 765);
+    expect((r['counters'] as Map)['scanner'], 123);
+  });
 }
