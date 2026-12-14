@@ -83,6 +83,9 @@ Future<Map<String, String>?> workflowForm(
   String title,
   Map<String, String> initial, {
   Set<String> multiline = const {},
+  Set<String> dates = const {},
+  Set<String> numeric = const {},
+  Map<String, List<String>> choices = const {},
 }) async {
   final controllers = initial.map(
     (key, value) => MapEntry(key, TextEditingController(text: value)),
@@ -100,15 +103,55 @@ Future<Map<String, String>?> workflowForm(
                 .map(
                   (e) => Padding(
                     padding: const EdgeInsets.only(bottom: 18),
-                    child: TextField(
-                      controller: e.value,
-                      minLines: multiline.contains(e.key) ? 3 : 1,
-                      maxLines: multiline.contains(e.key) ? 5 : 1,
-                      decoration: InputDecoration(
-                        labelText: e.key,
-                        alignLabelWithHint: true,
-                      ),
-                    ),
+                    child: choices.containsKey(e.key)
+                        ? DropdownButtonFormField<String>(
+                            initialValue: choices[e.key]!.contains(e.value.text)
+                                ? e.value.text
+                                : choices[e.key]!.first,
+                            decoration: InputDecoration(labelText: e.key),
+                            items: choices[e.key]!
+                                .map(
+                                  (v) => DropdownMenuItem(
+                                    value: v,
+                                    child: Text(v),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (v) => e.value.text = v ?? '',
+                          )
+                        : TextField(
+                            controller: e.value,
+                            readOnly: dates.contains(e.key),
+                            keyboardType: numeric.contains(e.key)
+                                ? const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  )
+                                : null,
+                            onTap: dates.contains(e.key)
+                                ? () async {
+                                    final d = await showDatePicker(
+                                      context: ctx,
+                                      initialDate:
+                                          DateTime.tryParse(e.value.text) ??
+                                          DateTime.now(),
+                                      firstDate: DateTime(1990),
+                                      lastDate: DateTime(2100),
+                                    );
+                                    if (d != null)
+                                      e.value.text =
+                                          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+                                  }
+                                : null,
+                            minLines: multiline.contains(e.key) ? 3 : 1,
+                            maxLines: multiline.contains(e.key) ? 5 : 1,
+                            decoration: InputDecoration(
+                              labelText: e.key,
+                              alignLabelWithHint: true,
+                              suffixIcon: dates.contains(e.key)
+                                  ? const Icon(Icons.calendar_month_outlined)
+                                  : null,
+                            ),
+                          ),
                   ),
                 )
                 .toList(),
@@ -220,8 +263,9 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
       machine == null ? 'Register machine' : 'Edit machine',
       {
         'Organization': '${m['customerName'] ?? ''}',
-        'Brand (RICOH / SHARP / UNIDENTIFIED)':
-            '${m['brand'] ?? 'UNIDENTIFIED'}',
+        'Manufacturer': m['brand'] == 'RICOH' || m['brand'] == 'SHARP'
+            ? '${m['brand']}'
+            : 'Unidentified',
         'Model': '${m['model'] ?? ''}',
         'Serial number': '${m['serialNumber'] ?? ''}',
         'Branch': '${m['branch'] ?? ''}',
@@ -230,10 +274,14 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
         'Contact name': '${m['contactName'] ?? ''}',
         'Contact phone': '${m['contactPhone'] ?? ''}',
         'Contact email': '${m['contactEmail'] ?? ''}',
-        'Service mode (amc / on_call)': '${m['serviceMode'] ?? 'on_call'}',
+        'Service agreement': m['serviceMode'] == 'amc' ? 'AMC' : 'On call',
         'Remarks': '${m['remarks'] ?? ''}',
       },
       multiline: {'Remarks', 'Site address'},
+      choices: {
+        'Manufacturer': ['Unidentified', 'RICOH', 'SHARP'],
+        'Service agreement': ['On call', 'AMC'],
+      },
     );
     if (form == null || !mounted) return;
     try {
@@ -242,7 +290,9 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
           'id': m['id'],
           'customerName': form['Organization'],
           'organizationName': form['Organization'],
-          'brand': form['Brand (RICOH / SHARP / UNIDENTIFIED)'],
+          'brand': form['Manufacturer'] == 'Unidentified'
+              ? 'UNIDENTIFIED'
+              : form['Manufacturer'],
           'model': form['Model'],
           'serialNumber': form['Serial number'],
           'branch': form['Branch'],
@@ -251,7 +301,7 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
           'contactName': form['Contact name'],
           'contactPhone': form['Contact phone'],
           'contactEmail': form['Contact email'],
-          'serviceMode': form['Service mode (amc / on_call)'],
+          'serviceMode': form['Service agreement'] == 'AMC' ? 'amc' : 'on_call',
           'remarks': form['Remarks'],
         },
       });
@@ -888,21 +938,37 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
       context,
       'Leave / payroll decision',
       {
-        'Decision (approve_lop / waive / carry_forward / future_leave / reject / approve_credit)':
-            'carry_forward',
+        'Decision': 'Carry forward',
         'Days': '0',
         'Credit amount': '0',
         'Reason': '',
         'Employee remarks': '',
       },
       multiline: {'Reason', 'Employee remarks'},
+      numeric: {'Days', 'Credit amount'},
+      choices: {
+        'Decision': [
+          'Carry forward',
+          'Approve loss of pay',
+          'Waive',
+          'Offset future leave',
+          'Reject',
+          'Approve credit',
+        ],
+      },
     );
     if (f == null) return;
     await _run('decidePayrollDeduction', {
       'userId': widget.userId,
       'period': _period,
-      'decision':
-          f['Decision (approve_lop / waive / carry_forward / future_leave / reject / approve_credit)'],
+      'decision': {
+        'Carry forward': 'carry_forward',
+        'Approve loss of pay': 'approve_lop',
+        'Waive': 'waive',
+        'Offset future leave': 'future_leave',
+        'Reject': 'reject',
+        'Approve credit': 'approve_credit',
+      }[f['Decision']],
       'days': num.tryParse(f['Days'] ?? '0'),
       'amount': num.tryParse(f['Credit amount'] ?? '0'),
       'reason': f['Reason'],
