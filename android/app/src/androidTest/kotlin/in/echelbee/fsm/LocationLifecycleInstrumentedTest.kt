@@ -64,8 +64,8 @@ class LocationLifecycleInstrumentedTest {
         try{
             shell("cmd location set-location-enabled true")
             write("attendance/${uid}_${day}_in",mapOf("userId" to uid,"workDate" to day,"eventType" to "checkIn","eventAt" to Date(),"createdAt" to Date(),"authSessionId" to session))
-            start()
-            until("A fresh GPS fix did not reach the online database",60){settings.getLong("last_location_synced_at_$uid",0)>0}
+            val began=System.currentTimeMillis();start()
+            until("A fresh GPS fix did not reach the online database",60){settings.getLong("last_location_synced_at_$uid",0)>began}
             assertTrue("Tracking notice must be present during the active shift",notifications.activeNotifications.any{it.id==4207})
             val firstSync=settings.getLong("last_location_synced_at_$uid",0)
             shell("cmd location set-location-enabled false")
