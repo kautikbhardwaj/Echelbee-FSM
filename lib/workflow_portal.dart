@@ -1427,6 +1427,24 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
     }
   }
 
+  Future<void> _approveSelectedMonths(List<Map<String,dynamic>> rows) async {
+    final selected=rows.where((r)=>_selectedMonths.contains(r['userId'])).toList();
+    final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:Text('Approve ${selected.length} attendance months?'),
+      content:SingleChildScrollView(child:Text('Confirm that you reviewed the attendance for $_period for these employees:\n\n${selected.map((r)=>'${r['employeeName']} (@${r['username']})').join('\n')}\n\nSuccessful approvals lock their attendance. Any unresolved review or changed record is rejected separately.')),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Reviewed · approve & lock'))]));
+    if(confirmed!=true||!mounted)return;
+    setState(()=>_busy=true);
+    try {
+      final response=await callFsmBackend('bulkApproveAttendanceMonths',{'period':_period,'employees':selected.map((r)=>{'userId':r['userId'],'inputHash':r['inputHash']}).toList(),'reason':'Administrator reviewed and approved selected monthly attendance'});
+      if(!mounted)return;
+      final results=workflowRows(response['results']);
+      for(final r in results.where((r)=>r['approved']==true))_selectedMonths.remove('${r['userId']}');
+      workflowMessage(context,'${results.where((r)=>r['approved']==true).length} approved. ${results.where((r)=>r['approved']!=true).map((r)=>'${selected.where((s)=>s['userId']==r['userId']).first['username']}: ${r['message']}').join(' ')}');
+      _reload();
+    }catch(e){if(mounted)workflowMessage(context,e);}finally{if(mounted)setState(()=>_busy=false);}
+  }
+
   Future<void> _adjust() async {
     final f = await workflowForm(
       context,
@@ -1510,44 +1528,34 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
             future: _data,
             retry: _reload,
             builder: (data) {
-              if (data['rows'] is List)
+              if (data['rows'] is List) {
+                final all = workflowRows(data['rows']);
+                final departments = all.map((r) => '${r['department'] ?? ''}').where((d) => d.isNotEmpty).toSet().toList()..sort();
+                final rows = all.where((r) => _department.isEmpty || r['department'] == _department).toList();
                 return ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: Text(
-                        'Review each employee independently. Payroll requires an approved and locked attendance month.',
-                      ),
-                    ),
-                    ...workflowRows(data['rows']).map(
-                      (r) => Card(
-                        child: ListTile(
-                          title: Text(
-                            '${r['employeeName']} · @${r['username']}',
-                          ),
-                          subtitle: Text(
-                            '${r['employeeId']} · ${r['department']}\n${r['status']} · Late ${r['lateArrivals']} · Early ${r['earlyDepartures']}\nPending reviews ${r['pendingMandatoryReviews']} · Payable ${r['payableDays']} days',
-                          ),
-                          isThreeLine: true,
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () =>
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute<void>(
-                                  builder: (_) => AttendanceWorkflowPage(
-                                    userId: '${r['userId']}',
-                                    administrator: true,
-                                  ),
-                                ),
-                              ).then((_) {
-                                if (mounted) _reload();
-                              }),
-                        ),
-                      ),
-                    ),
+                    const Padding(padding: EdgeInsets.all(12), child: Text('Review attendance before selecting employees. Every month is independently checked and locked; unresolved discrepancies block approval.')),
+                    Wrap(spacing:12, runSpacing:12, crossAxisAlignment:WrapCrossAlignment.center, children:[
+                      SizedBox(width:260, child:DropdownButtonFormField<String>(
+                        initialValue: departments.contains(_department) ? _department : '',
+                        decoration:const InputDecoration(labelText:'Department'),
+                        items:[const DropdownMenuItem(value:'',child:Text('All departments')), ...departments.map((d)=>DropdownMenuItem(value:d,child:Text(d)))],
+                        onChanged:(v)=>setState(()=>_department=v??''))),
+                      FilledButton.icon(onPressed:_busy||_selectedMonths.isEmpty?null:()=>_approveSelectedMonths(all), icon:const Icon(Icons.lock_outline),label:Text('Approve selected (${_selectedMonths.length})')),
+                    ]),
+                    ...rows.map((r) => Card(child:Row(children:[
+                      Checkbox(value:_selectedMonths.contains(r['userId']),onChanged:_busy||['attendance_locked','payroll_finalized'].contains(r['status'])?null:(v)=>setState(()=>v==true?_selectedMonths.add('${r['userId']}'):_selectedMonths.remove('${r['userId']}'))),
+                      Expanded(child:ListTile(
+                        title:Text('${r['employeeName']} · @${r['username']}'),
+                        subtitle:Text('${r['employeeId']} · ${r['department']}\n${r['status']} · Late ${r['lateArrivals']} · Early ${r['earlyDepartures']}\nPending reviews ${r['pendingMandatoryReviews']} · Payable ${r['payableDays']} days'),
+                        isThreeLine:true,trailing:const Icon(Icons.chevron_right),
+                        onTap:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>AttendanceWorkflowPage(userId:'${r['userId']}',administrator:true))).then((_){if(mounted)_reload();}),
+                      )),
+                    ]))),
                   ],
                 );
+              }
               final approval = workflowMap(data['approval']);
               final rows = workflowRows(data['days']);
               return ListView(
