@@ -63,6 +63,9 @@ class LocationLifecycleInstrumentedTest {
         instrumentation.uiAutomation.adoptShellPermissionIdentity("android.permission.START_FOREGROUND_SERVICES_FROM_BACKGROUND","android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION","android.permission.ACCESS_BACKGROUND_LOCATION")
         try{
             shell("cmd location set-location-enabled true")
+            // Repeated test runs must not retain the prior run's checkout.
+            write("attendance/${uid}_${day}_out",mapOf("userId" to uid,"workDate" to day,"eventType" to "checkOut","voided" to true,"eventAt" to Date(),"createdAt" to Date(),"authSessionId" to session))
+            Tasks.await(db.document("attendance/${uid}_${day}_out").get(com.google.firebase.firestore.Source.SERVER),15,TimeUnit.SECONDS)
             write("attendance/${uid}_${day}_in",mapOf("userId" to uid,"workDate" to day,"eventType" to "checkIn","eventAt" to Date(),"createdAt" to Date(),"authSessionId" to session))
             val began=System.currentTimeMillis();start()
             until("A fresh GPS fix did not reach the online database",60){settings.getLong("last_location_synced_at_$uid",0)>began}
