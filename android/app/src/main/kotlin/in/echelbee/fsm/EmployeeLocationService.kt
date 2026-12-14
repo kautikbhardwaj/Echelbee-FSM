@@ -659,6 +659,7 @@ class EmployeeLocationService : Service() {
 
     private fun isEligibleWorkDay(): Boolean {
         if (!leaveDataReady || !holidayDataReady) return false
+        if(weeklyOffDays.contains(Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).get(Calendar.DAY_OF_WEEK)-1))return false
         val today = dateKeyNow()
         if (holidayDates.contains(today)) return false
         if (approvedLeaveRanges.any { (start, end) -> today >= start && today <= end }) return false

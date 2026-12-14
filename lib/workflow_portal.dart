@@ -1248,6 +1248,11 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
             ...workflowRows(data['service']).map(
               (r) => Card(
                 child: ListTile(
+                  onTap: () => openMachineWorkReport(
+                    context,
+                    '${r['workOrderId'] ?? r['sourceWorkOrderId'] ?? r['id']}',
+                  ),
+                  trailing: const Icon(Icons.picture_as_pdf_outlined),
                   title: Text(
                     '${r['serviceCallNumber'] ?? r['workType'] ?? 'Service report'} · ${r['status'] ?? 'completed'}',
                   ),

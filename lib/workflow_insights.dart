@@ -874,6 +874,8 @@ class Customer360Page extends StatelessWidget {
                       .map(
                         (r) => Card(
                           child: ListTile(
+                            onTap: () => openMachineWorkReport(context, r.id),
+                            trailing: const Icon(Icons.open_in_new),
                             title: Text(
                               '${r.data()['serviceCallNumber'] ?? r.data()['callNumber'] ?? r.data()['title'] ?? 'Work order'}',
                             ),
@@ -1202,4 +1204,50 @@ class _NotificationDeliveryPageState extends State<NotificationDeliveryPage> {
       },
     ),
   );
+}
+
+Future<void> openMachineWorkReport(
+  BuildContext context,
+  String workOrderId,
+) async {
+  try {
+    final doc = await FirebaseFirestore.instance
+        .doc('serviceCalls/$workOrderId')
+        .get();
+    if (!doc.exists) throw StateError('The linked work order is unavailable.');
+    final row = doc.data()!;
+    final encoded = row['reportPdfBase64'];
+    if (encoded is String && encoded.isNotEmpty) {
+      final bytes = base64Decode(encoded);
+      if (context.mounted)
+        await saveAndOfferPdf(
+          context,
+          name: 'Echelbee_${row['serviceCallNumber'] ?? 'Field_Report'}'
+              .replaceAll(RegExp('[^A-Za-z0-9_-]'), '_'),
+          bytes: bytes,
+        );
+    } else if (context.mounted) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            '${row['serviceCallNumber'] ?? row['title'] ?? 'Work order'}',
+          ),
+          content: SingleChildScrollView(
+            child: Text(
+              'Customer: ${row['customerName'] ?? ''}\nStatus: ${row['status'] ?? ''}\nDue: ${workflowTime(row['dueAt'])}\nIssue: ${row['issue'] ?? row['scope'] ?? row['description'] ?? ''}\n\nA downloadable report will appear after the engineer submits the report.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    }
+  } catch (e) {
+    if (context.mounted) workflowMessage(context, e);
+  }
 }
