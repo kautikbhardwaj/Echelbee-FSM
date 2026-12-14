@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'counter_collection.dart';
+import 'machine_import.dart';
 import 'workflow_insights.dart';
 import 'fsm_backend.dart';
 import 'pdf_download.dart';
@@ -486,6 +487,15 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
     appBar: AppBar(
       title: const Text('Machine lifecycle'),
       actions: [
+        if (widget.administrator)
+          IconButton(
+            tooltip: 'Import machines',
+            icon: const Icon(Icons.upload_file),
+            onPressed: () async {
+              await importMachineSpreadsheet(context);
+              if (mounted) _reload();
+            },
+          ),
         IconButton(onPressed: _reload, icon: const Icon(Icons.refresh)),
         PopupMenuButton<String>(
           onSelected: (v) async {
