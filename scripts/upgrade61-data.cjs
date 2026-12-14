@@ -6,7 +6,7 @@ const {initializeApp,cert}=sdk('firebase-admin/app'),{getFirestore,Timestamp,Geo
 const {digest,brandKey,serialKey,attendancePolicy}=require('../milesweb-backend/workflow-domain');
 const folder=process.env.FSM_PRIVATE_DIR,credential=process.env.GOOGLE_APPLICATION_CREDENTIALS;
 if(!folder||!path.isAbsolute(folder)||folder.startsWith(path.resolve(__dirname,'..')+path.sep))throw Error('Choose an absolute private directory outside the public repository.');
-if(process.env.FIRESTORE_EMULATOR_HOST)throw Error('Production backup runner cannot use an emulator.');
+if(process.env.FIRESTORE_EMULATOR_HOST||process.env.FIREBASE_AUTH_EMULATOR_HOST)throw Error('Production backup runner cannot use an emulator.');
 const key=JSON.parse(fs.readFileSync(credential,'utf8'));if(key.project_id!=='ech-el-bee-fsm')throw Error('Project mismatch');
 initializeApp({credential:cert(key),projectId:key.project_id});const db=getFirestore();
 function encode(v){if(v instanceof Timestamp)return {__type:'timestamp',seconds:v.seconds,nanoseconds:v.nanoseconds};if(v instanceof GeoPoint)return {__type:'geopoint',latitude:v.latitude,longitude:v.longitude};if(v?.path&&v?.firestore)return {__type:'reference',path:v.path};if(Buffer.isBuffer(v))return {__type:'bytes',base64:v.toString('base64')};if(Array.isArray(v))return v.map(encode);if(v&&typeof v==='object')return Object.fromEntries(Object.entries(v).map(([k,value])=>[k,encode(value)]));return v;}
