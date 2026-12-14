@@ -6,11 +6,17 @@ function fsm_mail_ist($value): string {
     try { return (new DateTimeImmutable((string)$value))->setTimezone(new DateTimeZone('Asia/Kolkata'))->format('d M Y, h:i:s A') . ' IST'; }
     catch (Throwable $error) { return 'Time unavailable'; }
 }
+function fsm_corporate_subject(array $data): string {
+    $machine = str_starts_with((string)($data['category'] ?? ''), 'machine');
+    $prefix = $machine ? 'FSM MACHINE' : (($data['severity'] ?? '') === 'critical' ? 'FSM CRITICAL' : (str_contains((string)($data['category'] ?? ''),'approval') ? 'FSM APPROVAL' : 'FSM ALERT'));
+    $name = trim((string)($machine ? ($data['machineSerialNumber'] ?? 'Machine record') : ($data['employeeName'] ?? '')));
+    return '['.$prefix.'] '.($name !== '' ? $name.' - ' : '').(string)($data['title'] ?? 'Notification');
+}
 function fsm_corporate_mail(array $data, array $rows = []): string {
     $severity = ucfirst((string)($data['severity'] ?? 'warning'));
     $title = fsm_mail_escape($data['title'] ?? 'FSM notification');
     $name = fsm_mail_escape($data['employeeName'] ?? 'Employee');
-    $fields = ['Employee' => $data['employeeName'] ?? '', 'Username' => $data['username'] ?? 'Not recorded', 'Employee ID' => $data['employeeId'] ?? '', 'Department' => $data['department'] ?? '', 'Designation' => $data['designation'] ?? '', 'Time' => fsm_mail_ist($data['occurredAt'] ?? ''), 'Category' => str_replace('_', ' ', (string)($data['category'] ?? ''))] + $rows;
+    $fields = ['Machine serial' => $data['machineSerialNumber'] ?? '', 'Employee' => $data['employeeName'] ?? '', 'Username' => $data['username'] ?? 'Not recorded', 'Employee ID' => $data['employeeId'] ?? '', 'Department' => $data['department'] ?? '', 'Designation' => $data['designation'] ?? '', 'Time' => fsm_mail_ist($data['occurredAt'] ?? ''), 'Category' => str_replace('_', ' ', (string)($data['category'] ?? ''))] + $rows;
     $details = '';
     foreach ($fields as $label => $value) { if ((string)$value !== '') $details .= '<tr><td style="padding:9px;border-bottom:1px solid #eee;color:#65716e">'.fsm_mail_escape($label).'</td><td style="padding:9px;border-bottom:1px solid #eee">'.fsm_mail_escape($value).'</td></tr>'; }
     $link = (string)($data['link'] ?? 'https://echelbee.in/fsm-portal/');

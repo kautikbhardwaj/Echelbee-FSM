@@ -78,7 +78,7 @@ function createMachineWorkflows(c) {
       const adminVerifiedEdit = who.role === 'admin' && input.confirmVerifiedChange === true;
       if (conflicts.length && !adminVerifiedEdit) {
         const review = db.collection('machineReviewQueue').doc(digest([ref.id, source, sourceId || incoming]));
-        tx.set(review, { machineId: ref.id, source, sourceId, proposedChanges: incoming, conflicts: conflicts.map(([field, value]) => ({ field, current: before[field], proposed: value })), status: 'pending', assignedToUsername: '', submittedByUsername: who.username, createdAt: stamp() }, { merge: true });
+        tx.set(review, { machineId: ref.id, source, sourceId, proposedChanges: incoming, conflicts: conflicts.map(([field, value]) => ({ field, current: before[field], proposed: value })), status: 'pending', assignedToUsername: '', submittedByUsername: who.username, createdAt: stamp(),updatedAt:stamp() }, { merge: true });
         tx.update(ref, { needsReview: true, updatedAt: stamp() });
       } else {
         if (before.serialKey && (before.serialKey !== serial || brandKey(before.brand || before.manufacturer) !== brand)) {
@@ -181,6 +181,7 @@ function createMachineWorkflows(c) {
       if (hashes.some(h => (current.get('lastImageHashes') || []).includes(h))) warnings.push('duplicate_image');
       const entry = { machineId, machineSnapshot:{brand:current.get('brand')||'UNIDENTIFIED',model:current.get('model')||'',serialNumber:current.get('serialNumber')||'',customerId:current.get('customerId')||'',customerName:current.get('customerName')||'',location:current.get('location')||''}, submittedByUid: who.uid, submittedByUsername: who.username, observedAt: new Date(observedAt).toISOString(), counters, originalCounters: extraction.counters, reportGeneratedAtLocal:extraction.reportGeneratedAtLocal, reportTimeZone:extraction.reportTimeZone, originalText: clean(data.originalText, 100000), extendedAttributes: extraction.extendedAttributes, confidence: extraction.ocrConfidence, fieldConfidence: extraction.fieldConfidence, warnings, attachmentIds, imageHashes: hashes, status: 'pending_verification', correctionReason: clean(data.correctionReason, 2000), epoch: current.get('counterEpoch') || 0, createdAt: stamp(), updatedAt: stamp() };
       tx.create(ref, entry);
+      tx.create(db.doc('machineReviewQueue/counter_'+submission.id),{machineId,counterId:ref.id,source:'counter_reading',status:'pending',warnings,submittedByUsername:who.username,submittedByUid:who.uid,createdAt:stamp(),updatedAt:stamp()});
       tx.create(submission, { machineId, userId: who.uid, username: who.username, status: 'pending_verification', createdAt: stamp() });
       tx.update(machine.ref, { lastSubmissionAt: stamp(), needsReview: true, updatedAt: stamp() });
       tx.create(machine.ref.collection('timeline').doc(), { type: 'counter_submitted', counterId: ref.id, actorUsername: who.username, observedAt: entry.observedAt, warnings, createdAt: stamp() });
@@ -193,7 +194,10 @@ function createMachineWorkflows(c) {
     if (!['verified', 'rejected'].includes(data.decision)) fail('invalid-argument', 'Choose verify or reject.');
     const machine = db.doc('machines/' + id(data.machineId)), counter = machine.collection('counterReadings').doc(id(data.counterId));
     await db.runTransaction(async tx => {
-      const [m, prior] = await tx.getAll(machine, counter);
+      const queueRef=db.doc('machineReviewQueue/counter_'+counter.id);
+      const [m, prior, queue] = await tx.getAll(machine, counter,queueRef);
+      const pendingCounters=await tx.get(machine.collection('counterReadings').where('status','==','pending_verification'));
+      const pendingReviews=await tx.get(db.collection('machineReviewQueue').where('machineId','==',machine.id));
       if (!prior.exists || prior.get('status') !== 'pending_verification') fail('failed-precondition', 'Only a pending reading can be reviewed.');
       if(data.decision==='verified'&&(prior.get('warnings')||[]).some(w=>['machine_identity_mismatch','manufacturer_mismatch'].includes(w)))fail('failed-precondition','Resolve the machine identity conflict by reassigning this reading to the correct machine before verification.');
       const counters = prior.get('counters');
@@ -205,6 +209,9 @@ function createMachineWorkflows(c) {
       const offsets = { ...(m.get('lifetimeCounterOffsets') || {}) };
       if (data.newEpoch === true) for (const [field, value] of Object.entries(m.get('lastVerifiedCounters') || {})) offsets[field] = Number(offsets[field] || 0) + value;
       const lifetimeCounters = Object.fromEntries(Object.entries(counters).map(([field, value]) => [field, Number(offsets[field] || 0) + value]));
+      if(queue.exists)tx.update(queueRef,{status:'resolved',reviewDecision:data.decision,reviewReason:why,reviewedByUsername:who.username,updatedAt:stamp()});
+      const remainsPending=pendingCounters.docs.some(d=>d.id!==counter.id)||pendingReviews.docs.some(d=>d.id!==queueRef.id&&['pending','under_review'].includes(d.get('status')));
+      tx.update(machine,{needsReview:remainsPending||m.get('verificationStatus')!=='verified',updatedAt:stamp()});
       tx.update(counter, { status: data.decision, verifiedByUsername: who.username, verifiedByUid: who.uid, reviewedAt: stamp(), reviewReason: why, epoch, lifetimeCounters, updatedAt: stamp() });
       tx.set(db.doc('counterSubmissions/' + counter.id), { status: data.decision, updatedAt: stamp() }, { merge: true });
       if (data.decision === 'verified') {

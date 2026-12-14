@@ -273,7 +273,7 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
       ),
       watchEvents('attendance', 'createdAt', async event => { await service.saveAttendanceLocation(event); if (attendance) await attendance.recordAttendanceEvent(event); }),
       ...(machines ? [watchEvents('serviceCalls', 'updatedAt', events ? events.workOrder : machines.indexWorkOrder)] : []),
-      ...(events ? [watchEvents('leaveRequests','updatedAt',events.leave)] : []),
+      ...(events ? [watchEvents('leaveRequests','updatedAt',events.leave),watchEvents('machineReviewQueue','updatedAt',events.machineReview)] : []),
     ]);
   }
   function stop() {
@@ -286,7 +286,7 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
     schedule,
     start,
     stop,
-    status: () => ({ ready: ready.size === 8 + (machines ? 1 : 0) + (notifications ? 1 : 0) + (events ? 1 : 0), streams: [...ready] }),
+    status: () => ({ ready: ready.size === 8 + (machines ? 1 : 0) + (notifications ? 1 : 0) + (events ? 2 : 0), streams: [...ready] }),
   };
 }
 module.exports = { createWorker };

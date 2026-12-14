@@ -25,6 +25,13 @@ function createWorkflowEvents(c, { attendance, machines }) {
     }
     if(['on_hold','completed'].includes(work.status))await administrators('work_'+work.status,'Field work '+work.status.replace('_',' '),`${work.customerName||'Customer'} · ${work.serviceCallNumber||work.callNumber||'Work order'} · ${work.holdReason||work.holdRemarks||''}`,eventId,{}, {workOrderId:event.params.id});
   }
+  async function machineReview(event){
+    const row=event.data.after.data();if(!row?.machineId||!['pending','under_review','resolved','rejected'].includes(row.status))return;
+    const machine=(await c.db.doc('machines/'+row.machineId).get()).data()||{};
+    const serial=machine.serialNumber||'Serial pending',warnings=row.warnings||[];
+    const title=row.status==='resolved'?'Machine review resolved':warnings.length?'Machine counter requires review':'Machine information requires review';
+    await administrators('machine_review',title,`${machine.brand||'Unidentified'} · ${serial} · ${machine.customerName||'Organization pending'}. ${warnings.join(', ')} ${row.reviewReason||row.reason||''}`,event.params.id+'_'+row.status,{}, {machineId:row.machineId,machineSerialNumber:serial,counterId:row.counterId||null},row.status==='pending');
+  }
   async function leave(event){
     const row=event.data.after.data();if(!row||!row.userId||!['approved','rejected','held','on_hold','cancelled'].includes(row.status))return;
     const employee=(await c.db.doc('users/'+row.userId).get()).data();if(!employee)return;
@@ -81,6 +88,6 @@ function createWorkflowEvents(c, { attendance, machines }) {
     await state.set({completedDate:today,updatedAt:c.stamp()},{merge:true});
   }
   function start(){tick().catch(e=>console.error('Daily workflow',e.code||e.name));timer=setInterval(()=>tick().catch(e=>console.error('Daily workflow',e.code||e.name)),600000);timer.unref();}
-  return {workOrder,leave,tick,start,stop:()=>clearInterval(timer),administrators};
+  return {workOrder,machineReview,leave,tick,start,stop:()=>clearInterval(timer),administrators};
 }
 module.exports={createWorkflowEvents};

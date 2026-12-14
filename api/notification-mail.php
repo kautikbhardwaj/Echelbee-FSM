@@ -23,7 +23,7 @@ if ((int)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 5)', $lock)) !== 1) 
 register_shutdown_function(static function () use ($wpdb,$lock) { $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock)); });
 wp_cache_delete($key,'options');
 if (get_option($key,false)!==false) fsm_notification_reply(200,true);
-$subject = sanitize_text_field('Ech El Bee | '.($input['employeeName'] ?? '').' | '.($input['title'] ?? 'Notification'));
+$subject = sanitize_text_field(fsm_corporate_subject($input));
 if (!wp_mail($to, mb_substr($subject,0,200), fsm_corporate_mail($input), ['Content-Type: text/html; charset=UTF-8', 'From: Ech El Bee Pixel 2 Paper <support@echelbee.in>', 'Reply-To: support@echelbee.in'])) fsm_notification_reply(503,false);
 add_option($key,time(),'',false);
 fsm_notification_reply(200,true);
