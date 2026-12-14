@@ -10,6 +10,7 @@ import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 
 import 'counter_ocr.dart';
+import 'counter_parser.dart';
 import 'fsm_backend.dart';
 import 'workflow_portal.dart';
 
@@ -91,7 +92,7 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
         );
         if (file != null) files.add(await file.readAsBytes());
       } else {
-        final result = await FilePicker.platform.pickFiles(
+        final result = await FilePicker.pickFiles(
           type: FileType.image,
           allowMultiple: true,
           withData: true,
@@ -140,6 +141,16 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
   }
 
   Future<void> _extract([Object? lines]) async {
+    final local = parseCounterLocally(_raw.text);
+    setState(() {
+      _extracted = local;
+      if (_serial.text.isEmpty) _serial.text = '${local['serialNumber']}';
+      if (_model.text.isEmpty) _model.text = '${local['model']}';
+      if (_brand == 'UNIDENTIFIED') _brand = '${local['brand']}';
+      for (final e in workflowMap(local['counters']).entries) {
+        (_counters[e.key] ??= TextEditingController()).text = '${e.value}';
+      }
+    });
     try {
       final data = await callFsmBackend('counterExtract', {
         'text': _raw.text,

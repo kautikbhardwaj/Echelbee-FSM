@@ -8,7 +8,6 @@ import 'package:firebase_core/firebase_core.dart';
 
 import 'fsm_backend.dart';
 import 'workflow_portal.dart';
-import 'counter_collection.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
