@@ -1038,7 +1038,14 @@ service cloud.firestore {
 
     match /machines/{machineId} {
       allow get, list: if admin();
-      allow create, update: if admin();
+      // Identity, counters and lifecycle changes go through audited APIs.
+      // Legacy assignment grants and recoverable Trash actions remain usable.
+      allow create: if false;
+      allow update: if admin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'historyReaderUids', 'isDeleted', 'deletedAt', 'deletedByUid',
+          'deletedByName', 'purgeAt', 'restoredAt', 'restoredByUid', 'updatedAt'
+        ]);
       allow delete: if admin()
         && resource.data.get('isDeleted', false) == true
         && resource.data.purgeAt is timestamp
