@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
@@ -10,9 +8,6 @@ import 'work_order_policy.dart';
 String _clean(Object? value) => value is String ? value.trim() : '';
 String _first(Iterable<Object?> values) =>
     values.map(_clean).firstWhere((v) => v.isNotEmpty, orElse: () => '');
-String _normalized(String value) =>
-    value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-
 Map<String, dynamic> _asMap(Object? value) =>
     value is Map ? Map<String, dynamic>.from(value) : {};
 

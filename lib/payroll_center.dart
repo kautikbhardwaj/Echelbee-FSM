@@ -2047,7 +2047,6 @@ class _EmployeePayroll {
     required this.earningsBreakdown,
     required this.deductionsBreakdown,
     required this.leaveBalanceSnapshot,
-    this.punchVersions = const {},
     this.attendanceApproved = false,
     required this.presentDays,
     required this.latePenaltyDays,
@@ -2070,7 +2069,6 @@ class _EmployeePayroll {
   final List<Map<String, dynamic>> earningsBreakdown;
   final List<Map<String, dynamic>> deductionsBreakdown;
   final List<Map<String, Object>> leaveBalanceSnapshot;
-  final Map<String, String> punchVersions;
   final bool attendanceApproved;
   final int presentDays;
   final double latePenaltyDays;
@@ -2088,24 +2086,6 @@ class _MonthlyPayrollData {
   final List<_EmployeePayroll> employees;
   final int holidays;
   final String salaryBasis;
-}
-
-int _basisDays(
-  DateTime start,
-  DateTime end,
-  Set<String> holidays,
-  String basis,
-) {
-  if (end.isBefore(start)) return 0;
-  var count = 0;
-  for (
-    var date = DateTime(start.year, start.month, start.day);
-    !date.isAfter(end);
-    date = date.add(const Duration(days: 1))
-  ) {
-    if (date.weekday <= DateTime.saturday) count++;
-  }
-  return count;
 }
 
 DateTime? _parseDate(dynamic value) {
@@ -2143,14 +2123,6 @@ String _formatTimestamp(dynamic value) {
   final date = indiaBusinessTime(value.toDate());
   return '${_dateKey(date)} ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
 }
-
-String _punchVersion(Map<String, dynamic> row) => jsonEncode([
-  (row['eventAt'] as Timestamp?)?.microsecondsSinceEpoch,
-  (row['createdAt'] as Timestamp?)?.microsecondsSinceEpoch,
-  row['voided'] == true,
-  row['networkStatus'],
-  row['clockApprovedBy'],
-]);
 
 Future<_MonthlyPayrollData> _calculateMonth(
   DateTime month, {
@@ -2290,6 +2262,9 @@ Future<void> prepareMonthlyPayroll(String administratorUid) async {
   });
 }
 
+String payrollPeriodKey(DateTime month) =>
+    '${month.year}-${month.month.toString().padLeft(2, '0')}';
+
 bool payrollPeriodMayBeIssued(
   String period,
   DateTime? exit, {
@@ -2304,67 +2279,3 @@ bool payrollPeriodMayBeIssued(
       payrollPeriodKey(exit) == period &&
       employeeDateKey(exit).compareTo(employeeDateKey(today)) <= 0;
 }
-
-Map<String, dynamic> _payrollEntry(
-  _EmployeePayroll item,
-  DateTime month,
-  String adminUid, {
-  required bool approved,
-}) => {
-  'userId': item.employee.id,
-  'employeeName': _employeeName(item.employee),
-  'employeeId': item.employee.data()['employeeId'] ?? '',
-  'dateOfJoining': employeeDateKey(
-    employeeJoiningDate(item.employee.data()) ??
-        DateTime(month.year, month.month, 1),
-  ),
-  'exitDate': employeeExitDate(item.employee.data()) == null
-      ? ''
-      : employeeDateKey(employeeExitDate(item.employee.data())!),
-  'period': payrollPeriodKey(month),
-  'baseMonthlySalary': item.base,
-  'monthlyGross': item.monthlyGross,
-  'monthlyGrossEarnings': item.monthlyGross,
-  'monthlyDeductions': item.monthlyDeductions,
-  'grossPay': calculatePayrollProration(
-    monthlyGross: item.monthlyGross,
-    monthlyDeductions: item.monthlyDeductions,
-    basisDays: item.basisDays,
-    activeDays: item.activeDays,
-    unpaidLeaveDays: item.unpaidDays,
-  ).grossPay,
-  'deductionPay': calculatePayrollProration(
-    monthlyGross: item.monthlyGross,
-    monthlyDeductions: item.monthlyDeductions,
-    basisDays: item.basisDays,
-    activeDays: item.activeDays,
-    unpaidLeaveDays: item.unpaidDays,
-  ).deductionPay,
-  'paidBasisDays': item.basisDays <= 0
-      ? 0
-      : (item.activeDays - item.unpaidDays).clamp(0, item.basisDays),
-  'salarySlabs':
-      item.salary?['salarySlabs'] ?? item.entry?['salarySlabs'] ?? const [],
-  'earningsBreakdown': item.earningsBreakdown,
-  'deductionsBreakdown': item.deductionsBreakdown,
-  'leaveBalanceSnapshot': item.leaveBalanceSnapshot,
-  'salaryBasis': 'scheduled_workdays',
-  'monthBasisDays': item.basisDays,
-  'activeDays': item.activeDays,
-  'unpaidLeaveDays': item.unpaidDays,
-  'presentDays': item.presentDays,
-  'approvedLatePenaltyDays': item.latePenaltyDays,
-  'approvedLatePenaltyDates': item.latePenaltyDates,
-  'potentialLatePenaltyLopDays': item.latePenaltyUnpaidDays,
-  'latePenaltyExcessPayrollPolicy': item.latePenaltyExcessPolicy,
-  'latePenaltyPayrollReviewRequired':
-      item.latePenaltyExcessPolicy == 'manual_review' &&
-      item.latePenaltyUnpaidDays > 0,
-  'netPay': item.netPay,
-  'payrollAdjustment': item.adjustment,
-  'payrollRemarks': item.remarks,
-  'status': approved ? 'processed' : 'draft',
-  if (approved) 'processedByUid': adminUid,
-  if (approved) 'processedAt': FieldValue.serverTimestamp(),
-  'updatedAt': FieldValue.serverTimestamp(),
-};
