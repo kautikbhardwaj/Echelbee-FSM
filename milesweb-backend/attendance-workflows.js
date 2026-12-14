@@ -66,6 +66,7 @@ function createAttendanceWorkflows(c) {
         }
         if (review.decision === 'request_clarification') row.needsReview = true;
       }
+      if(row.leaveConflict)row.needsReview=true;
       return row;
     });
     const active = rows.filter(r => r.active && !r.future);

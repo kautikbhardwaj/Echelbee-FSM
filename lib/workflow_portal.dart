@@ -1348,7 +1348,7 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
               ListTile(
                 title: Text('${row['date']} · ${row['code']}'),
                 subtitle: Text(
-                  'In: ${workflowTime(workflowMap(row['originalCheckIn'])['eventAt'])}\nOut: ${workflowTime(workflowMap(row['originalCheckOut'])['eventAt'])}\nCheck-in location: ${workflowMap(row['originalCheckIn'])['latitude'] ?? 'Unavailable'}, ${workflowMap(row['originalCheckIn'])['longitude'] ?? 'Unavailable'}\nCheck-out location: ${workflowMap(row['originalCheckOut'])['latitude'] ?? 'Unavailable'}, ${workflowMap(row['originalCheckOut'])['longitude'] ?? 'Unavailable'}\nOfficial: ${workflowMinute(row['officialStartMinute'])}–${workflowMinute(row['officialEndMinute'])}\nLate: ${row['minutesLate']} min · Early: ${row['minutesEarly']} min\n${row['minutesWorked']} working minutes',
+                  'In: ${workflowTime(workflowMap(row['originalCheckIn'])['eventAt'])}\nOut: ${workflowTime(workflowMap(row['originalCheckOut'])['eventAt'])}\nCheck-in location: ${workflowMap(row['originalCheckIn'])['latitude'] ?? 'Unavailable'}, ${workflowMap(row['originalCheckIn'])['longitude'] ?? 'Unavailable'}\nCheck-out location: ${workflowMap(row['originalCheckOut'])['latitude'] ?? 'Unavailable'}, ${workflowMap(row['originalCheckOut'])['longitude'] ?? 'Unavailable'}\nOfficial: ${workflowMinute(row['officialStartMinute'])}–${workflowMinute(row['officialEndMinute'])}\nLate: ${row['minutesLate']} min · Early: ${row['minutesEarly']} min\n${row['minutesWorked']} working minutes\n${row['leaveConflict'] ?? ''}',
                 ),
               ),
               for (final d in [
@@ -1734,11 +1734,14 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
                     ),
                   ),
                   if (data['sourceInputsChanged'] == true)
-                    const Card(
+                    Card(
                       child: Padding(
                         padding: EdgeInsets.all(16),
                         child: Text(
-                          'Source records changed after approval. This calendar shows the locked snapshot. Reopen and review attendance before payroll can proceed.',
+                          data['payrollStatus'] == 'processed' ||
+                                  data['payrollStatus'] == 'paid'
+                              ? 'Source records changed after finalization. The finalized record remains unchanged. Corrections require a later payroll adjustment.'
+                              : 'Source records changed after approval. This calendar shows the locked snapshot. Reopen and review attendance before payroll can proceed.',
                         ),
                       ),
                     ),
@@ -1829,7 +1832,7 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
                                           ),
                                           content: SingleChildScrollView(
                                             child: Text(
-                                              'In: ${workflowTime(workflowMap(r['originalCheckIn'])['eventAt'])}\nOut: ${workflowTime(workflowMap(r['originalCheckOut'])['eventAt'])}\nOffice ${workflowMinute(r['officialStartMinute'])}–${workflowMinute(r['officialEndMinute'])}\nGrace: ${workflowMinute(r['permittedStartMinute'])} / ${workflowMinute(r['permittedEndMinute'])}\nLate ${r['minutesLate']} min · Early ${r['minutesEarly']} min\n${workflowMap(r['review'])['reason'] ?? ''}',
+                                              'In: ${workflowTime(workflowMap(r['originalCheckIn'])['eventAt'])}\nOut: ${workflowTime(workflowMap(r['originalCheckOut'])['eventAt'])}\nOffice ${workflowMinute(r['officialStartMinute'])}–${workflowMinute(r['officialEndMinute'])}\nGrace: ${workflowMinute(r['permittedStartMinute'])} / ${workflowMinute(r['permittedEndMinute'])}\nLate ${r['minutesLate']} min · Early ${r['minutesEarly']} min\n${workflowMap(r['review'])['reason'] ?? ''}\n${r['leaveConflict'] ?? ''}',
                                             ),
                                           ),
                                           actions: [
