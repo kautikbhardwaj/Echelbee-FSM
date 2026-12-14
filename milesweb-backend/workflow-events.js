@@ -26,12 +26,42 @@ function createWorkflowEvents(c, { attendance, machines }) {
     if(['on_hold','completed'].includes(work.status))await administrators('work_'+work.status,'Field work '+work.status.replace('_',' '),`${work.customerName||'Customer'} · ${work.serviceCallNumber||work.callNumber||'Work order'} · ${work.holdReason||work.holdRemarks||''}`,eventId,{}, {workOrderId:event.params.id});
   }
   async function leave(event){
-    const row=event.data.after.data();if(!row||!row.userId||!['approved','rejected','on_hold','cancelled'].includes(row.status))return;
+    const row=event.data.after.data();if(!row||!row.userId||!['approved','rejected','held','on_hold','cancelled'].includes(row.status))return;
     const employee=(await c.db.doc('users/'+row.userId).get()).data();if(!employee)return;
     await c.notification({recipientUid:row.userId,employee,category:'leave_'+row.status,title:'Leave request '+row.status.replace('_',' '),message:`${row.leaveType||'Leave'} · ${row.startDate} to ${row.endDate}. ${row.adminRemarks||row.reviewRemarks||''}`,eventId:c.digest([event.params.id,row.status,row.updatedAt?.toMillis?.()]),emailTo:employee.email||null,action:{kind:'leave',requestId:event.params.id}});
   }
+  async function operationalTick(today){
+    const versions=await attendance.policies(),policy=c.policyForDate(today,versions.base,versions.versions);
+    const local=new Date(Date.now()+19800000),minute=local.getUTCHours()*60+local.getUTCMinutes();
+    if(!policy.weeklyOffDays.includes(local.getUTCDay())){
+      const holiday=await c.db.collection('holidays').where('date','==',today).get();
+      if(!holiday.docs.some(d=>!d.get('isDeleted'))){
+        const employees=await c.db.collection('users').where('role','==','employee').where('accountStatus','==','active').get();
+        for(const doc of employees.docs.filter(d=>!d.get('isDeleted'))){
+          const person={uid:doc.id,...doc.data()};if(person.dateOfJoining>today||(person.exitDate&&person.exitDate<today))continue;
+          const effective=c.policyForDate(today,versions.base,versions.versions,person);
+          const leave=await c.db.collection('leaveRequests').where('userId','==',doc.id).where('status','==','approved').get();
+          if(leave.docs.some(d=>d.get('startDate')<=today&&d.get('endDate')>=today&&!['first_half','second_half','half'].includes(d.get('leavePortion'))&&!d.get('halfDay')))continue;
+          const [checkin,checkout]=await c.db.getAll(c.db.doc('attendance/'+doc.id+'_'+today+'_in'),c.db.doc('attendance/'+doc.id+'_'+today+'_out'));
+          const end=local.getUTCDay()===6?effective.saturdayEndMinute:effective.workEndMinute;
+          const category=!checkin.exists&&minute>effective.workStartMinute+effective.lateArrivalGraceMinutes?'missing_check_in':checkin.exists&&!checkout.exists&&minute>end+15?'missing_check_out':null;
+          if(category)await c.employeeAndAdminNotification(person,'attendance_'+category,category==='missing_check_in'?'Missing check-in':'Missing checkout',today+': no '+category.replaceAll('_',' ')+' record has reached the database. Review attendance or request a correction.',today,{period:today.slice(0,7)});
+        }
+      }
+    }
+    const calls=await c.db.collection('serviceCalls').get();
+    for(const doc of calls.docs){const work=doc.data();if(work.isDeleted||['completed','closed','cancelled'].includes(work.status))continue;
+      const overdue=c.millis(work.dueAt)<Date.now();if(!overdue&&work.status!=='awaiting_assignment')continue;
+      await administrators(overdue?'work_escalation':'work_pending',overdue?'Service turnaround time exceeded':'Service call awaits assignment',`${work.serviceCallNumber||work.callNumber||'Service call'} · ${work.customerName||'Customer'} · ${work.status}. ${work.holdReason||work.holdRemarks||''}`,doc.id+'_'+today,{}, {workOrderId:doc.id},overdue);
+    }
+  }
+  let ticking=false;
   async function tick(){
+    if(ticking)return;ticking=true;try{await runTick();}finally{ticking=false;}
+  }
+  async function runTick(){
     const today=c.dayKey(Date.now()), state=c.db.doc('backendState/dailyWorkflows');
+    await operationalTick(today);
     if((await state.get()).get('completedDate')===today)return;
     const versions=await attendance.policies(),effective=c.policyForDate(today,versions.base,versions.versions);
     if(effective.revision && effective.revision!==versions.base.attendancePolicyRevision)await c.db.doc('appSettings/organization').set({...effective,attendancePolicyRevision:effective.revision,updatedAt:c.stamp()},{merge:true});
@@ -47,6 +77,7 @@ function createWorkflowEvents(c, { attendance, machines }) {
     }
     const all=await c.db.collection('machines').get();const incomplete=all.docs.filter(d=>!d.get('isDeleted')&&!d.get('mergedInto')&&(d.get('needsReview')||!d.get('model')||!d.get('serialNumber')||c.brandKey(d.get('brand')||d.get('manufacturer'))==='UNIDENTIFIED'));
     if(incomplete.length)await administrators('machine_review','Machine verification pending',`${incomplete.length} machine record(s) need completion, identification or counter verification.`,today,{}, {},false);
+    for(const doc of all.docs.filter(d=>!d.get('isDeleted')&&!d.get('mergedInto')&&d.get('nextCounterDueDate')&&d.get('nextCounterDueDate')<today))await administrators('machine_counter_overdue','Machine counter reading overdue',`${doc.get('brand')||'Unidentified'} · ${doc.get('serialNumber')||'Serial not recorded'} · ${doc.get('customerName')||'Customer'} · Due ${doc.get('nextCounterDueDate')}`,doc.id+'_'+today,{}, {machineId:doc.id});
     await state.set({completedDate:today,updatedAt:c.stamp()},{merge:true});
   }
   function start(){tick().catch(e=>console.error('Daily workflow',e.code||e.name));timer=setInterval(()=>tick().catch(e=>console.error('Daily workflow',e.code||e.name)),600000);timer.unref();}
