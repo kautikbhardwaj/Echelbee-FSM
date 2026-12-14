@@ -24,6 +24,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
@@ -54,6 +55,9 @@ class EmployeeLocationService : Service() {
     private var pendingRequestId: String? = null
     private var requestWriteInFlight = false
     private var encryptedQueueDrainInFlight = false
+    private var scheduledFixInFlight = false
+    private var lastScheduledAttemptAt = 0L
+    private var scheduledFixCancellation: CancellationTokenSource? = null
     private var employeeId: String = ""
     private var employeeDesignation: String = ""
     private var employeeDeviceId: String = ""
@@ -762,17 +766,52 @@ class EmployeeLocationService : Service() {
 
     private fun checkLocationFailure(uid: String) {
         val now = System.currentTimeMillis()
-        if (isDeviceLocationEnabled()) {
+        val lastAcknowledged = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+            .getLong("last_location_synced_at_$uid", 0L)
+        if (!LocationQueuePolicy.shouldRequestScheduledFix(
+                now, lastAcknowledged, lastScheduledAttemptAt, updateIntervalMs, scheduledFixInFlight,
+            )) return
+        lastScheduledAttemptAt = now
+        if (!isDeviceLocationEnabled()) {
             recordTimedFailure(
                 uid, "location_not_updated", now,
-                "No location update reached Admin after three scheduled attempts.",
+                "device_location_off",
             )
-        } else {
-            recordTimedFailure(
-                uid, "location_not_updated", now,
-                "Phone location services were unavailable for three scheduled attempts.",
-            )
+            return
         }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
+        ) {
+            recordTimedFailure(uid, "location_not_updated", now, "location_permission_missing")
+            return
+        }
+        // A passive balanced-power listener can stop delivering when the phone
+        // is stationary. Request an actual fresh fix before recording a failure.
+        scheduledFixInFlight = true
+        val cancellation = CancellationTokenSource()
+        scheduledFixCancellation = cancellation
+        val request = CurrentLocationRequest.Builder()
+            .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+            .setMaxUpdateAgeMillis(0L)
+            .setDurationMillis(locationRequestTimeoutMs)
+            .build()
+        LocationServices.getFusedLocationProviderClient(this)
+            .getCurrentLocation(request, cancellation.token)
+            .addOnSuccessListener { location ->
+                scheduledFixInFlight = false
+                scheduledFixCancellation = null
+                if (!isLocationTrackingTime()) return@addOnSuccessListener
+                if (location != null) saveLocation(uid, location)
+                else recordTimedFailure(uid, "location_not_updated", System.currentTimeMillis(), "location_provider_timeout")
+            }
+            .addOnFailureListener { failure ->
+                scheduledFixInFlight = false
+                scheduledFixCancellation = null
+                if (isLocationTrackingTime()) recordTimedFailure(
+                    uid, "location_not_updated", System.currentTimeMillis(),
+                    if (failure is SecurityException) "location_permission_missing" else "location_provider_error",
+                )
+            }
     }
 
     private fun checkMobileDataFailure(uid: String) {
@@ -940,6 +979,9 @@ class EmployeeLocationService : Service() {
     }
 
     private fun stopLocationUpdates() {
+        scheduledFixCancellation?.cancel()
+        scheduledFixCancellation = null
+        scheduledFixInFlight = false
         val callback = locationCallback
         if (callback != null) {
             LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(callback)
@@ -1059,7 +1101,6 @@ class EmployeeLocationService : Service() {
         if (!isNetworkAvailable()) {
             if (encryptedQueueFile != null) {
                 Log.i(TAG, "Location capture queued in encrypted app storage while offline")
-                clearFailure(uid, "location_not_updated")
             } else {
                 Log.e(TAG, "Could not encrypt offline location capture; no network fallback is available")
             }
@@ -1104,6 +1145,8 @@ class EmployeeLocationService : Service() {
                     return@updateCurrentLocationFromQueue
                 }
                 queueFile?.let { if (it.exists() && !it.delete()) Log.w(TAG, "Synced encrypted location record remains on disk") }
+                getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
+                    .putLong("last_location_synced_at_$uid", System.currentTimeMillis()).apply()
                 clearFailure(uid, "location_not_updated")
                 if (!requestId.isNullOrBlank()) fulfillQueuedAdminRequest(uid, requestId, values)
                 onComplete?.invoke(true)
@@ -1126,6 +1169,10 @@ class EmployeeLocationService : Service() {
                     .addOnSuccessListener { confirmCurrentLocation() }
                     .addOnFailureListener { error ->
                         Log.w(TAG, "Could not save location history; encrypted queue entry retained", error)
+                        recordTimedFailure(uid, "location_not_updated", System.currentTimeMillis(),
+                            if ((error as? com.google.firebase.firestore.FirebaseFirestoreException)?.code ==
+                                com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED)
+                                "location_upload_permission_denied" else "location_upload_unavailable")
                         onComplete?.invoke(false)
                     }
             }

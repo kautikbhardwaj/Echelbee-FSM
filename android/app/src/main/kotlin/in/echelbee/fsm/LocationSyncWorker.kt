@@ -51,6 +51,8 @@ class LocationSyncWorker(context: Context, params: WorkerParameters) : Worker(co
                     val previous = latest.getTimestamp("capturedAt")
                     if (previous == null || at > previous) tx.set(current, values - "deviceModel")
                 }, 30, TimeUnit.SECONDS)
+                applicationContext.getSharedPreferences("echelbee_work_monitoring", Context.MODE_PRIVATE).edit()
+                    .putLong("last_location_synced_at_$uid", System.currentTimeMillis()).apply()
                 if (!file.delete()) Log.w(TAG, "Uploaded location retained for idempotent retry")
             }
             Result.success()

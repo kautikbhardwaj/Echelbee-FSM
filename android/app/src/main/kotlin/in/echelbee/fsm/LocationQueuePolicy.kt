@@ -2,6 +2,18 @@ package `in`.echelbee.fsm
 
 /** Pure checks shared by the encrypted offline queue and its unit tests. */
 internal object LocationQueuePolicy {
+    fun shouldRequestScheduledFix(
+        nowMillis: Long,
+        lastAcknowledgedAtMillis: Long,
+        lastAttemptAtMillis: Long,
+        intervalMillis: Long,
+        inFlight: Boolean,
+    ): Boolean {
+        if (inFlight) return false
+        val latest = maxOf(lastAcknowledgedAtMillis, lastAttemptAtMillis)
+        return latest <= 0L || nowMillis < latest || nowMillis - latest >= intervalMillis
+    }
+
     fun shouldDeferRequestUntilAttendanceReady(
         checkInReady: Boolean,
         checkOutReady: Boolean,

@@ -7,6 +7,15 @@ import org.junit.Test
 
 class LocationQueuePolicyTest {
     @Test
+    fun scheduledFailuresRequireAnActualDueAttemptRatherThanEveryRefresh() {
+        assertFalse(LocationQueuePolicy.shouldRequestScheduledFix(100_000, 99_000, 0, 7 * 60_000L, false))
+        assertFalse(LocationQueuePolicy.shouldRequestScheduledFix(100_000, 0, 0, 7 * 60_000L, true))
+        assertTrue(LocationQueuePolicy.shouldRequestScheduledFix(100_000, 0, 0, 7 * 60_000L, false))
+        assertFalse(LocationQueuePolicy.shouldRequestScheduledFix(100_000, 0, 99_000, 7 * 60_000L, false))
+        assertTrue(LocationQueuePolicy.shouldRequestScheduledFix(520_000, 0, 100_000, 7 * 60_000L, false))
+    }
+
+    @Test
     fun adminFetchWaitsUntilAttendanceAndRequiredExceptionAreLoaded() {
         assertTrue(
             LocationQueuePolicy.shouldDeferRequestUntilAttendanceReady(
