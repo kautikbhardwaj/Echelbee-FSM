@@ -28,7 +28,7 @@ function createWorkflowContext({ db, authApi, config = {} }) {
   async function notification({ recipientUid, category, title, message, eventId, severity = 'information', employee, action = null, emailTo = null, payload = {} }, tx = null) {
     const key = domain.digest([recipientUid, category, eventId]);
     const ref = db.doc('notifications/' + key);
-    const value = { recipientUid, category, title: domain.text(title).slice(0, 160), message: domain.text(message).slice(0, 3000), severity, employeeUsername: employee?.username || '', employeeName: employee?.fullName || '', employeeId: employee?.employeeId || '', action, emailTo, payload, status: 'unread', deliveryStatus: 'pending', createdAt: stamp() };
+    const value = { userId: recipientUid, recipientUid, category, title: domain.text(title).slice(0, 160), message: domain.text(message).slice(0, 3000), severity, employeeUsername: employee?.username || '', employeeName: employee?.fullName || '', employeeId: employee?.employeeId || '', department: employee?.department || '', designation: employee?.designation || '', action, emailTo: emailTo?.endsWith('@users.echelbee.invalid') ? null : emailTo, payload, read: false, status: 'unread', deliveryStatus: 'pending', createdAt: stamp() };
     if (tx) tx.set(ref, value, { merge: true });
     else await db.runTransaction(async t => { if (!(await t.get(ref)).exists) t.create(ref, value); });
     return ref.id;
