@@ -235,13 +235,15 @@ class _AdminCustomerDirectoryPageState
       });
     } catch (error) {
       if (mounted) {
-        setState(
-          () =>
-              _parseMessage = error.toString().replaceFirst('Bad state: ', ''),
-        );
+        setState(() {
+          _parseMessage = error.toString().replaceFirst('Bad state: ', '');
+        });
       }
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (mounted)
+        setState(() {
+          _working = false;
+        });
     }
   }
 
@@ -637,7 +639,10 @@ class _AdminCustomerDirectoryPageState
             }
           }
         }
-        if (mounted) setState(() => _imported = imported);
+        if (mounted)
+          setState(() {
+            _imported = imported;
+          });
       }
       if (mounted) {
         setState(() {
@@ -649,18 +654,20 @@ class _AdminCustomerDirectoryPageState
       }
     } on FirebaseException catch (error) {
       if (mounted)
-        setState(
-          () => _parseMessage =
-              'Import stopped after $_imported records: ${error.message ?? error.code}',
-        );
+        setState(() {
+          _parseMessage =
+              'Import stopped after $_imported records: ${error.message ?? error.code}';
+        });
     } catch (error) {
       if (mounted)
-        setState(
-          () =>
-              _parseMessage = 'Import stopped after $_imported records: $error',
-        );
+        setState(() {
+          _parseMessage = 'Import stopped after $_imported records: $error';
+        });
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (mounted)
+        setState(() {
+          _working = false;
+        });
     }
   }
 

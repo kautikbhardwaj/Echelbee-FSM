@@ -1142,7 +1142,9 @@ class _AdminShellState extends State<AdminShell> {
     final pages = <Widget>[
       AdminOverviewPage(
         administratorName: widget.profile['fullName'] as String? ?? 'Admin',
-        onOpenTab: (index) => setState(() => _index = index),
+        onOpenTab: (index) => setState(() {
+          _index = index;
+        }),
         onOpenNotifications: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) =>
@@ -1157,7 +1159,9 @@ class _AdminShellState extends State<AdminShell> {
             ),
           ),
         ),
-        onOpenSalesCenter: () => setState(() => _index = 5),
+        onOpenSalesCenter: () => setState(() {
+          _index = 5;
+        }),
       ),
       AdminUsersPage(currentUid: widget.user.uid),
       AdminAttendancePage(administratorUid: widget.user.uid),
@@ -1165,14 +1169,20 @@ class _AdminShellState extends State<AdminShell> {
       AdminFieldOperationsPage(administratorUid: widget.user.uid),
       AdminSalesCenterPage(
         administratorUid: widget.user.uid,
-        onReturnToPortal: () => setState(() => _index = 0),
+        onReturnToPortal: () => setState(() {
+          _index = 0;
+        }),
       ),
       AdminCommunicationsPage(administratorUid: widget.user.uid),
       AdminLocationTrackingPage(administratorUid: widget.user.uid),
       AdminMorePage(
         administratorUid: widget.user.uid,
-        onOpenSalesCenter: () => setState(() => _index = 5),
-        onOpenCommunications: () => setState(() => _index = 6),
+        onOpenSalesCenter: () => setState(() {
+          _index = 5;
+        }),
+        onOpenCommunications: () => setState(() {
+          _index = 6;
+        }),
         onOpenFieldOperations: (filter) => Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => AdminFieldOperationsPage(
@@ -1197,7 +1207,9 @@ class _AdminShellState extends State<AdminShell> {
                     role: 'Admin portal',
                     destinations: _adminNavigation,
                     selectedIndex: _index,
-                    onSelect: (value) => setState(() => _index = value),
+                    onSelect: (value) => setState(() {
+                      _index = value;
+                    }),
                   ),
                 Expanded(
                   child: Column(
@@ -1236,13 +1248,13 @@ class _AdminShellState extends State<AdminShell> {
                           selectedIndex: _index >= 4
                               ? (_index == 7 ? 4 : 5)
                               : _index,
-                          onDestinationSelected: (value) => setState(
-                            () => _index = switch (value) {
+                          onDestinationSelected: (value) => setState(() {
+                            _index = switch (value) {
                               4 => 7,
                               5 => 8,
                               _ => value,
-                            },
-                          ),
+                            };
+                          }),
                           destinations: _adminMobileNavigation
                               .map((item) => item.destination)
                               .toList(),
@@ -2068,15 +2080,21 @@ class _EditAccountDialogState extends State<_EditAccountDialog> {
       });
       if (mounted) Navigator.of(context).pop();
     } on StateError catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted)
+        setState(() {
+          _error = error.message;
+        });
     } on FirebaseException catch (error) {
       if (mounted) {
-        setState(
-          () => _error = firestoreActionError(error, 'Saving these details'),
-        );
+        setState(() {
+          _error = firestoreActionError(error, 'Saving these details');
+        });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -2154,7 +2172,9 @@ class _EditAccountDialogState extends State<_EditAccountDialog> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton.icon(
-                    onPressed: () => setState(() => _exitDate = null),
+                    onPressed: () => setState(() {
+                      _exitDate = null;
+                    }),
                     icon: const Icon(Icons.clear),
                     label: const Text('Clear exit date'),
                   ),
@@ -2183,7 +2203,9 @@ class _EditAccountDialogState extends State<_EditAccountDialog> {
                     child: Text('Administrator'),
                   ),
                 ],
-                onChanged: (value) => setState(() => _role = value ?? _role),
+                onChanged: (value) => setState(() {
+                  _role = value ?? _role;
+                }),
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
@@ -2193,8 +2215,9 @@ class _EditAccountDialogState extends State<_EditAccountDialog> {
                   DropdownMenuItem(value: 'active', child: Text('Active')),
                   DropdownMenuItem(value: 'disabled', child: Text('Disabled')),
                 ],
-                onChanged: (value) =>
-                    setState(() => _status = value ?? _status),
+                onChanged: (value) => setState(() {
+                  _status = value ?? _status;
+                }),
               ),
               const SizedBox(height: 8),
               Text(
@@ -2277,9 +2300,9 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
     if (!_formKey.currentState!.validate()) return;
     final username = _username.text.trim().toLowerCase();
     if (username == 'echelbee') {
-      setState(
-        () => _error = 'That username is reserved for the root Admin account.',
-      );
+      setState(() {
+        _error = 'That username is reserved for the root Admin account.';
+      });
       return;
     }
     setState(() {
@@ -2362,14 +2385,20 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
       if (mounted) Navigator.of(context).pop();
     } on FirebaseAuthException catch (error) {
       if (createdUser != null) await createdUser.delete();
-      if (mounted) setState(() => _error = _authError(error));
+      if (mounted)
+        setState(() {
+          _error = _authError(error);
+        });
     } on StateError catch (error) {
       if (createdUser != null) {
         try {
           await createdUser.delete();
         } catch (_) {}
       }
-      if (mounted) setState(() => _error = '${error.message}');
+      if (mounted)
+        setState(() {
+          _error = '${error.message}';
+        });
     } on FirebaseException catch (error) {
       if (createdUser != null) {
         try {
@@ -2377,9 +2406,9 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
         } catch (_) {}
       }
       if (mounted) {
-        setState(
-          () => _error = firestoreActionError(error, 'Creating this account'),
-        );
+        setState(() {
+          _error = firestoreActionError(error, 'Creating this account');
+        });
       }
     } catch (_) {
       if (createdUser != null) {
@@ -2388,7 +2417,9 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
         } catch (_) {}
       }
       if (mounted) {
-        setState(() => _error = 'Could not create this account. Try again.');
+        setState(() {
+          _error = 'Could not create this account. Try again.';
+        });
       }
     } finally {
       if (provisioner != null) {
@@ -2396,7 +2427,10 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
           await provisioner.signOut();
         } catch (_) {}
       }
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -2461,7 +2495,10 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
                     firstDate: DateTime(2000),
                     lastDate: DateTime(2100),
                   );
-                  if (picked != null) setState(() => _dateOfJoining = picked);
+                  if (picked != null)
+                    setState(() {
+                      _dateOfJoining = picked;
+                    });
                 },
               ),
               const SizedBox(height: 10),
@@ -2497,8 +2534,9 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
                     child: Text('Administrator'),
                   ),
                 ],
-                onChanged: (value) =>
-                    setState(() => _role = value ?? 'employee'),
+                onChanged: (value) => setState(() {
+                  _role = value ?? 'employee';
+                }),
               ),
               const SizedBox(height: 10),
               _input(
@@ -2558,32 +2596,46 @@ class _EmailVerificationPageState extends State<EmailVerificationPage> {
   String? _message;
 
   Future<void> _resend() async {
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+    });
     try {
       await FirebaseAuth.instance.currentUser?.sendEmailVerification();
       if (mounted) {
-        setState(() => _message = 'Verification link sent. Check your inbox.');
+        setState(() {
+          _message = 'Verification link sent. Check your inbox.';
+        });
       }
     } on FirebaseAuthException catch (error) {
-      if (mounted) setState(() => _message = _authError(error));
+      if (mounted)
+        setState(() {
+          _message = _authError(error);
+        });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
   Future<void> _check() async {
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+    });
     try {
       await FirebaseAuth.instance.currentUser?.reload();
       if (mounted &&
           !(FirebaseAuth.instance.currentUser?.emailVerified ?? false)) {
-        setState(
-          () => _message =
-              'Email not verified yet. Open the link, then check again.',
-        );
+        setState(() {
+          _message = 'Email not verified yet. Open the link, then check again.';
+        });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -2693,7 +2745,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         (_) => unawaited(_checkLocationInactivity()),
       );
     } else {
-      if (mounted) setState(() => _sessionReady = true);
+      if (mounted)
+        setState(() {
+          _sessionReady = true;
+        });
     }
     if (!mounted || _sessionLost) return;
     if (widget.profile['role'] == 'employee') {
@@ -2984,7 +3039,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       await FirebaseAuth.instance.signOut();
     }
     if (mounted) {
-      setState(() => _sessionReady = false);
+      setState(() {
+        _sessionReady = false;
+      });
     }
   }
 
@@ -3623,7 +3680,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         user: widget.user,
         profile: widget.profile,
         sessionId: _sessionId,
-        onNavigate: (index) => setState(() => _index = index),
+        onNavigate: (index) => setState(() {
+          _index = index;
+        }),
       ),
       AttendanceTab(
         user: widget.user,
@@ -3651,7 +3710,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     role: 'Employee portal',
                     destinations: _employeeNavigation,
                     selectedIndex: _index,
-                    onSelect: (value) => setState(() => _index = value),
+                    onSelect: (value) => setState(() {
+                      _index = value;
+                    }),
                   ),
                 Expanded(
                   child: Column(
@@ -3680,8 +3741,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       if (!wide)
                         NavigationBar(
                           selectedIndex: _index,
-                          onDestinationSelected: (value) =>
-                              setState(() => _index = value),
+                          onDestinationSelected: (value) => setState(() {
+                            _index = value;
+                          }),
                           destinations: _employeeNavigation
                               .map((item) => item.destination)
                               .toList(),
@@ -3921,7 +3983,9 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
 
   Future<void> _punch(String action, String day) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+    });
     try {
       final locationPolicyFuture = FirebaseFirestore.instance
           .collection('appSettings')
@@ -4139,7 +4203,10 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -4350,7 +4417,10 @@ class _AttendanceScheduleCardState extends State<_AttendanceScheduleCard> {
     super.initState();
     _now = indiaBusinessTime(DateTime.now());
     _clock = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() => _now = indiaBusinessTime(DateTime.now()));
+      if (mounted)
+        setState(() {
+          _now = indiaBusinessTime(DateTime.now());
+        });
     });
   }
 
@@ -4506,10 +4576,10 @@ class _PastAttendanceRequestFormState
     final firstDate = _firstAllowedDate;
     final lastDate = _today;
     if (firstDate.isAfter(lastDate)) {
-      setState(
-        () => _message =
-            'Past attendance is unavailable before your date of joining.',
-      );
+      setState(() {
+        _message =
+            'Past attendance is unavailable before your date of joining.';
+      });
       return;
     }
     final initialDate = _date.isBefore(firstDate)
@@ -4523,24 +4593,32 @@ class _PastAttendanceRequestFormState
       firstDate: firstDate,
       lastDate: lastDate,
     );
-    if (selected != null) setState(() => _date = selected);
+    if (selected != null)
+      setState(() {
+        _date = selected;
+      });
   }
 
   Future<void> _chooseTime() async {
     final selected = await showTimePicker(context: context, initialTime: _time);
-    if (selected != null) setState(() => _time = selected);
+    if (selected != null)
+      setState(() {
+        _time = selected;
+      });
   }
 
   Future<void> _submit() async {
     if (_reason.text.trim().length < 3) {
-      setState(() => _message = 'Add a short reason for the correction.');
+      setState(() {
+        _message = 'Add a short reason for the correction.';
+      });
       return;
     }
     if (!employeeAttendanceDateAllowed(_date, widget.joiningDate)) {
-      setState(
-        () => _message =
-            'Past attendance cannot be requested before your date of joining.',
-      );
+      setState(() {
+        _message =
+            'Past attendance cannot be requested before your date of joining.';
+      });
       return;
     }
     final eventTime = DateTime(
@@ -4551,7 +4629,9 @@ class _PastAttendanceRequestFormState
       _time.minute,
     );
     if (!eventTime.isBefore(DateTime.now())) {
-      setState(() => _message = 'Choose a past date and time.');
+      setState(() {
+        _message = 'Choose a past date and time.';
+      });
       return;
     }
     setState(() {
@@ -4575,19 +4655,21 @@ class _PastAttendanceRequestFormState
           });
       _reason.clear();
       if (mounted) {
-        setState(() => _message = 'Request sent to Admin for approval.');
+        setState(() {
+          _message = 'Request sent to Admin for approval.';
+        });
       }
     } on FirebaseException catch (error) {
       if (mounted) {
-        setState(
-          () => _message = firestoreActionError(
-            error,
-            'The past attendance request',
-          ),
-        );
+        setState(() {
+          _message = firestoreActionError(error, 'The past attendance request');
+        });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -4645,8 +4727,9 @@ class _PastAttendanceRequestFormState
                 DropdownMenuItem(value: 'checkIn', child: Text('Check-in')),
                 DropdownMenuItem(value: 'checkOut', child: Text('Check-out')),
               ],
-              onChanged: (value) =>
-                  setState(() => _eventType = value ?? 'checkIn'),
+              onChanged: (value) => setState(() {
+                _eventType = value ?? 'checkIn';
+              }),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -4757,12 +4840,17 @@ class _AttendanceClearRequestFormState
       firstDate: DateTime(2020),
       lastDate: DateTime.now(),
     );
-    if (picked != null) setState(() => _date = picked);
+    if (picked != null)
+      setState(() {
+        _date = picked;
+      });
   }
 
   Future<void> _submit() async {
     if (_reason.text.trim().length < 3) {
-      setState(() => _message = 'Add a short reason for the request.');
+      setState(() {
+        _message = 'Add a short reason for the request.';
+      });
       return;
     }
     setState(() {
@@ -4784,18 +4872,24 @@ class _AttendanceClearRequestFormState
             'updatedAt': FieldValue.serverTimestamp(),
           });
       _reason.clear();
-      if (mounted) setState(() => _message = 'Clear request sent to Admin.');
+      if (mounted)
+        setState(() {
+          _message = 'Clear request sent to Admin.';
+        });
     } on FirebaseException catch (error) {
       if (mounted) {
-        setState(
-          () => _message = firestoreActionError(
+        setState(() {
+          _message = firestoreActionError(
             error,
             'The punch correction request',
-          ),
-        );
+          );
+        });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -4836,8 +4930,9 @@ class _AttendanceClearRequestFormState
                 DropdownMenuItem(value: 'checkIn', child: Text('Check-in')),
                 DropdownMenuItem(value: 'checkOut', child: Text('Check-out')),
               ],
-              onChanged: (value) =>
-                  setState(() => _eventType = value ?? _eventType),
+              onChanged: (value) => setState(() {
+                _eventType = value ?? _eventType;
+              }),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -4993,16 +5088,15 @@ class _LeaveTabState extends State<LeaveTab> {
     if (!_formKey.currentState!.validate()) return;
     final joining = employeeJoiningDate(widget.profile);
     if (joining != null && _start.isBefore(joining)) {
-      setState(
-        () =>
-            _message = 'Leave cannot be requested before your date of joining.',
-      );
+      setState(() {
+        _message = 'Leave cannot be requested before your date of joining.';
+      });
       return;
     }
     if (_end.isBefore(_start)) {
-      setState(
-        () => _message = 'The end date must be on or after the start date.',
-      );
+      setState(() {
+        _message = 'The end date must be on or after the start date.';
+      });
       return;
     }
     if (_leaveType == 'Special Paid Leave') {
@@ -5011,10 +5105,9 @@ class _LeaveTabState extends State<LeaveTab> {
           .doc('organization')
           .get();
       if (settings.data()?['specialLeaveEnabled'] == false) {
-        setState(
-          () =>
-              _message = 'Special paid leave is not available. Contact Admin.',
-        );
+        setState(() {
+          _message = 'Special paid leave is not available. Contact Admin.';
+        });
         return;
       }
     }
@@ -5037,18 +5130,21 @@ class _LeaveTabState extends State<LeaveTab> {
         'updatedAt': FieldValue.serverTimestamp(),
       });
       _reason.clear();
-      if (mounted) setState(() => _message = 'Leave request sent for review.');
+      if (mounted)
+        setState(() {
+          _message = 'Leave request sent for review.';
+        });
     } on FirebaseException catch (error) {
       if (mounted) {
-        setState(
-          () => _message = firestoreActionError(
-            error,
-            'Sending the leave request',
-          ),
-        );
+        setState(() {
+          _message = firestoreActionError(error, 'Sending the leave request');
+        });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -5159,9 +5255,9 @@ class _LeaveTabState extends State<LeaveTab> {
                                   ),
                                 )
                                 .toList(),
-                            onChanged: (value) => setState(
-                              () => _leaveType = value ?? _leaveType,
-                            ),
+                            onChanged: (value) => setState(() {
+                              _leaveType = value ?? _leaveType;
+                            }),
                           ),
                           if (_leaveType == 'Special Paid Leave')
                             Padding(
@@ -5841,7 +5937,9 @@ class _ChangePasswordCardState extends State<_ChangePasswordCard> {
       return;
     }
 
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+    });
     try {
       final email = widget.user.email;
       if (email == null || email.isEmpty) {
@@ -5874,7 +5972,10 @@ class _ChangePasswordCardState extends State<_ChangePasswordCard> {
       currentPassword.dispose();
       newPassword.dispose();
       confirmPassword.dispose();
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 

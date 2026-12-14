@@ -142,7 +142,10 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     } on FirebaseException {
       // Continue with the defaults when organization settings are unavailable.
     }
-    if (mounted) setState(() => _loading = false);
+    if (mounted)
+      setState(() {
+        _loading = false;
+      });
   }
 
   Future<void> _loadTemplateName() async {
@@ -152,10 +155,15 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
           .doc('current')
           .get();
       if (mounted) {
-        setState(() => _templateName = snapshot.data()?['fileName'] as String?);
+        setState(() {
+          _templateName = snapshot.data()?['fileName'] as String?;
+        });
       }
     } on FirebaseException {
-      if (mounted) setState(() => _templateName = null);
+      if (mounted)
+        setState(() {
+          _templateName = null;
+        });
     }
   }
 
@@ -209,7 +217,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
       );
       return;
     }
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+    });
     try {
       await callFsmBackend('saveAttendancePolicy', {
         'reason': 'Organization policy updated from settings',
@@ -263,12 +273,17 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted)
+        setState(() {
+          _saving = false;
+        });
     }
   }
 
   Future<void> _uploadPayslipTemplate() async {
-    setState(() => _uploading = true);
+    setState(() {
+      _uploading = true;
+    });
     try {
       final selection = await FilePicker.pickFiles(
         type: FileType.custom,
@@ -299,14 +314,20 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
         'uploadedByUid': widget.administratorUid,
         'uploadedAt': FieldValue.serverTimestamp(),
       });
-      if (mounted) setState(() => _templateName = file.name);
+      if (mounted)
+        setState(() {
+          _templateName = file.name;
+        });
       _showMessage('Payslip template uploaded.');
     } on FirebaseException catch (error) {
       _showMessage(firestoreActionError(error, 'Saving the payslip template'));
     } catch (error) {
       _showMessage(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
-      if (mounted) setState(() => _uploading = false);
+      if (mounted)
+        setState(() {
+          _uploading = false;
+        });
     }
   }
 
@@ -455,7 +476,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Set a separate departure grace period'),
                     value: _independentGrace,
-                    onChanged: (v) => setState(() => _independentGrace = v),
+                    onChanged: (v) => setState(() {
+                      _independentGrace = v;
+                    }),
                   ),
                   if (_independentGrace)
                     TextField(
@@ -481,8 +504,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                         child: Text('Carry unused late arrivals forward'),
                       ),
                     ],
-                    onChanged: (v) =>
-                        setState(() => _countingMode = v ?? 'monthly'),
+                    onChanged: (v) => setState(() {
+                      _countingMode = v ?? 'monthly';
+                    }),
                   ),
                   const SizedBox(height: 16),
                   if (_salaryBasis == 'fixed_days')
@@ -517,7 +541,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                         lastDate: DateTime(2100),
                       );
                       if (d != null && mounted)
-                        setState(() => _policyEffective = d);
+                        setState(() {
+                          _policyEffective = d;
+                        });
                     },
                   ),
                   const SizedBox(height: 18),
@@ -540,8 +566,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                         child: Text('Fixed 30 days'),
                       ),
                     ],
-                    onChanged: (v) =>
-                        setState(() => _salaryBasis = v ?? 'working_days'),
+                    onChanged: (v) => setState(() {
+                      _salaryBasis = v ?? 'working_days';
+                    }),
                   ),
                   const SizedBox(height: 12),
                   Wrap(
@@ -637,8 +664,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,
                     value: _specialLeaveEnabled,
-                    onChanged: (value) =>
-                        setState(() => _specialLeaveEnabled = value),
+                    onChanged: (value) => setState(() {
+                      _specialLeaveEnabled = value;
+                    }),
                     title: const Text('Allow special paid leave requests'),
                     subtitle: const Text(
                       'Special leave is paid only after Admin approval.',
@@ -1078,7 +1106,9 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    setState(() => _processing = true);
+    setState(() {
+      _processing = true;
+    });
     final messages = <String>[];
     try {
       for (final item in selected) {
@@ -1134,7 +1164,10 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _processing = false);
+      if (mounted)
+        setState(() {
+          _processing = false;
+        });
     }
   }
 
@@ -1287,8 +1320,9 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
                     ),
                   ),
                 ],
-                onChanged: (value) =>
-                    setState(() => _employeeFilterUid = value ?? '__all__'),
+                onChanged: (value) => setState(() {
+                  _employeeFilterUid = value ?? '__all__';
+                }),
               ),
               const SizedBox(height: 10),
               FilledButton.icon(

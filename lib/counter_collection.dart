@@ -76,10 +76,10 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
         'queueStatus',
       );
       if (mounted)
-        setState(
-          () => _status =
-              '${result?['pending'] ?? 0} encrypted submission(s) waiting to sync.',
-        );
+        setState(() {
+          _status =
+              '${result?['pending'] ?? 0} encrypted submission(s) waiting to sync.';
+        });
     } catch (_) {}
   }
 
@@ -126,11 +126,14 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
           await _extract(result['lines']);
         } catch (e) {
           if (mounted)
-            setState(
-              () => _status = 'Photo saved in this form. OCR is unavailable; enter or correct the readings manually.',
-            );
+            setState(() {
+              _status = 'Photo saved in this form. OCR is unavailable; enter or correct the readings manually.';
+            });
         } finally {
-          if (mounted) setState(() => _busy = false);
+          if (mounted)
+            setState(() {
+              _busy = false;
+            });
         }
       }
     } catch (e) {
@@ -173,9 +176,9 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
       });
     } catch (e) {
       if (mounted)
-        setState(
-          () => _status = 'Offline: OCR text is retained. Enter readings below; the encrypted submission will sync when connected.',
-        );
+        setState(() {
+          _status = 'Offline: OCR text is retained. Enter readings below; the encrypted submission will sync when connected.';
+        });
     }
   }
 
@@ -236,7 +239,9 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
       'correctionReason': _correction.text,
       'photos': _photos.map(base64Encode).toList(),
     };
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+    });
     try {
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
         await _counterChannel.invokeMethod('enqueue', {
@@ -261,15 +266,18 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
         final result = await callFsmBackend('counterSubmit', payload);
         _submitted = true;
         if (mounted)
-          setState(
-            () => _status =
-                'Server confirmed submission ${result['submissionId']}. Awaiting administrator verification.',
-          );
+          setState(() {
+            _status =
+                'Server confirmed submission ${result['submissionId']}. Awaiting administrator verification.';
+          });
       }
     } catch (e) {
       if (mounted) workflowMessage(context, e);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -340,7 +348,9 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
             'SHARP',
             'UNIDENTIFIED',
           ].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-          onChanged: (v) => setState(() => _brand = v ?? 'UNIDENTIFIED'),
+          onChanged: (v) => setState(() {
+            _brand = v ?? 'UNIDENTIFIED';
+          }),
         ),
         for (final row in [
           (_organization, 'Organization (if known)'),
@@ -410,15 +420,15 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
                     ),
                   );
                   if (time != null && mounted)
-                    setState(
-                      () => _observedAt = DateTime.utc(
+                    setState(() {
+                      _observedAt = DateTime.utc(
                         date.year,
                         date.month,
                         date.day,
                         time.hour,
                         time.minute,
-                      ).subtract(const Duration(hours: 5, minutes: 30)),
-                    );
+                      ).subtract(const Duration(hours: 5, minutes: 30));
+                    });
                 },
         ),
         TextField(

@@ -198,8 +198,8 @@ class _MachineInsightsPageState extends State<MachineInsightsPage> {
 
   String _date(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-  void _reload() => setState(
-    () => _data = callFsmBackend('machineCounterAnalytics', {
+  void _reload() => setState(() {
+    _data = callFsmBackend('machineCounterAnalytics', {
       'machineId': widget.machineId,
       'groupBy': _group,
       'brand': _brand,
@@ -207,8 +207,8 @@ class _MachineInsightsPageState extends State<MachineInsightsPage> {
       'customerName': _customer.text.trim(),
       'from': _range == null ? null : _date(_range!.start),
       'through': _range == null ? null : _date(_range!.end),
-    }),
-  );
+    });
+  });
   Future<void> _export(Map<String, dynamic> data, bool pdf) async {
     final rows = <List<String>>[
       ['Period / group', 'Counter', 'Verified usage'],
@@ -438,7 +438,9 @@ class _MachineInsightsPageState extends State<MachineInsightsPage> {
                       ),
                     )
                     .toList(),
-                onChanged: (v) => setState(() => _field = v ?? ''),
+                onChanged: (v) => setState(() {
+                  _field = v ?? '';
+                }),
               ),
             const SizedBox(height: 20),
             const Text(
@@ -498,16 +500,16 @@ class _MachineReviewQueuePageState extends State<MachineReviewQueuePage> {
     _reload();
   }
 
-  void _reload() => setState(
-    () => _data = callFsmBackend('machineReviewQueue', {'status': _status}),
-  );
+  void _reload() => setState(() {
+    _data = callFsmBackend('machineReviewQueue', {'status': _status});
+  });
   Future<void> _review(Map<String, dynamic> row) async {
-    const labels = {
+    final labels = <String, String>{
       'Pending': 'pending',
       'In progress': 'in_progress',
       'Clarification required': 'clarification_required',
-      'Rejected': 'rejected',
-      'Completed': 'completed',
+      if (row['source'] != 'counter_reading') 'Rejected': 'rejected',
+      if (row['source'] != 'counter_reading') 'Completed': 'completed',
     };
     final result = await workflowForm(
       context,
@@ -1115,7 +1117,9 @@ class _NotificationDeliveryPageState extends State<NotificationDeliveryPage> {
                         (e) => ChoiceChip(
                           label: Text(e.value),
                           selected: _status == e.key,
-                          onSelected: (_) => setState(() => _status = e.key),
+                          onSelected: (_) => setState(() {
+                            _status = e.key;
+                          }),
                         ),
                       )
                       .toList(),

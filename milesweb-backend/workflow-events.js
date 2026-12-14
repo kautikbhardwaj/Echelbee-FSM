@@ -5,7 +5,7 @@ function createWorkflowEvents(c, { attendance, machines }) {
     const admins = await c.db.collection('users').where('role','==','admin').where('accountStatus','==','active').get();
     let emailed = false;
     for (const doc of admins.docs.filter(d => !d.get('isDeleted'))) {
-      await c.notification({ recipientUid: doc.id, employee, category, title, message, eventId, severity:'warning', payload, emailTo: email && !emailed ? 'support@echelbee.in' : null, action:{ kind:category.startsWith('machine')?'machines':category.startsWith('work')?'field_work':'attendance_approval',...payload } });
+      await c.notification({ recipientUid: doc.id, employee, category, title, message, eventId, severity:title.toLowerCase().includes('resolved')?'resolved':'warning', payload, emailTo: email && !emailed ? 'support@echelbee.in' : null, action:{ kind:category.startsWith('machine')?'machines':category.startsWith('work')?'field_work':'attendance_approval',...payload } });
       if(email)emailed=true;
     }
   }
@@ -26,10 +26,10 @@ function createWorkflowEvents(c, { attendance, machines }) {
     if(['on_hold','completed'].includes(work.status))await administrators('work_'+work.status,'Field work '+work.status.replace('_',' '),`${work.customerName||'Customer'} · ${work.serviceCallNumber||work.callNumber||'Work order'} · ${work.holdReason||work.holdRemarks||''}`,eventId,{}, {workOrderId:event.params.id});
   }
   async function machineReview(event){
-    const row=event.data.after.data();if(!row?.machineId||!['pending','under_review','resolved','rejected'].includes(row.status))return;
+    const row=event.data.after.data();if(!row?.machineId||!['pending','under_review','in_progress','clarification_required','resolved','completed','rejected'].includes(row.status))return;
     const machine=(await c.db.doc('machines/'+row.machineId).get()).data()||{};
     const serial=machine.serialNumber||'Serial pending',warnings=row.warnings||[];
-    const title=row.status==='resolved'?'Machine review resolved':warnings.length?'Machine counter requires review':'Machine information requires review';
+    const title=['resolved','completed'].includes(row.status)?'Machine review resolved':warnings.length?'Machine counter requires review':'Machine information requires review';
     await administrators('machine_review',title,`${machine.brand||'Unidentified'} · ${serial} · ${machine.customerName||'Organization pending'}. ${warnings.join(', ')} ${row.reviewReason||row.reason||''}`,event.params.id+'_'+row.status,{}, {machineId:row.machineId,machineSerialNumber:serial,counterId:row.counterId||null},row.status==='pending');
   }
   async function leave(event){

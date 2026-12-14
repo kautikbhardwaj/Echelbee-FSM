@@ -92,7 +92,9 @@ class _AppUpdatesPageState extends State<AppUpdatesPage> {
     super.initState();
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'downloadProgress' && mounted && _downloading) {
-        setState(() => _progress = call.arguments as int?);
+        setState(() {
+          _progress = call.arguments as int?;
+        });
       }
     });
     _check();
@@ -118,10 +120,9 @@ class _AppUpdatesPageState extends State<AppUpdatesPage> {
       );
       final code = installed?['code'] as int?;
       if (code == null || !mounted) return;
-      setState(
-        () => _installed =
-            '${installed?['name'] ?? 'Current version'} (build $code)',
-      );
+      setState(() {
+        _installed = '${installed?['name'] ?? 'Current version'} (build $code)';
+      });
       final latest = (await _androidRelease.get(
         const GetOptions(source: Source.server),
       )).data();
@@ -129,15 +130,21 @@ class _AppUpdatesPageState extends State<AppUpdatesPage> {
           ? AndroidRelease.fromMap(latest!)
           : null;
       if (!mounted) return;
-      setState(
-        () => _update = release != null && release.versionCode > code
+      setState(() {
+        _update = release != null && release.versionCode > code
             ? release
-            : null,
-      );
+            : null;
+      });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted)
+        setState(() {
+          _failed = true;
+        });
     } finally {
-      if (mounted) setState(() => _checking = false);
+      if (mounted)
+        setState(() {
+          _checking = false;
+        });
     }
   }
 
@@ -161,9 +168,9 @@ class _AppUpdatesPageState extends State<AppUpdatesPage> {
       }
       await _channel.invokeMethod<bool>('downloadAndInstall', release.toMap());
       if (mounted)
-        setState(
-          () => _message = 'Confirm the update in the Android installer.',
-        );
+        setState(() {
+          _message = 'Confirm the update in the Android installer.';
+        });
     } on PlatformException catch (error) {
       if (mounted)
         setState(() {
@@ -172,12 +179,14 @@ class _AppUpdatesPageState extends State<AppUpdatesPage> {
         });
     } catch (_) {
       if (mounted)
-        setState(
-          () => _message =
-              'Could not check the release. Try again when connected.',
-        );
+        setState(() {
+          _message = 'Could not check the release. Try again when connected.';
+        });
     } finally {
-      if (mounted) setState(() => _downloading = false);
+      if (mounted)
+        setState(() {
+          _downloading = false;
+        });
     }
   }
 
@@ -190,7 +199,10 @@ class _AppUpdatesPageState extends State<AppUpdatesPage> {
         _message = allowed == true ? 'Tap Download and install to continue.' : 'Turn on Allow from this source for Ech El Bee FSM, then return and tap Download and install.';
       });
     } on PlatformException catch (error) {
-      if (mounted) setState(() => _message = error.message);
+      if (mounted)
+        setState(() {
+          _message = error.message;
+        });
     }
   }
 
@@ -343,19 +355,27 @@ class _AndroidReleaseAdminPageState extends State<AndroidReleaseAdminPage> {
           _message = '${release.label} is available to employees.';
         });
     } on StateError catch (error) {
-      if (mounted) setState(() => _message = '${error.message}');
+      if (mounted)
+        setState(() {
+          _message = '${error.message}';
+        });
     } catch (_) {
       if (mounted)
-        setState(
-          () => _message = 'Could not publish the release. Check hosting and administrator access, then try again.',
-        );
+        setState(() {
+          _message = 'Could not publish the release. Check hosting and administrator access, then try again.';
+        });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
   Future<void> _withdraw(int versionCode) async {
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+    });
     try {
       final ref = _androidRelease;
       await ref.firestore.runTransaction((transaction) async {
@@ -370,15 +390,20 @@ class _AndroidReleaseAdminPageState extends State<AndroidReleaseAdminPage> {
           'publishedAt': FieldValue.serverTimestamp(),
         });
       });
-      if (mounted) setState(() => _message = 'Build $versionCode withdrawn.');
+      if (mounted)
+        setState(() {
+          _message = 'Build $versionCode withdrawn.';
+        });
     } catch (_) {
       if (mounted)
-        setState(
-          () => _message =
-              'Could not withdraw this release. Refresh and try again.',
-        );
+        setState(() {
+          _message = 'Could not withdraw this release. Refresh and try again.';
+        });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 

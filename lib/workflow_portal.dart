@@ -1322,7 +1322,9 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
   });
   Future<void> _run(String action, Map<String, dynamic> input) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+    });
     try {
       await callFsmBackend(action, input);
       if (mounted) {
@@ -1332,7 +1334,10 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
     } catch (e) {
       if (mounted) workflowMessage(context, e);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -1489,7 +1494,9 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+    });
     try {
       final response = await callFsmBackend('bulkApproveAttendanceMonths', {
         'period': _period,
@@ -1511,7 +1518,10 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
     } catch (e) {
       if (mounted) workflowMessage(context, e);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -1646,8 +1656,9 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
                                     DropdownMenuItem(value: d, child: Text(d)),
                               ),
                             ],
-                            onChanged: (v) =>
-                                setState(() => _department = v ?? ''),
+                            onChanged: (v) => setState(() {
+                              _department = v ?? '';
+                            }),
                           ),
                         ),
                         FilledButton.icon(

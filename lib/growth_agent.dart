@@ -73,20 +73,26 @@ class _GrowthAgentPageState extends State<GrowthAgentPage> {
             'This scan is visible now, but could not be saved to scan history.';
       }
       if (!mounted) return;
-      setState(() => _report = payload);
+      setState(() {
+        _report = payload;
+      });
     } on http.ClientException catch (error) {
       if (mounted) {
-        setState(
-          () => _error =
-              'Could not connect to the audit service: ${error.message}',
-        );
+        setState(() {
+          _error = 'Could not connect to the audit service: ${error.message}';
+        });
       }
     } catch (error) {
       if (mounted) {
-        setState(() => _error = '$error'.replaceFirst('Bad state: ', ''));
+        setState(() {
+          _error = '$error'.replaceFirst('Bad state: ', '');
+        });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -293,7 +299,10 @@ class _GrowthAgentPageState extends State<GrowthAgentPage> {
           )
           .toList(),
     });
-    if (mounted) setState(() => _historyNote = null);
+    if (mounted)
+      setState(() {
+        _historyNote = null;
+      });
   }
 
   Widget _historySection(BuildContext context) {

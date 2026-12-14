@@ -75,9 +75,15 @@ class _AuthPageState extends State<AuthPage> {
         // A storage error does not affect the authenticated session.
       }
     } on FirebaseAuthException catch (error) {
-      if (mounted) setState(() => _error = _authError(error));
+      if (mounted)
+        setState(() {
+          _error = _authError(error);
+        });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -102,9 +108,9 @@ class _AuthPageState extends State<AuthPage> {
           email: _supportEmail,
         );
         if (mounted) {
-          setState(
-            () => _notice = 'A password reset link was sent to $_supportEmail.',
-          );
+          setState(() {
+            _notice = 'A password reset link was sent to $_supportEmail.';
+          });
         }
       } else {
         await FirebaseFirestore.instance
@@ -115,19 +121,22 @@ class _AuthPageState extends State<AuthPage> {
               'createdAt': FieldValue.serverTimestamp(),
             });
         if (mounted) {
-          setState(
-            () => _notice = 'Your password reset request was sent to Admin.',
-          );
+          setState(() {
+            _notice = 'Your password reset request was sent to Admin.';
+          });
         }
       }
     } on FirebaseException catch (error) {
       if (mounted) {
-        setState(
-          () => _error = firestoreActionError(error, 'Your reset request'),
-        );
+        setState(() {
+          _error = firestoreActionError(error, 'Your reset request');
+        });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
 
@@ -256,9 +265,9 @@ class _AuthPageState extends State<AuthPage> {
                                       : 'Show password',
                                   onPressed: _busy
                                       ? null
-                                      : () => setState(
-                                          () => _showPassword = !_showPassword,
-                                        ),
+                                      : () => setState(() {
+                                          _showPassword = !_showPassword;
+                                        }),
                                   icon: Icon(
                                     _showPassword
                                         ? Icons.visibility_off_outlined

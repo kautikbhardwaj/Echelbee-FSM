@@ -67,6 +67,7 @@ function createMachineWorkflows(c) {
     await db.runTransaction(async tx => {
       const refs = [ref, ...(identity ? [identity] : [])];
       const [prior, unique] = await tx.getAll(...refs);
+      const outstandingCounters=await tx.get(ref.collection('counterReadings').where('status','==','pending_verification'));
       if (unique?.exists && unique.get('machineId') !== ref.id) fail('already-exists', 'Machine identity already registered.');
       const before = prior.data() || {};
       if(before.isDeleted)fail('failed-precondition','Restore this machine from Trash before updating it.');
@@ -86,7 +87,7 @@ function createMachineWorkflows(c) {
           tx.delete(db.doc('machineIdentities/' + digest([brandKey(before.brand || before.manufacturer), before.serialKey])));
         }
         const complete = brand !== 'UNIDENTIFIED' && !!serial && !!incoming.model && !!(incoming.organizationName || incoming.customerName);
-        const next = { ...incoming, customerName: incoming.customerName || incoming.organizationName || before.customerName || '', organizationName: incoming.organizationName || incoming.customerName || before.organizationName || '', serviceMode: ['amc', 'on_call'].includes(incoming.serviceMode) ? incoming.serviceMode : before.serviceMode || 'on_call', status: incoming.status || before.status || 'installed', verificationStatus: adminVerifiedEdit && complete ? 'verified' : before.verificationStatus === 'verified' ? 'verified' : complete ? 'pending_verification' : 'incomplete', needsReview: !(adminVerifiedEdit && complete) && before.verificationStatus !== 'verified', isDeleted: false, createdByUid: before.createdByUid || who.uid, createdByUsername: before.createdByUsername || who.username, historyReaderUids: [...new Set([...(before.historyReaderUids || []), ...(who.role === 'employee' ? [who.uid] : [])])], createdAt: before.createdAt || stamp(), updatedAt: stamp(), updatedByUsername: who.username, revision: Number(before.revision || 0) + 1 };
+        const next = { ...incoming, customerName: incoming.customerName || incoming.organizationName || before.customerName || '', organizationName: incoming.organizationName || incoming.customerName || before.organizationName || '', serviceMode: ['amc', 'on_call'].includes(incoming.serviceMode) ? incoming.serviceMode : before.serviceMode || 'on_call', status: incoming.status || before.status || 'installed', verificationStatus: adminVerifiedEdit && complete ? 'verified' : before.verificationStatus === 'verified' ? 'verified' : complete ? 'pending_verification' : 'incomplete', needsReview: outstandingCounters.size>0 || (!(adminVerifiedEdit && complete) && before.verificationStatus !== 'verified'), isDeleted: false, createdByUid: before.createdByUid || who.uid, createdByUsername: before.createdByUsername || who.username, historyReaderUids: [...new Set([...(before.historyReaderUids || []), ...(who.role === 'employee' ? [who.uid] : [])])], createdAt: before.createdAt || stamp(), updatedAt: stamp(), updatedByUsername: who.username, revision: Number(before.revision || 0) + 1 };
         if (adminVerifiedEdit) { next.verifiedByUsername = who.username; next.verifiedAt = stamp(); }
         tx.set(ref, next, { merge: true });
         if (identity) tx.set(identity, { machineId: ref.id, brand, serialKey: serial, updatedAt: stamp() });
@@ -209,8 +210,8 @@ function createMachineWorkflows(c) {
       const offsets = { ...(m.get('lifetimeCounterOffsets') || {}) };
       if (data.newEpoch === true) for (const [field, value] of Object.entries(m.get('lastVerifiedCounters') || {})) offsets[field] = Number(offsets[field] || 0) + value;
       const lifetimeCounters = Object.fromEntries(Object.entries(counters).map(([field, value]) => [field, Number(offsets[field] || 0) + value]));
-      if(queue.exists)tx.update(queueRef,{status:'resolved',reviewDecision:data.decision,reviewReason:why,reviewedByUsername:who.username,updatedAt:stamp()});
-      const remainsPending=pendingCounters.docs.some(d=>d.id!==counter.id)||pendingReviews.docs.some(d=>d.id!==queueRef.id&&['pending','under_review'].includes(d.get('status')));
+      if(queue.exists)tx.update(queueRef,{status:'completed',reviewDecision:data.decision,reviewReason:why,reviewedByUsername:who.username,updatedAt:stamp()});
+      const remainsPending=pendingCounters.docs.some(d=>d.id!==counter.id)||pendingReviews.docs.some(d=>d.id!==queueRef.id&&['pending','under_review','in_progress','clarification_required'].includes(d.get('status')));
       tx.update(machine,{needsReview:remainsPending||m.get('verificationStatus')!=='verified',updatedAt:stamp()});
       tx.update(counter, { status: data.decision, verifiedByUsername: who.username, verifiedByUid: who.uid, reviewedAt: stamp(), reviewReason: why, epoch, lifetimeCounters, updatedAt: stamp() });
       tx.set(db.doc('counterSubmissions/' + counter.id), { status: data.decision, updatedAt: stamp() }, { merge: true });
@@ -292,7 +293,7 @@ function createMachineWorkflows(c) {
   actions.reviewMachineConflict = async ({auth,data})=>{
     const who=await actor(auth,{administrator:true}),why=reason(data.reason),ref=db.doc('machineReviewQueue/'+id(data.id));
     if(!['pending','in_progress','clarification_required','rejected','completed'].includes(data.status))fail('invalid-argument','Invalid review status.');
-    await db.runTransaction(async tx=>{const row=await tx.get(ref);if(!row.exists)fail('not-found','Review record not found.');tx.update(ref,{status:data.status,assignedToUsername:clean(data.assignedToUsername),reviewReason:why,reviewedByUsername:who.username,updatedAt:stamp()});audit(tx,who,'machine_conflict_reviewed',ref.path,{status:row.get('status')},{status:data.status},why);});
+    await db.runTransaction(async tx=>{const row=await tx.get(ref);if(!row.exists)fail('not-found','Review record not found.');if(row.get('source')==='counter_reading'&&['completed','rejected'].includes(data.status))fail('failed-precondition','Open the machine and verify or reject its counter reading.');tx.update(ref,{status:data.status,assignedToUsername:clean(data.assignedToUsername),reviewReason:why,reviewedByUsername:who.username,updatedAt:stamp()});audit(tx,who,'machine_conflict_reviewed',ref.path,{status:row.get('status')},{status:data.status},why);});
     return {saved:true};
   };
   actions.machineMerge = async ({auth,data})=>{
