@@ -1780,8 +1780,10 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
                                   : null,
                               child: InkWell(
                                 onTap:
-                                    widget.administrator &&
-                                        approval['locked'] != true
+                                    r['future'] == true || r['active'] == false
+                                    ? null
+                                    : widget.administrator &&
+                                          approval['locked'] != true
                                     ? () => _reviewDay(r)
                                     : () => showDialog<void>(
                                         context: context,
@@ -1814,7 +1816,11 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
                                             .titleMedium,
                                       ),
                                       Text(
-                                        '${r['code']}${r['late'] == true ? ' · LA' : ''}${r['early'] == true ? ' · ED' : ''}',
+                                        r['future'] == true
+                                            ? 'Upcoming'
+                                            : r['active'] == false
+                                            ? 'Outside service'
+                                            : '${r['code']}${r['late'] == true ? ' · LA' : ''}${r['early'] == true ? ' · ED' : ''}',
                                         style: Theme.of(context)
                                             .textTheme
                                             .labelSmall,

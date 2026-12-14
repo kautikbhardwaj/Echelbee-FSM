@@ -196,6 +196,7 @@ function createAttendanceWorkflows(c) {
     const { who, employee } = await target(auth, data.userId);
     const allowed = ['approve_violation', 'reject_violation', 'waive', 'regularize', 'approve_present', 'approve_half_day', 'approve_lop', 'request_clarification'];
     if (!allowed.includes(data.decision) || !/^\d{4}-\d{2}-\d{2}$/.test(data.date || '')) fail('invalid-argument', 'Choose an attendance date and decision.');
+    if(data.date>dayKey(Date.now()))fail('invalid-argument','Future attendance cannot be reviewed as completed work.');
     const why = reason(data.reason), period = data.date.slice(0, 7), key = employee.uid + '_' + period;
     const affectedLedgers = ['waive', 'reject_violation', 'regularize', 'approve_present'].includes(data.decision) ? (await getByUser('lateArrivalPenaltyLedger', employee.uid)).filter(p => p.lateDates?.includes(data.date)) : [];
     await db.runTransaction(async tx => {

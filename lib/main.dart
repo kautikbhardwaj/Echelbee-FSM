@@ -4393,7 +4393,9 @@ class _AttendanceScheduleCardState extends State<_AttendanceScheduleCard> {
             : isSaturday
             ? 'Saturday · ${formatWorkMinute(start)}–${formatWorkMinute(end)}'
             : 'Monday–Friday · ${formatWorkMinute(start)}–${formatWorkMinute(end)}';
-        final punchTime = widget.checkInAt ?? _now;
+        // _now is already shifted for display; the classifier accepts an
+        // actual instant and applies IST itself.
+        final punchTime = widget.checkInAt ?? DateTime.now();
         final late =
             !isSunday &&
             isLateArrival(
