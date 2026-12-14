@@ -29,11 +29,30 @@ function createMachineWorkflows(c) {
     if (same.length > 1) fail('failed-precondition', 'Several legacy records match this identity. An administrator must merge them first.');
     return same[0]?.id || null;
   }
+  async function ensureCustomer(input,who){
+    if(input.customerId){const existing=await db.doc('customers/'+id(input.customerId)).get();if(existing.exists&&!existing.get('isDeleted'))return existing.id;}
+    const name=clean(input.organizationName||input.customerName);if(!name)return '';
+    const normalize=value=>clean(value,2000).toLowerCase().replace(/\s+/g,' '),address=clean(input.siteAddress,2000),phone=clean(input.contactPhone);
+    const siteKey=address?normalize(name)+'|'+normalize(address):'';
+    const key='record:'+normalize(name)+'|'+normalize(phone)+'|'+normalize(address);
+    const keyed=await db.collection('customers').where(siteKey?'organizationSiteKey':'customerKey','==',siteKey||key).limit(1).get();
+    if(!keyed.empty&&!keyed.docs[0].get('isDeleted'))return keyed.docs[0].id;
+    const sameName=await db.collection('customers').where('name','==',name).limit(50).get();
+    const candidates=sameName.docs.filter(d=>!d.get('isDeleted')&&((address&&normalize(d.get('siteAddress'))===normalize(address))||(phone&&normalize(d.get('phone'))===normalize(phone))||(!address&&!phone&&sameName.size===1)));
+    if(candidates.length===1)return candidates[0].id;
+    const identity=siteKey?'site:'+siteKey:key;let first=0x45d9f3b,second=0x119de1f3;
+    for(let i=0;i<identity.length;i++){first=(first*65599+identity.charCodeAt(i))&0x7fffffff;second=(second*131+identity.charCodeAt(i))&0x7fffffff;}
+    const ref=db.doc('customers/customer_'+first.toString(16)+'_'+second.toString(16));
+    await db.runTransaction(async tx=>{const old=await tx.get(ref);if(old.exists){if(old.get('isDeleted'))fail('failed-precondition','Restore the customer from Trash before linking the machine.');return;}tx.create(ref,{name,customerKey:key,organizationSiteKey:siteKey,phone,siteAddress:address,contactPerson:clean(input.contactName),email:clean(input.contactEmail),isDeleted:false,verificationStatus:'pending_verification',createdAt:stamp(),updatedAt:stamp(),createdByUid:who.uid,createdByUsername:who.username,source:'machine_master'});});
+    return ref.id;
+  }
   async function upsert(who, input, { source = 'manual', sourceId = null } = {}) {
     if (input.id) {
       const existing = await canRead(who, input.id);
       input = { ...existing.data(), ...input };
     }
+    if(who.role==='admin'&&input.confirmVerifiedChange===true)reason(input.reason);
+    if(!input.customerId&&(input.organizationName||input.customerName))input.customerId=await ensureCustomer(input,who);
     const serial = serialKey(input.serialNumber), brand = brandKey(input.brand || input.manufacturer);
     const matchingId = await identityMatch(brand, serial);
     if (matchingId && who.role !== 'admin') await canRead(who, matchingId);
