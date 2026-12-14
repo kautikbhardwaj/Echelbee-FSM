@@ -156,6 +156,8 @@ function createSessionService({ db, authApi }) {
       )
         deny("Administrator access required.");
       tx.delete(db.doc("activeEmployeeSessions/" + uid));
+      tx.delete(db.doc("employeeWebSessions/" + uid));
+      tx.delete(db.doc("privateEmployeeWebSessions/" + uid));
       tx.set(db.doc("privateEmployeeSessions/" + uid), { revokedAt: stamp() });
       tx.create(audit, {
         action: "employee_logout_everywhere",

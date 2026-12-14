@@ -9,7 +9,8 @@ service cloud.firestore {
       return signedIn()
         && exists(userDoc(request.auth.uid))
         && get(userDoc(request.auth.uid)).data.accountStatus == 'active'
-        && get(userDoc(request.auth.uid)).data.role == 'admin';
+        && get(userDoc(request.auth.uid)).data.role == 'admin'
+        && get(userDoc(request.auth.uid)).data.get('isDeleted', false) != true;
     }
     function excludedCommunicationValue(settingId, value) {
       let settingsPath = /databases/$(database)/documents/adminCommunicationSettings/$(settingId);
@@ -38,13 +39,19 @@ service cloud.firestore {
         && request.time < employeeData().exitAccessUntil
         && request.time < employeeData().exitDateAt + duration.value(4, 'd');
     }
+    function employeeWebSessionActive() {
+      let p = /databases/$(database)/documents/employeeWebSessions/$(request.auth.uid);
+      return signedIn() && employeeData().get('webAccessEnabled', false) == true
+        && exists(p) && get(p).data.status == 'active'
+        && request.auth.token.get('fsmWebSession','') == get(p).data.sessionId;
+    }
     function employeeSessionActive() {
       let sessionPath = /databases/$(database)/documents/activeEmployeeSessions/$(request.auth.uid);
-      return signedIn()
+      return employeeWebSessionActive() || (signedIn()
         && exists(sessionPath)
         && get(sessionPath).data.uid == request.auth.uid
         && get(sessionPath).data.status == 'active'
-        && request.auth.token.get('fsmSession', '') == get(sessionPath).data.sessionId;
+        && request.auth.token.get('fsmSession', '') == get(sessionPath).data.sessionId);
     }
     function locationSessionMatches(authSessionId) {
       let sessionPath = /databases/$(database)/documents/activeEmployeeSessions/$(request.auth.uid);
@@ -264,6 +271,10 @@ service cloud.firestore {
         && sameAttendanceNumber(before, after, 'accuracyMeters');
     }
 
+    function attendanceEditable(uid, workDate) {
+      let p = /databases/$(database)/documents/monthlyAttendance/$(uid + '_' + workDate.split('-')[0] + '-' + workDate.split('-')[1]);
+      return !exists(p) || get(p).data.get('locked',false) != true;
+    }
     match /attendance/{eventId} {
       allow get: if admin()
         || (activeEmployee() && eventId.matches('^' + request.auth.uid
@@ -287,7 +298,7 @@ service cloud.firestore {
         ])
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.eventType in ['checkIn', 'checkOut']
-        && locationSessionMatches(request.resource.data.authSessionId)
+        && (locationSessionMatches(request.resource.data.authSessionId) || (employeeWebSessionActive() && request.resource.data.authSessionId == request.auth.token.fsmWebSession))
         && request.resource.data.workDate is string
         && request.resource.data.eventAt is timestamp
         && request.resource.data.eventAt <= request.time
@@ -310,7 +321,7 @@ service cloud.firestore {
         && (!('locationStatus' in request.resource.data)
           || request.resource.data.locationStatus in ['captured', 'unavailable'])
         && (!('devicePlatform' in request.resource.data)
-          || request.resource.data.devicePlatform in ['android', 'iOS', 'linux', 'macOS', 'windows', 'fuchsia'])
+          || request.resource.data.devicePlatform in ['android', 'iOS', 'linux', 'macOS', 'windows', 'fuchsia', 'web'])
         && (!('networkStatus' in request.resource.data)
           || request.resource.data.networkStatus in ['online', 'offline', 'unknown'])
         && eventId == request.auth.uid + '_' + request.resource.data.workDate + '_'
@@ -375,26 +386,26 @@ service cloud.firestore {
           && archive.latest.archivedAt == request.time
           && archive.latest.archivedByUid == request.auth.uid;
       }
-      allow create: if activeEmployee() && validEmployeePunch();
-      allow create: if admin()
+      allow create: if attendanceEditable(request.resource.data.userId, request.resource.data.workDate) && activeEmployee() && validEmployeePunch();
+      allow create: if attendanceEditable(request.resource.data.userId, request.resource.data.workDate) && admin()
         && (validAdminApprovedPunch() || validAdminStandardPunch());
-      allow update: if admin() && resource.data.get('networkStatus','') == 'offline'
+      allow update: if attendanceEditable(resource.data.userId, resource.data.workDate) && admin() && resource.data.get('networkStatus','') == 'offline'
         && resource.data.get('voided',false) == false
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clockApprovedAt','clockApprovedBy','clockAuditId'])
         && request.resource.data.clockApprovedAt == request.time && request.resource.data.clockApprovedBy == request.auth.uid
         && getAfter(/databases/$(database)/documents/auditLogs/$(request.resource.data.clockAuditId)).data.recordIds.hasAny([eventId]);
-      allow update: if admin() && validAdminStandardPunch() && matchingArchive()
+      allow update: if attendanceEditable(resource.data.userId, resource.data.workDate) && admin() && validAdminStandardPunch() && matchingArchive()
         && request.resource.data.userId == resource.data.userId
         && request.resource.data.workDate == resource.data.workDate
         && request.resource.data.eventType == resource.data.eventType;
-      allow update: if resource.data.get('voided', false) == true
+      allow update: if attendanceEditable(resource.data.userId, resource.data.workDate) && resource.data.get('voided', false) == true
         && request.resource.data.userId == resource.data.userId
         && request.resource.data.workDate == resource.data.workDate
         && request.resource.data.eventType == resource.data.eventType
         && ((activeEmployee() && validEmployeePunch())
           || (admin() && (validAdminApprovedPunch() || validAdminStandardPunch())))
         && matchingArchive();
-      allow update: if admin()
+      allow update: if attendanceEditable(resource.data.userId, resource.data.workDate) && admin()
         && (!('voided' in resource.data) || resource.data.voided != true)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'voided', 'voidedByUid', 'voidedAt', 'voidRequestId'
@@ -403,7 +414,7 @@ service cloud.firestore {
         && request.resource.data.voidedByUid == request.auth.uid
         && request.resource.data.voidedAt == request.time
         && request.resource.data.voidRequestId is string;
-      allow delete: if admin() && matchingArchive();
+      allow delete: if attendanceEditable(resource.data.userId, resource.data.workDate) && admin() && matchingArchive();
     }
 
     match /attendanceArchives/{eventId} {
@@ -1199,12 +1210,12 @@ service cloud.firestore {
 
     match /payrollEntries/{entryId} {
       allow get, list: if admin()
-        || (activeEmployee() && resource.data.userId == request.auth.uid)
-        || (exitGraceEmployee() && resource.data.userId == request.auth.uid);
-      allow create: if admin() && validPayrollPeriod();
+        || (activeEmployee() && resource.data.userId == request.auth.uid && resource.data.status in ['processed','paid'])
+        || (exitGraceEmployee() && resource.data.userId == request.auth.uid && resource.data.status in ['processed','paid']);
+      allow create: if admin() && validPayrollPeriod() && request.resource.data.status == 'draft';
       allow update: if admin() && validPayrollPeriod()
         && request.resource.data.userId == resource.data.userId
-        && (resource.data.status == 'draft' ||
+        && ((resource.data.status == 'draft' && request.resource.data.status == 'draft') ||
           (resource.data.status == 'processed' && request.resource.data.status == 'paid'
             && request.resource.data.paidAt == request.time
             && request.resource.data.paidByUid == request.auth.uid
@@ -1397,6 +1408,28 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /employeeWebSessions/{uid} {
+      allow get: if admin() || (self(uid) && employeeWebSessionActive());
+      allow update: if self(uid) && employeeWebSessionActive()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt','lastActivityAt'])
+        && request.resource.data.updatedAt == request.time && request.resource.data.lastActivityAt == request.time;
+      allow delete: if admin() || (self(uid) && employeeWebSessionActive());
+    }
+    match /monthlyAttendance/{recordId} {
+      allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid);
+      match /history/{revision} { allow read: if admin(); }
+    }
+    match /attendancePolicyVersions/{recordId} { allow read: if admin() || activeEmployee(); }
+    match /attendanceViolationReviews/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
+    match /attendanceViolations/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
+    match /payrollDeductionApprovals/{recordId} { allow read: if admin(); }
+    match /payrollClarifications/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
+    match /machineReviewQueue/{recordId} { allow read: if admin(); }
+    match /counterSubmissions/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
+    match /counterOcrTemplates/{recordId} { allow read: if admin() || activeEmployee(); allow write: if admin(); }
+    match /machines/{machineId}/{kind}/{recordId} {
+      allow read: if kind in ['counterReadings','timeline'] && (admin() || (activeEmployee() && request.auth.uid in get(/databases/$(database)/documents/machines/$(machineId)).data.get('historyReaderUids',[])));
+    }
     match /notifications/{notificationId} {
       allow get, list: if admin()
         || (activeEmployee() && resource.data.userId == request.auth.uid);
