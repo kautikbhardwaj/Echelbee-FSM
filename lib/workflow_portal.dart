@@ -1268,6 +1268,8 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
   String get _period =>
       '${_month.year}-${_month.month.toString().padLeft(2, '0')}';
   bool _busy = false;
+  String _department = '';
+  final Set<String> _selectedMonths = {};
   @override
   void initState() {
     super.initState();
