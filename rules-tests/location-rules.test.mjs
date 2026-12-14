@@ -607,3 +607,52 @@ test("standard attendance replacement archives both original punches atomically"
   }
   await assertSucceeds(batch.commit());
 });
+
+test('locked attendance rejects direct administrative changes and clients cannot finalize payroll', async()=>{
+  await seedShift();
+  await env.withSecurityRulesDisabled(async context=>{
+    await setDoc(doc(context.firestore(),'monthlyAttendance',employeeUid+'_'+workDate.slice(0,7)),{userId:employeeUid,period:workDate.slice(0,7),locked:true,status:'attendance_locked'});
+  });
+  const db=env.authenticatedContext(adminUid).firestore();
+  await assertFails(updateDoc(doc(db,'attendance',sessionId+'_in'),{voided:true,voidedByUid:adminUid,voidedAt:serverTimestamp(),voidRequestId:'blocked-after-lock'}));
+  await assertFails(setDoc(doc(db,'payrollEntries',employeeUid+'_2026-10'),{userId:employeeUid,period:'2026-10',status:'processed',netPay:10000}));
+  await assertFails(setDoc(doc(db,'monthlyAttendance','forged-approval'),{userId:employeeUid,locked:true,status:'attendance_locked'}));
+});
+
+test('employees see finalized payroll only and cannot change web permission or counter verification',async()=>{
+  await seedShift();
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    await setDoc(doc(db,'payrollEntries','draft-own'),{userId:employeeUid,period:'2026-10',status:'draft'});
+    await setDoc(doc(db,'payrollEntries','final-own'),{userId:employeeUid,period:'2026-09',status:'processed',netPay:10000});
+    await setDoc(doc(db,'payrollEntries','final-other'),{userId:'other-employee',period:'2026-09',status:'processed'});
+    await setDoc(doc(db,'machines','test-machine'),{historyReaderUids:[employeeUid],isDeleted:false});
+    await setDoc(doc(db,'machines','test-machine','counterReadings','r1'),{status:'pending_verification',counters:{total:100}});
+  });
+  const db=env.authenticatedContext(employeeUid,{fsmSession:authSessionId}).firestore();
+  await assertFails(getDoc(doc(db,'payrollEntries','draft-own')));
+  await assertSucceeds(getDoc(doc(db,'payrollEntries','final-own')));
+  await assertFails(getDoc(doc(db,'payrollEntries','final-other')));
+  await assertSucceeds(getDocs(query(collection(db,'payrollEntries'),where('userId','==',employeeUid),where('status','in',['processed','paid']))));
+  await assertFails(updateDoc(doc(db,'users',employeeUid),{webAccessEnabled:true}));
+  await assertSucceeds(getDoc(doc(db,'machines','test-machine','counterReadings','r1')));
+  await assertFails(updateDoc(doc(db,'machines','test-machine','counterReadings','r1'),{status:'verified'}));
+});
+
+test('web permission and a separate web claim are both required without disrupting native access',async()=>{
+  await seedShift();
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    await setDoc(doc(db,'employeeWebSessions',employeeUid),{uid:employeeUid,sessionId:'web-session',status:'active'});
+    await setDoc(doc(db,'notifications','web-notice'),{userId:employeeUid,title:'Test',message:'Synthetic'});
+  });
+  const web=env.authenticatedContext(employeeUid,{fsmWebSession:'web-session'}).firestore();
+  await assertFails(getDoc(doc(web,'notifications','web-notice')));
+  await env.withSecurityRulesDisabled(async context=>updateDoc(doc(context.firestore(),'users',employeeUid),{webAccessEnabled:true}));
+  await assertSucceeds(getDoc(doc(web,'notifications','web-notice')));
+  await assertFails(updateDoc(doc(web,'employeeWebSessions',employeeUid),{sessionId:'forged'}));
+  await env.withSecurityRulesDisabled(async context=>updateDoc(doc(context.firestore(),'users',employeeUid),{webAccessEnabled:false}));
+  await assertFails(getDoc(doc(web,'notifications','web-notice')));
+  const native=env.authenticatedContext(employeeUid,{fsmSession:authSessionId}).firestore();
+  await assertSucceeds(getDoc(doc(native,'notifications','web-notice')));
+});
