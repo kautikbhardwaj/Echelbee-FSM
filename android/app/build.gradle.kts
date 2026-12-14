@@ -11,6 +11,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation(platform("com.google.firebase:firebase-bom:35.1.0"))
     implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-messaging")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.firebase:firebase-firestore")
 }
 

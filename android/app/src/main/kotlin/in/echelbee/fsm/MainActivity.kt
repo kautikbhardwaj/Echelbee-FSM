@@ -57,6 +57,8 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        CounterCaptureChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        CounterSyncWorker.schedule(this)
         AppUpdateChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "in.echelbee.fsm/documents")
             .setMethodCallHandler { call, result ->

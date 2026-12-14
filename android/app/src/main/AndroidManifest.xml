@@ -52,6 +52,8 @@
             android:name=".EmployeeLocationService"
             android:exported="false"
             android:foregroundServiceType="location" />
+        <service android:name=".FsmMessagingService" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter></service>
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="fsm_work_updates" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
