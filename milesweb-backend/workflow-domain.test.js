@@ -63,3 +63,8 @@ test('loss of pay cannot exceed the available payable days or produce negative d
  const snapshot={id:'synthetic',policy:{salaryBasis:'working_days'},calendarDays:31,activeCalendarDays:31,workingDays:27,activeWorkingDays:27,unpaidDays:26,unpaidBreakdown:[{days:26,category:'absence',description:'Approved absence'}]};
  assert.throws(()=>d.payrollCalculation({salary:{baseMonthlySalary:27000},snapshot,adjustments:[{decision:'approve_lop',days:2}]}),/exceed/);
 });
+
+test('OCR geometry links separated serial labels and counters without taking values from unrelated rows',()=>{
+ const lines=[{text:'Serial No.:',bounds:{left:10,top:100,width:110,height:20,slope:0}},{text:'TEST-61-001',bounds:{left:250,top:100,width:120,height:20}},{text:'Printer:Color',bounds:{left:10,top:200,width:110,height:20,slope:0}},{text:'1234',bounds:{left:250,top:200,width:70,height:20}},{text:'Fax',bounds:{left:10,top:500,width:30,height:20}}];
+ const result=d.parseCounterText(lines.map(l=>l.text).join('\n'),{lines});assert.equal(result.serialNumber,'TEST-61-001');assert.equal(result.counters.printerColor,1234);assert.equal(result.counters.fax,undefined);
+});

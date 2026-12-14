@@ -74,7 +74,52 @@ Map<String, dynamic> parseCounterLocally(
         caseSensitive: false,
       ).firstMatch(text)?.group(1)?.toUpperCase() ??
       '';
-  final serial = RegExp(r'\d').hasMatch(rawSerial) ? rawSerial : '';
+  var serial = RegExp(r'\d').hasMatch(rawSerial) ? rawSerial : '';
+  if (serial.isEmpty) {
+    final label = lines
+        .whereType<Map>()
+        .where(
+          (line) =>
+              RegExp(
+                r'^(?:Serial\s*(?:No\.?|Number)?|S\s*/\s*N)\s*[:#.-]*$',
+                caseSensitive: false,
+              ).hasMatch('${line['text']}'.trim()) &&
+              line['bounds'] is Map,
+        )
+        .firstOrNull;
+    if (label != null) {
+      final b = label['bounds'] as Map;
+      final candidates =
+          lines.whereType<Map>().where((line) {
+            final bounds = line['bounds'];
+            return bounds is Map &&
+                RegExp(
+                  r'^[A-Z0-9][A-Z0-9-]{4,31}$',
+                  caseSensitive: false,
+                ).hasMatch('${line['text']}'.trim()) &&
+                RegExp(r'\d').hasMatch('${line['text']}') &&
+                (bounds['left'] as num) > (b['left'] as num) &&
+                ((bounds['top'] as num) +
+                            (bounds['height'] as num) / 2 -
+                            (b['top'] as num) -
+                            (b['height'] as num) / 2 -
+                            ((b['slope'] as num?) ?? 0) *
+                                ((bounds['left'] as num) +
+                                    (bounds['width'] as num) / 2 -
+                                    (b['left'] as num) -
+                                    (b['width'] as num) / 2))
+                        .abs() <
+                    (b['height'] as num);
+          }).toList()..sort(
+            (a, b) => (a['bounds']['left'] as num).compareTo(
+              b['bounds']['left'] as num,
+            ),
+          );
+      if (candidates.isNotEmpty)
+        serial = '${candidates.first['text']}'.trim().toUpperCase();
+    }
+  }
+
   final model =
       RegExp(
         r'\b(?:BP|MX|AR|IM|MP|SP|M|P)[ -]?(?:C|MC)?\d{2,5}(?:[A-Z]\d{1,4})?[A-Z0-9-]{0,8}\b',

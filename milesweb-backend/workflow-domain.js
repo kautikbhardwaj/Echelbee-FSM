@@ -156,7 +156,11 @@ function parseCounterText(raw, { confidence = null, lines = [], templates = [] }
   const counters = {}, extendedAttributes = {}, fieldConfidence = {}, warnings = [];
   const brand = brandKey(raw);
   const serialMatch = raw.match(/(?:Serial\s*(?:No\.?|Number)?|S\s*\/\s*N|\bS\.?N\.?)\s*[:#-]?\s*([A-Z0-9][A-Z0-9-]{4,31})/i);
-  const serialNumber = serialMatch && /\d/.test(serialMatch[1]) ? serialKey(serialMatch[1]) : '';
+  let serialNumber = serialMatch && /\d/.test(serialMatch[1]) ? serialKey(serialMatch[1]) : '';
+  if(!serialNumber){
+    const label=lines.find(line=>/^(?:Serial\s*(?:No\.?|Number)?|S\s*\/\s*N)\s*[:#.-]*$/i.test(text(line.text))&&line.bounds);
+    if(label){const b=label.bounds,cx=b.left+b.width/2,cy=b.top+b.height/2;const candidates=lines.filter(line=>line.bounds&&/^[A-Z0-9][A-Z0-9-]{4,31}$/i.test(text(line.text))&&/\d/.test(line.text)&&line.bounds.left>b.left&&Math.abs(line.bounds.top+line.bounds.height/2-cy-(b.slope||0)*(line.bounds.left+line.bounds.width/2-cx))<Math.max(b.height,line.bounds.height,20)).sort((a,b)=>a.bounds.left-b.bounds.left);if(candidates.length)serialNumber=serialKey(candidates[0].text);}
+  }
   const model = rows.map(row => row.match(/(?:Model(?:\s*(?:No\.?|Number))?\s*[:#-]?\s*)([A-Z][A-Z0-9 -]{2,30})/i)?.[1]).find(Boolean)
     || rows.map(row => row.match(/\b(?:BP|MX|AR|IM|MP|SP|M|P)[ -]?(?:C|MC)?\d{2,5}(?:[A-Z]\d{1,4})?[A-Z0-9-]{0,8}\b/i)?.[0]).find(Boolean) || '';
   const number = value => /^\s*[\d, ]{1,18}\s*$/.test(value) ? Number(value.replace(/[, ]/g, '')) : null;
@@ -204,7 +208,7 @@ function parseCounterText(raw, { confidence = null, lines = [], templates = [] }
   if (confidence !== null && Number(confidence) < (Number(confidence) > 1 ? 85 : 0.85)) warnings.push('low_ocr_confidence');
   if (counters.colorTotal !== undefined && counters.copierColor !== undefined && counters.printerColor !== undefined && counters.colorTotal !== counters.copierColor + counters.printerColor) warnings.push('colour_components_do_not_match_total');
   if (counters.bwTotal !== undefined && counters.copierBw !== undefined && counters.printerBw !== undefined && counters.bwTotal !== counters.copierBw + counters.printerBw) warnings.push('monochrome_components_do_not_match_total');
-  const printed=raw.match(/\b(\d{1,2})[ /.-]([A-Za-z]{3,9}|\d{1,2})[ /.-](20\d{2})(?:[ /A-Za-z]*\s+(\d{1,2}):(\d{2}))?/);
+  const printed=raw.match(/\b(\d{1,2})[ /.-]+([A-Za-z]{3,9}|\d{1,2})[ /.-]+(20\d{2})(?:[ /A-Za-z]*\s+(\d{1,2}):(\d{2}))?/);
   let reportGeneratedAtLocal=null;
   if(printed){const months=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];const month=/^\d+$/.test(printed[2])?Number(printed[2]):months.indexOf(printed[2].slice(0,3).toLowerCase())+1;const day=Number(printed[1]),year=Number(printed[3]);if(month>=1&&month<=12&&day>=1&&day<=new Date(Date.UTC(year,month,0)).getUTCDate())reportGeneratedAtLocal=`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}${printed[4]?'T'+printed[4].padStart(2,'0')+':'+printed[5]:''}`;}
   return { reportGeneratedAtLocal, reportTimeZone:'unknown_machine_clock', brand, model: text(model), serialNumber, counters, extendedAttributes, fieldConfidence, ocrConfidence: confidence, originalText: raw, warnings: [...new Set(warnings)], verificationStatus: warnings.length ? 'pending_verification' : 'ready_for_review', derivedCounters: counters.colorTotal !== undefined && counters.bwTotal !== undefined ? { total: counters.colorTotal + counters.bwTotal } : {} };
