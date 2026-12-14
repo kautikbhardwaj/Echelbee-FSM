@@ -1427,22 +1427,56 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
     }
   }
 
-  Future<void> _approveSelectedMonths(List<Map<String,dynamic>> rows) async {
-    final selected=rows.where((r)=>_selectedMonths.contains(r['userId'])).toList();
-    final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:Text('Approve ${selected.length} attendance months?'),
-      content:SingleChildScrollView(child:Text('Confirm that you reviewed the attendance for $_period for these employees:\n\n${selected.map((r)=>'${r['employeeName']} (@${r['username']})').join('\n')}\n\nSuccessful approvals lock their attendance. Any unresolved review or changed record is rejected separately.')),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Reviewed · approve & lock'))]));
-    if(confirmed!=true||!mounted)return;
-    setState(()=>_busy=true);
+  Future<void> _approveSelectedMonths(List<Map<String, dynamic>> rows) async {
+    final selected = rows
+        .where((r) => _selectedMonths.contains(r['userId']))
+        .toList();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Approve ${selected.length} attendance months?'),
+        content: SingleChildScrollView(
+          child: Text(
+            'Confirm that you reviewed the attendance for $_period for these employees:\n\n${selected.map((r) => '${r['employeeName']} (@${r['username']})').join('\n')}\n\nSuccessful approvals lock their attendance. Any unresolved review or changed record is rejected separately.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reviewed · approve & lock'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
     try {
-      final response=await callFsmBackend('bulkApproveAttendanceMonths',{'period':_period,'employees':selected.map((r)=>{'userId':r['userId'],'inputHash':r['inputHash']}).toList(),'reason':'Administrator reviewed and approved selected monthly attendance'});
-      if(!mounted)return;
-      final results=workflowRows(response['results']);
-      for(final r in results.where((r)=>r['approved']==true))_selectedMonths.remove('${r['userId']}');
-      workflowMessage(context,'${results.where((r)=>r['approved']==true).length} approved. ${results.where((r)=>r['approved']!=true).map((r)=>'${selected.where((s)=>s['userId']==r['userId']).first['username']}: ${r['message']}').join(' ')}');
+      final response = await callFsmBackend('bulkApproveAttendanceMonths', {
+        'period': _period,
+        'employees': selected
+            .map((r) => {'userId': r['userId'], 'inputHash': r['inputHash']})
+            .toList(),
+        'reason':
+            'Administrator reviewed and approved selected monthly attendance',
+      });
+      if (!mounted) return;
+      final results = workflowRows(response['results']);
+      for (final r in results.where((r) => r['approved'] == true))
+        _selectedMonths.remove('${r['userId']}');
+      workflowMessage(
+        context,
+        '${results.where((r) => r['approved'] == true).length} approved. ${results.where((r) => r['approved'] != true).map((r) => '${selected.where((s) => s['userId'] == r['userId']).first['username']}: ${r['message']}').join(' ')}',
+      );
       _reload();
-    }catch(e){if(mounted)workflowMessage(context,e);}finally{if(mounted)setState(()=>_busy=false);}
+    } catch (e) {
+      if (mounted) workflowMessage(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _adjust() async {
@@ -1530,29 +1564,118 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
             builder: (data) {
               if (data['rows'] is List) {
                 final all = workflowRows(data['rows']);
-                final departments = all.map((r) => '${r['department'] ?? ''}').where((d) => d.isNotEmpty).toSet().toList()..sort();
-                final rows = all.where((r) => _department.isEmpty || r['department'] == _department).toList();
+                final departments =
+                    all
+                        .map((r) => '${r['department'] ?? ''}')
+                        .where((d) => d.isNotEmpty)
+                        .toSet()
+                        .toList()
+                      ..sort();
+                final rows = all
+                    .where(
+                      (r) =>
+                          _department.isEmpty || r['department'] == _department,
+                    )
+                    .toList();
                 return ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    const Padding(padding: EdgeInsets.all(12), child: Text('Review attendance before selecting employees. Every month is independently checked and locked; unresolved discrepancies block approval.')),
-                    Wrap(spacing:12, runSpacing:12, crossAxisAlignment:WrapCrossAlignment.center, children:[
-                      SizedBox(width:260, child:DropdownButtonFormField<String>(
-                        initialValue: departments.contains(_department) ? _department : '',
-                        decoration:const InputDecoration(labelText:'Department'),
-                        items:[const DropdownMenuItem(value:'',child:Text('All departments')), ...departments.map((d)=>DropdownMenuItem(value:d,child:Text(d)))],
-                        onChanged:(v)=>setState(()=>_department=v??''))),
-                      FilledButton.icon(onPressed:_busy||_selectedMonths.isEmpty?null:()=>_approveSelectedMonths(all), icon:const Icon(Icons.lock_outline),label:Text('Approve selected (${_selectedMonths.length})')),
-                    ]),
-                    ...rows.map((r) => Card(child:Row(children:[
-                      Checkbox(value:_selectedMonths.contains(r['userId']),onChanged:_busy||['attendance_locked','payroll_finalized'].contains(r['status'])?null:(v)=>setState(()=>v==true?_selectedMonths.add('${r['userId']}'):_selectedMonths.remove('${r['userId']}'))),
-                      Expanded(child:ListTile(
-                        title:Text('${r['employeeName']} · @${r['username']}'),
-                        subtitle:Text('${r['employeeId']} · ${r['department']}\n${r['status']} · Late ${r['lateArrivals']} · Early ${r['earlyDepartures']}\nPending reviews ${r['pendingMandatoryReviews']} · Payable ${r['payableDays']} days'),
-                        isThreeLine:true,trailing:const Icon(Icons.chevron_right),
-                        onTap:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>AttendanceWorkflowPage(userId:'${r['userId']}',administrator:true))).then((_){if(mounted)_reload();}),
-                      )),
-                    ]))),
+                    const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Text(
+                        'Review attendance before selecting employees. Every month is independently checked and locked; unresolved discrepancies block approval.',
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 260,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: departments.contains(_department)
+                                ? _department
+                                : '',
+                            decoration: const InputDecoration(
+                              labelText: 'Department',
+                            ),
+                            items: [
+                              const DropdownMenuItem(
+                                value: '',
+                                child: Text('All departments'),
+                              ),
+                              ...departments.map(
+                                (d) =>
+                                    DropdownMenuItem(value: d, child: Text(d)),
+                              ),
+                            ],
+                            onChanged: (v) =>
+                                setState(() => _department = v ?? ''),
+                          ),
+                        ),
+                        FilledButton.icon(
+                          onPressed: _busy || _selectedMonths.isEmpty
+                              ? null
+                              : () => _approveSelectedMonths(all),
+                          icon: const Icon(Icons.lock_outline),
+                          label: Text(
+                            'Approve selected (${_selectedMonths.length})',
+                          ),
+                        ),
+                      ],
+                    ),
+                    ...rows.map(
+                      (r) => Card(
+                        child: Row(
+                          children: [
+                            Checkbox(
+                              value: _selectedMonths.contains(r['userId']),
+                              onChanged:
+                                  _busy ||
+                                      [
+                                        'attendance_locked',
+                                        'payroll_finalized',
+                                      ].contains(r['status'])
+                                  ? null
+                                  : (v) => setState(
+                                      () => v == true
+                                          ? _selectedMonths.add(
+                                              '${r['userId']}',
+                                            )
+                                          : _selectedMonths.remove(
+                                              '${r['userId']}',
+                                            ),
+                                    ),
+                            ),
+                            Expanded(
+                              child: ListTile(
+                                title: Text(
+                                  '${r['employeeName']} · @${r['username']}',
+                                ),
+                                subtitle: Text(
+                                  '${r['employeeId']} · ${r['department']}\n${r['status']} · Late ${r['lateArrivals']} · Early ${r['earlyDepartures']}\nPending reviews ${r['pendingMandatoryReviews']} · Payable ${r['payableDays']} days',
+                                ),
+                                isThreeLine: true,
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () =>
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => AttendanceWorkflowPage(
+                                          userId: '${r['userId']}',
+                                          administrator: true,
+                                        ),
+                                      ),
+                                    ).then((_) {
+                                      if (mounted) _reload();
+                                    }),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                 );
               }
@@ -1737,31 +1860,103 @@ class _EmployeeDeductionsPageState extends State<EmployeeDeductionsPage> {
 
   void _reload() =>
       setState(() => _data = callFsmBackend('employeeDeductions', {}));
-  Future<void> _downloadStatement(Map<String,dynamic> entry) async {
+  Future<void> _downloadStatement(Map<String, dynamic> entry) async {
     try {
-      if(!['processed','paid'].contains(entry['status']))throw StateError('Only finalized statements can be downloaded.');
-      final doc=pw.Document();
-      String money(Object? n)=>'INR ${((n as num?)??0).toStringAsFixed(2)}';
-      doc.addPage(pw.MultiPage(margin:const pw.EdgeInsets.all(32),build:(_)=>[
-        pw.Text('ECH EL BEE PIXEL 2 PAPER',style:pw.TextStyle(fontSize:20,fontWeight:pw.FontWeight.bold)),
-        pw.SizedBox(height:8),pw.Text('Finalized deduction statement - ${entry['period']}'),
-        pw.Text('${entry['employeeName']} | @${entry['username']} | ${entry['employeeId']}'),
-        pw.Text('Payroll reference: ${entry['payrollReference']}'),pw.SizedBox(height:16),
-        pw.TableHelper.fromTextArray(headers:['Gross pay','Deductions','Net pay','Per-day salary'],data:[[money(entry['grossPay']),money(entry['deductionPay']),money(entry['netPay']),money(entry['perDaySalary'])]],cellStyle:const pw.TextStyle(fontSize:9)),
-        pw.SizedBox(height:16),
-        ...workflowRows(entry['deductions']).map((d)=>pw.Padding(padding:const pw.EdgeInsets.only(bottom:12),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-          pw.Text('${d['description']} - ${money(d['amount'])}',style:pw.TextStyle(fontWeight:pw.FontWeight.bold)),
-          pw.Text('Category: ${d['category']} | Days: ${d['days']} | Rate: ${money(d['rate'])}'),
-          pw.Text('Attendance dates: ${(d['dates'] as List? ?? []).join(', ')}'),
-          pw.Text('Approval reference: ${d['approvalReference'] ?? 'Salary configuration'}'),pw.Text('Remarks: ${d['remarks'] ?? ''}'),
-        ]))),
-        pw.SizedBox(height:12),pw.Text('Leave balance'),
-        pw.TableHelper.fromTextArray(headers:['Type','Opening','Credited','Used','Closing'],data:workflowRows(entry['leaveBalanceSnapshot']).map((l)=>[l['name'],l['opening'],l['due'],l['taken'],l['closing']]).toList(),cellStyle:const pw.TextStyle(fontSize:9)),
-        pw.SizedBox(height:18),pw.Text('For a clarification, open My deductions in the application and select the relevant deduction. This statement does not change the finalized payroll ledger.'),
-        pw.SizedBox(height:12),pw.Text('This is a system generated statement and does not require a signature.',style:const pw.TextStyle(fontSize:9)),
-      ]));
-      final bytes=await doc.save();if(mounted)await saveAndOfferPdf(context,name:'Echelbee_Deductions_${entry['period']}',bytes:bytes);
-    }catch(e){if(mounted)workflowMessage(context,e);}
+      if (!['processed', 'paid'].contains(entry['status']))
+        throw StateError('Only finalized statements can be downloaded.');
+      final doc = pw.Document();
+      String money(Object? n) => 'INR ${((n as num?) ?? 0).toStringAsFixed(2)}';
+      doc.addPage(
+        pw.MultiPage(
+          margin: const pw.EdgeInsets.all(32),
+          build: (_) => [
+            pw.Text(
+              'ECH EL BEE PIXEL 2 PAPER',
+              style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
+            ),
+            pw.SizedBox(height: 8),
+            pw.Text('Finalized deduction statement - ${entry['period']}'),
+            pw.Text(
+              '${entry['employeeName']} | @${entry['username']} | ${entry['employeeId']}',
+            ),
+            pw.Text('Payroll reference: ${entry['payrollReference']}'),
+            pw.SizedBox(height: 16),
+            pw.TableHelper.fromTextArray(
+              headers: ['Gross pay', 'Deductions', 'Net pay', 'Per-day salary'],
+              data: [
+                [
+                  money(entry['grossPay']),
+                  money(entry['deductionPay']),
+                  money(entry['netPay']),
+                  money(entry['perDaySalary']),
+                ],
+              ],
+              cellStyle: const pw.TextStyle(fontSize: 9),
+            ),
+            pw.SizedBox(height: 16),
+            ...workflowRows(entry['deductions']).map(
+              (d) => pw.Padding(
+                padding: const pw.EdgeInsets.only(bottom: 12),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      '${d['description']} - ${money(d['amount'])}',
+                      style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                    ),
+                    pw.Text(
+                      'Category: ${d['category']} | Days: ${d['days']} | Rate: ${money(d['rate'])}',
+                    ),
+                    pw.Text(
+                      'Attendance dates: ${(d['dates'] as List? ?? []).join(', ')}',
+                    ),
+                    pw.Text(
+                      'Approval reference: ${d['approvalReference'] ?? 'Salary configuration'}',
+                    ),
+                    pw.Text('Remarks: ${d['remarks'] ?? ''}'),
+                  ],
+                ),
+              ),
+            ),
+            pw.SizedBox(height: 12),
+            pw.Text('Leave balance'),
+            pw.TableHelper.fromTextArray(
+              headers: ['Type', 'Opening', 'Credited', 'Used', 'Closing'],
+              data: workflowRows(entry['leaveBalanceSnapshot'])
+                  .map(
+                    (l) => [
+                      l['name'],
+                      l['opening'],
+                      l['due'],
+                      l['taken'],
+                      l['closing'],
+                    ],
+                  )
+                  .toList(),
+              cellStyle: const pw.TextStyle(fontSize: 9),
+            ),
+            pw.SizedBox(height: 18),
+            pw.Text(
+              'For a clarification, open My deductions in the application and select the relevant deduction. This statement does not change the finalized payroll ledger.',
+            ),
+            pw.SizedBox(height: 12),
+            pw.Text(
+              'This is a system generated statement and does not require a signature.',
+              style: const pw.TextStyle(fontSize: 9),
+            ),
+          ],
+        ),
+      );
+      final bytes = await doc.save();
+      if (mounted)
+        await saveAndOfferPdf(
+          context,
+          name: 'Echelbee_Deductions_${entry['period']}',
+          bytes: bytes,
+        );
+    } catch (e) {
+      if (mounted) workflowMessage(context, e);
+    }
   }
 
   @override
@@ -1827,7 +2022,11 @@ class _EmployeeDeductionsPageState extends State<EmployeeDeductionsPage> {
                               ),
                             );
                           }),
-                          OutlinedButton.icon(onPressed:()=>_downloadStatement(e),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Download deduction statement')),
+                          OutlinedButton.icon(
+                            onPressed: () => _downloadStatement(e),
+                            icon: const Icon(Icons.picture_as_pdf_outlined),
+                            label: const Text('Download deduction statement'),
+                          ),
                           OutlinedButton.icon(
                             onPressed: () =>
                                 raisePayrollClarification(context, e),
