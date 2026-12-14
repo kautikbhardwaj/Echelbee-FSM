@@ -1152,34 +1152,19 @@ class EmployeeLocationService : Service() {
                 onComplete?.invoke(true)
             }
         }
-        history.get(Source.SERVER)
-            .addOnSuccessListener { existing ->
-                if (existing.exists()) {
-                    if (existing.getString("userId") != uid ||
-                        existing.getString("eventId") != captureId
-                    ) {
-                        Log.e(TAG, "Location event ID collision; keeping the encrypted queue entry")
-                        onComplete?.invoke(false)
-                        return@addOnSuccessListener
-                    }
-                    confirmCurrentLocation()
-                    return@addOnSuccessListener
-                }
-                history.set(syncedValues)
-                    .addOnSuccessListener { confirmCurrentLocation() }
-                    .addOnFailureListener { error ->
-                        Log.w(TAG, "Could not save location history; encrypted queue entry retained", error)
-                        recordTimedFailure(uid, "location_not_updated", System.currentTimeMillis(),
-                            if ((error as? com.google.firebase.firestore.FirebaseFirestoreException)?.code ==
-                                com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED)
-                                "location_upload_permission_denied" else "location_upload_unavailable")
-                        onComplete?.invoke(false)
-                    }
-            }
+        db.runTransaction { tx ->
+            val existing=tx.get(history)
+            if(existing.exists()) {
+                check(existing.getString("userId")==uid && existing.getString("eventId")==captureId) { "Location event identity collision" }
+            } else tx.set(history,syncedValues)
+        }.addOnSuccessListener { confirmCurrentLocation() }
             .addOnFailureListener { error ->
-                Log.w(TAG, "Could not verify server location history; queue entry retained", error)
+                Log.w(TAG,"Could not save location history; encrypted queue entry retained",error)
+                recordTimedFailure(uid,"location_not_updated",System.currentTimeMillis(),
+                    if((error as? com.google.firebase.firestore.FirebaseFirestoreException)?.code==com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED)"location_upload_permission_denied" else "location_upload_unavailable")
                 onComplete?.invoke(false)
             }
+
     }
 
     private fun flushEncryptedLocationQueue(uid: String) {
@@ -1249,29 +1234,16 @@ class EmployeeLocationService : Service() {
     ) {
         val capturedAt = values["capturedAt"] as? Timestamp ?: return onComplete(false)
         val reference = db.collection("currentLocations").document(uid)
-        reference.get(Source.SERVER)
-            .addOnSuccessListener { current ->
-                val previousAt = current.getTimestamp("capturedAt")
-                if (previousAt != null && !previousAt.toDate().before(capturedAt.toDate())) {
-                    onComplete(true)
-                    return@addOnSuccessListener
-                }
-                val latestValues = (values - "deviceModel") + mapOf(
-                    "syncStatus" to "synced",
-                    "serverSyncedAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                reference.set(latestValues)
-                    .addOnSuccessListener { onComplete(true) }
-                    .addOnFailureListener { error ->
-                        Log.w(TAG, "Queued location did not replace the current location", error)
-                        onComplete(false)
-                    }
-            }
+        db.runTransaction { tx ->
+            val current=tx.get(reference)
+            val previousAt=current.getTimestamp("capturedAt")
+            if(previousAt==null || capturedAt>previousAt)tx.set(reference,(values-"deviceModel")+mapOf("syncStatus" to "synced","serverSyncedAt" to FieldValue.serverTimestamp(),"updatedAt" to FieldValue.serverTimestamp()))
+        }.addOnSuccessListener { onComplete(true) }
             .addOnFailureListener { error ->
-                Log.w(TAG, "Could not compare queued location with the current record", error)
+                Log.w(TAG,"Could not confirm current location; encrypted queue retained",error)
                 onComplete(false)
             }
+
     }
 
     private fun fulfillQueuedAdminRequest(uid: String, requestId: String, record: Map<String, Any?>) {
@@ -1471,6 +1443,7 @@ class EmployeeLocationService : Service() {
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setLargeIcon(BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher))
             .build()
     }
