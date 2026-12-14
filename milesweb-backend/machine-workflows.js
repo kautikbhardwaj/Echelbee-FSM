@@ -12,6 +12,11 @@ function createMachineWorkflows(c) {
     if (!doc.exists) fail('not-found', 'Machine not found.');
     const row = doc.data();
     if (who.role !== 'admin' && row.createdByUid !== who.uid && !(row.historyReaderUids || []).includes(who.uid)) fail('permission-denied', 'This machine is not assigned to you.');
+    if (row.mergedInto) {
+      const next = await db.doc('machines/' + id(row.mergedInto)).get();
+      if (!next.exists || next.get('mergedInto')) fail('failed-precondition', 'This merged machine requires administrator review.');
+      return next;
+    }
     return doc;
   }
   async function identityMatch(brand, serial) {
@@ -182,6 +187,72 @@ function createMachineWorkflows(c) {
       if (linked.empty) fail('permission-denied', 'Attachment is not linked to this machine.');
     }
     return { mime: ref.get('mime'), filename: ref.get('filename'), base64: (await fs.readFile(path.join(uploadRoot, key))).toString('base64') };
+  };
+  actions.machineLifecycleEvent = async ({ auth, data }) => {
+    const who = await actor(auth), machine = await canRead(who, data.machineId), why = reason(data.reason);
+    const allowed = ['preventive_maintenance','fault_reported','part_replaced','consumable_replaced','relocated','contract_updated','customer_reassigned','deactivated','reactivated','decommissioned'];
+    if (!allowed.includes(data.type)) fail('invalid-argument', 'Choose a machine lifecycle event.');
+    if (['relocated','contract_updated','customer_reassigned','deactivated','reactivated','decommissioned'].includes(data.type) && who.role !== 'admin') fail('permission-denied', 'An administrator must approve this machine change.');
+    const ref = machine.ref.collection('timeline').doc(digest([who.uid, id(data.idempotencyKey)]));
+    const details = data.details && typeof data.details === 'object' && !Array.isArray(data.details) ? Object.fromEntries(Object.entries(data.details).slice(0,50).map(([key,value])=>[clean(key,80),clean(String(value),2000)])) : {};
+    await db.runTransaction(async tx=>{
+      const [prior,current] = await tx.getAll(ref,machine.ref);if(prior.exists)return;
+      const changes = {};
+      if(data.type==='relocated'){changes.location=clean(details.location);changes.siteAddress=clean(details.siteAddress,2000);}
+      if(data.type==='contract_updated')for(const key of ['contractNumber','amcStartDate','amcEndDate','serviceMode','warrantyUntil'])if(details[key])changes[key]=details[key];
+      if(data.type==='customer_reassigned'){const customer=await tx.get(db.doc('customers/'+id(details.customerId)));if(!customer.exists)fail('not-found','Choose a registered customer.');changes.customerId=customer.id;changes.customerName=customer.get('name')||customer.get('customerName')||'';}
+      if(['deactivated','reactivated','decommissioned'].includes(data.type))changes.status=data.type==='reactivated'?'installed':data.type;
+      tx.create(ref,{type:data.type,details,remarks:why,reason:why,actorUid:who.uid,actorUsername:who.username,previousValue:Object.fromEntries(Object.keys(changes).map(k=>[k,current.get(k)||null])),updatedValue:changes,createdAt:stamp()});
+      if(Object.keys(changes).length)tx.update(machine.ref,{...changes,updatedAt:stamp(),updatedByUsername:who.username});
+      audit(tx,who,data.type,ref.path,null,details,why);
+    });
+    return {id:ref.id};
+  };
+  actions.machineReviewQueue = async ({auth,data})=>{
+    await actor(auth,{administrator:true});
+    const queue=(await db.collection('machineReviewQueue').get()).docs.map(d=>({id:d.id,...d.data()})).filter(r=>!data.status||r.status===data.status);
+    return wire({rows:queue.map(row=>({...row,daysPending:Math.max(0,Math.floor((Date.now()-c.millis(row.createdAt))/86400000))}))});
+  };
+  actions.reviewMachineConflict = async ({auth,data})=>{
+    const who=await actor(auth,{administrator:true}),why=reason(data.reason),ref=db.doc('machineReviewQueue/'+id(data.id));
+    if(!['pending','in_progress','clarification_required','rejected','completed'].includes(data.status))fail('invalid-argument','Invalid review status.');
+    await db.runTransaction(async tx=>{const row=await tx.get(ref);if(!row.exists)fail('not-found','Review record not found.');tx.update(ref,{status:data.status,assignedToUsername:clean(data.assignedToUsername),reviewReason:why,reviewedByUsername:who.username,updatedAt:stamp()});audit(tx,who,'machine_conflict_reviewed',ref.path,{status:row.get('status')},{status:data.status},why);});
+    return {saved:true};
+  };
+  actions.machineMerge = async ({auth,data})=>{
+    const who=await actor(auth,{administrator:true}),why=reason(data.reason),sourceId=id(data.sourceId),targetId=id(data.targetId);
+    if(sourceId===targetId)fail('invalid-argument','Choose two different machine records.');
+    const source=db.doc('machines/'+sourceId),target=db.doc('machines/'+targetId),job=db.doc('machineMergeJobs/'+digest([sourceId,targetId]));
+    await db.runTransaction(async tx=>{
+      const [a,b,prior]=await tx.getAll(source,target,job);
+      if(!a.exists||!b.exists||b.get('mergedInto'))fail('not-found','Choose an available source and destination.');
+      if(a.get('mergedInto')&&a.get('mergedInto')!==targetId)fail('failed-precondition','This record was already merged elsewhere.');
+      tx.set(job,{sourceId,targetId,status:'copying',reason:why,requestedByUsername:who.username,createdAt:prior.get('createdAt')||stamp(),updatedAt:stamp()},{merge:true});
+      tx.set(target,{historyReaderUids:[...new Set([...(a.get('historyReaderUids')||[]),...(b.get('historyReaderUids')||[])])],updatedAt:stamp()},{merge:true});
+    });
+    // Copy in bounded batches. Source records remain intact; retries reuse the same IDs.
+    for(const collection of ['counterReadings','timeline','serviceHistory']){
+      const rows=await source.collection(collection).get();
+      for(let offset=0;offset<rows.size;offset+=300){const batch=db.batch();for(const row of rows.docs.slice(offset,offset+300))batch.set(target.collection(collection).doc(sourceId+'_'+row.id),{...row.data(),mergedFromMachineId:sourceId,originalRecordId:row.id},{merge:true});await batch.commit();}
+    }
+    await db.runTransaction(async tx=>{
+      const [a,b]=await tx.getAll(source,target);if(!a.exists||!b.exists)fail('not-found','Machine disappeared during merge.');
+      const serial=serialKey(a.get('serialNumber'));if(serial)tx.set(db.doc('machineIdentities/'+digest([brandKey(a.get('brand')||a.get('manufacturer')),serial])),{machineId:targetId,aliasMachineId:sourceId,updatedAt:stamp()});
+      tx.update(source,{mergedInto:targetId,mergedAt:stamp(),mergedByUsername:who.username,updatedAt:stamp()});tx.update(job,{status:'completed',completedAt:stamp(),updatedAt:stamp()});
+      tx.create(target.collection('timeline').doc(),{type:'machine_merged',sourceMachineId:sourceId,actorUid:who.uid,actorUsername:who.username,reason:why,createdAt:stamp()});audit(tx,who,'machine_merged',target.path,{sourceId},{targetId},why);
+    });return {merged:true,machineId:targetId};
+  };
+  actions.machineCounterAnalytics = async ({auth,data})=>{
+    const who=await actor(auth),machine=await canRead(who,data.machineId),rows=await machine.ref.collection('counterReadings').where('status','==','verified').get();
+    const readings=rows.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>Date.parse(a.observedAt)-Date.parse(b.observedAt));
+    const periods={},totals={};let previous=null;
+    for(const row of readings){
+      const date=c.dayKey(row.observedAt),included=(!data.from||date>=data.from)&&(!data.through||date<=data.through),period=data.groupBy==='year'?date.slice(0,4):data.groupBy==='day'?date:date.slice(0,7);
+      if(previous&&included){const p=periods[period]||={period,counters:{},observations:0};p.observations++;
+        for(const [key,value]of Object.entries(row.counters||{})){const prior=previous.counters?.[key];if(typeof prior!=='number')continue;let delta=null;if(row.epoch===previous.epoch)delta=value-prior;else if(row.lifetimeCounters?.[key]!==undefined&&previous.lifetimeCounters?.[key]!==undefined)delta=row.lifetimeCounters[key]-previous.lifetimeCounters[key];if(delta!==null&&delta>=0){p.counters[key]=(p.counters[key]||0)+delta;totals[key]=(totals[key]||0)+delta;}}
+      }previous=row;
+    }
+    return wire({machineId:machine.id,totals,periods:Object.values(periods),verifiedReadings:readings.length,firstObservedAt:readings[0]?.observedAt||null,lastObservedAt:readings.at(-1)?.observedAt||null});
   };
   async function indexWorkOrder(event) {
     const work = event.data.after.data();
