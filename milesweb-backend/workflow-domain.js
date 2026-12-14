@@ -68,7 +68,7 @@ function leaveBalances({ joining, through, period, leaves, penalties, holidays, 
   const joined = new Date(joining + 'T00:00:00Z'), end = new Date(through + 'T00:00:00Z');
   const start = new Date(period + '-01T00:00:00Z'), previous = new Date(start.getTime() - 86400000);
   const key = d => d.toISOString().slice(0, 10);
-  const completed = d => Math.max(0, Math.min(1200, (d.getUTCFullYear() - joined.getUTCFullYear()) * 12 + d.getUTCMonth() - joined.getUTCMonth() - (d.getUTCDate() < joined.getUTCDate() ? 1 : 0)));
+  const completed = d => Math.max(0, Math.min(1200, (d.getUTCFullYear() - joined.getUTCFullYear()) * 12 + d.getUTCMonth() - joined.getUTCMonth() - (d.getUTCDate() < Math.min(joined.getUTCDate(),new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate()) ? 1 : 0)));
   function taken(type, first, last) {
     const portions = new Map();
     for (const leave of leaves.filter(l => l.status === 'approved' && l.leaveType === type)) {

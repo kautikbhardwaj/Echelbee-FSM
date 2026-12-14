@@ -73,3 +73,9 @@ test('all configured grace boundaries are inclusive to the second and departure 
  const clock=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
  for(const grace of [0,5,15,30]){const policy={lateArrivalGraceMinutes:grace,earlyDepartureGraceMinutes:grace,independentDepartureGrace:true};const boundary=d.classifyPunches('2026-10-05',punch('2026-10-05',clock(570+grace)+':00'),punch('2026-10-05',clock(1065-grace)+':00'),policy);assert.equal(boundary.late,false);assert.equal(boundary.early,false);const beyond=d.classifyPunches('2026-10-05',punch('2026-10-05',clock(570+grace)+':01'),punch('2026-10-05',clock(1064-grace)+':59'),policy);assert.equal(beyond.late,true);assert.equal(beyond.early,true);}
 });
+
+
+test('month-end joining anniversaries credit leave on the last day of shorter months',()=>{
+ const result=leaveBalances({joining:'2026-01-31',through:'2026-02-28',period:'2026-02',leaves:[],penalties:[],holidays:new Set(),settings:{monthlyLeaveAccrual:{'Casual Leave':1,'Sick Leave':0}}});
+ assert.equal(result.find(r=>r.name==='Casual Leave').due,1);
+});

@@ -44,14 +44,14 @@ function createAttendanceWorkflows(c) {
       row.policy = p;
       if (leave && row.code !== 'WO' && row.code !== 'H') {
         const halves = new Map();
-        for(const item of dayLeaves){const paid=item.isPaid!==false&&!['Unpaid Leave','Leave Without Pay'].includes(item.leaveType);const portions=['first_half','second_half'].includes(item.leavePortion)?[item.leavePortion]:item.leavePortion==='half'||item.dayPortion===0.5||item.halfDay===true?['first_half']:['first_half','second_half'];for(const half of portions){if(halves.has(half)&&halves.get(half)!==paid)fail('failed-precondition','Conflicting paid and unpaid leave on '+date+'. Correct overlapping approved requests.');halves.set(half,paid);}}
+        for(const item of dayLeaves){const paid=item.isPaid!==false&&!['Unpaid Leave','Leave Without Pay'].includes(item.leaveType);const portions=['first_half','second_half'].includes(item.leavePortion)?[item.leavePortion]:item.leavePortion==='half'||item.dayPortion===0.5||item.halfDay===true?['first_half']:['first_half','second_half'];for(const half of portions){if(halves.has(half)){row.leaveConflict='Overlapping approved leave requests. Cancel or correct the conflicting request before approval.';}else halves.set(half,paid);}}
         const portion=halves.size/2, paidPortion=[...halves.values()].filter(Boolean).length/2;
         const workedPortion=portion<1&&pair.checkIn&&pair.checkOut?0.5:0;
         const paid=paidPortion===portion;
         row.leave = { id:leave.id, ids:dayLeaves.map(l=>l.id),type:dayLeaves.map(l=>l.leaveType||'Leave').join(' / '),paid,portion,paidPortion };
         row.code=portion===0.5?'HD':paid?/sick/i.test(leave.leaveType)?'SL':'CL':paidPortion>0?'HD':'LOP';
         row.portion=Math.min(1,paidPortion+workedPortion);
-        row.needsReview = false;
+        row.needsReview = !!row.leaveConflict;
       }
       const review = reviewByDate[date];
       if (review) {
@@ -77,7 +77,7 @@ function createAttendanceWorkflows(c) {
       if (days) unpaidBreakdown.push({ category: row.leave?.paid === false ? 'unpaid_leave' : row.code === 'HD' ? 'half_day' : 'absence', description: row.code === 'HD' ? 'Approved half-day shortfall' : row.leave?.paid === false ? 'Approved unpaid leave' : 'Absence or incomplete attendance', days, dates: [row.date] });
     }
     const lateRows = active.filter(r => r.late && !['waive', 'reject_violation'].includes(r.review?.decision));
-    const pending = active.filter(r => r.review?.decision === 'request_clarification' || ((r.late || r.early || r.needsReview || ['A', 'MC', 'MO'].includes(r.code)) && !r.review));
+    const pending = active.filter(r => !!r.leaveConflict || r.review?.decision === 'request_clarification' || ((r.late || r.early || r.needsReview || ['A', 'MC', 'MO'].includes(r.code)) && !r.review));
     const pendingRequests = regularizations.filter(r => r.status === 'pending' && r.workDate?.startsWith(period));
     const approvedPenalties = penalties.filter(p => p.period === period);
     const leaveBalanceSnapshot = c.leaveBalances({ joining, through: exit && exit < days.at(-1) ? exit : days.at(-1), period, leaves, penalties, holidays: holidaySet, settings: policy.base, credits:settlements.filter(s=>s.period<period) });
@@ -97,7 +97,7 @@ function createAttendanceWorkflows(c) {
     }
     lateCandidates.sort((a,b)=>a.date.localeCompare(b.date));
     const summary = { id: uid + '_' + period, userId: uid, username: employee.username, employeeName: employee.fullName, employeeId: employee.employeeId || '', department: employee.department || '', designation: employee.designation || '', period, calendarDays: days.length, activeCalendarDays: active.length, workingDays: working.length, activeWorkingDays: activeWorking.length, weeklyOffs: rows.filter(r => r.code === 'WO').length, holidays: active.filter(r => r.code === 'H').length, presentDays: active.filter(r => ['P', 'REG'].includes(r.code) && r.portion === 1).length, absentDays: active.filter(r => r.code === 'A').length, halfDays: active.filter(r => r.code === 'HD').length, approvedPaidLeaveDays: active.reduce((s, r) => s + (r.leave?.paidPortion || 0), 0), unpaidDays: unpaidBreakdown.reduce((sum, r) => sum + r.days, 0), lateArrivals: lateRows.length, earlyDepartures: active.filter(r => r.early).length, missingCheckIns: active.filter(r => r.code === 'MC').length, missingCheckouts: active.filter(r => r.code === 'MO').length, pendingRegularizations: pendingRequests.length, pendingMandatoryReviews: pending.length, proposedLeaveDays: Math.floor(lateCandidates.length / countingPolicy.latePenaltyEvery), lateThresholdEvery:countingPolicy.latePenaltyEvery, lateCarryForwardCount:lateCandidates.filter(r=>r.date<days[0]).length, remainingBeforeLateProposal:countingPolicy.latePenaltyEvery-(lateCandidates.length%countingPolicy.latePenaltyEvery), qualifyingLateCandidates:lateCandidates, approvedLeaveDeductionDays: approvedPenalties.reduce((s, p) => s + Number(p.penaltyDays || 0), 0), negativeLeaveBalance: c.round(leaveBalanceSnapshot.reduce((sum,l)=>sum+Math.min(0,l.closing),0)), payableDays: activeWorking.reduce((s, r) => s + r.portion, 0), unpaidBreakdown, leaveBalanceSnapshot, policy: countingPolicy, days: rows };
-    summary.inputHash = digest(wire({ qualifyingLateCandidates:lateCandidates, leaveSettlements:settlements.filter(s=>s.period<period), punches: punches.filter(p => p.workDate?.startsWith(period)), holidays: [...holidaySet].sort(), leaves: leaves.filter(l => l.startDate <= days.at(-1) && l.endDate >= days[0]), decisions: decisions.filter(d => d.period === period), penalties: penalties.filter(p => p.period <= period), policy: { versions: policy.versions.filter(p => p.effectiveDate <= days.at(-1)), base: policy.versions.some(p => p.effectiveDate <= days[0]) ? null : policy.base }, employee: { joining, exit, exemption: employee.attendanceExemption || null } }));
+    summary.inputHash = digest(wire({ calculationVersion:'attendance-61.1', leaveSettings:{monthlyLeaveAccrual:policy.base.monthlyLeaveAccrual||null,annualLeaveEntitlements:policy.base.annualLeaveEntitlements||null,leaveCarryForwardCaps:policy.base.leaveCarryForwardCaps||null}, qualifyingLateCandidates:lateCandidates, leaveSettlements:settlements.filter(s=>s.period<period), punches: punches.filter(p => p.workDate?.startsWith(period)), holidays: [...holidaySet].sort(), leaves: leaves.filter(l => l.startDate <= days.at(-1) && l.endDate >= days[0]), decisions: decisions.filter(d => d.period === period), penalties: penalties.filter(p => p.period <= period), policy: { versions: policy.versions.filter(p => p.effectiveDate <= days.at(-1)), base: policy.versions.some(p => p.effectiveDate <= days[0]) ? null : policy.base }, employee: { joining, exit, exemption: employee.attendanceExemption || null } }));
     return summary;
   }
   actions.reviewLeaveRequest = async ({auth,data}) => {
