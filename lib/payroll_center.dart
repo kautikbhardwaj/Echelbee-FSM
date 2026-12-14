@@ -1,3 +1,5 @@
+import 'fsm_backend.dart';
+import 'workflow_portal.dart';
 import 'pdf_download.dart';
 
 import 'dart:convert';
@@ -914,154 +916,84 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
 
   Future<void> _process() async {
     final data = await _data;
-    if (!mounted) return;
-    if (!payrollPeriodMayBeIssued(_period, widget.exitMonth)) {
-      _message('Monthly payroll opens on the first of the following month.');
-      return;
-    }
-    final period = _period;
-    final selectedEmployees = _employeeFilterUid == '__all__'
+    if (!mounted || _processing) return;
+    final selected = _employeeFilterUid == '__all__'
         ? data.employees
         : data.employees
-              .where((item) => item.employee.id == _employeeFilterUid)
+              .where((e) => e.employee.id == _employeeFilterUid)
               .toList();
-    if (selectedEmployees.isEmpty) {
-      _message('No employees are available in this payroll selection.');
-      return;
-    }
-    var pendingPenaltyCount = 0;
-    try {
-      pendingPenaltyCount =
-          (await _firestore
-                  .collection('lateArrivalPenaltyRequests')
-                  .where('period', isEqualTo: period)
-                  .where('status', isEqualTo: 'pending')
-                  .get())
-              .docs
-              .length;
-    } on FirebaseException catch (error) {
-      _message(firestoreActionError(error, 'Checking pending leave penalties'));
-      return;
-    }
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Approve payroll?'),
+      builder: (ctx) => AlertDialog(
+        title: const Text('Finalize approved payroll?'),
         content: Text(
-          'This will save payroll calculations for ${selectedEmployees.length} employee(s) for $period. It will not mark anyone as paid.'
-          '${pendingPenaltyCount == 0 ? '' : '\n\nWarning: $pendingPenaltyCount late-arrival deduction request(s) are still pending. Pending requests are excluded from this payroll.'}',
+          'Only employees with approved and locked attendance for $_period can be processed. Each employee is checked independently. Payment is recorded separately.',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Approve payroll'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Finalize payroll'),
           ),
         ],
       ),
     );
     if (confirmed != true || !mounted) return;
-    final month = _month;
-    final eligible = selectedEmployees
-        .where(
-          (item) =>
-              item.salary != null &&
-              item.activeDays > 0 &&
-              item.basisDays > 0 &&
-              payrollPeriodMayBeIssued(
-                period,
-                employeeExitDate(item.employee.data()),
-              ),
-        )
-        .toList();
-    if (eligible.isEmpty) {
-      _message(
-        'No payroll entries are ready. Configure employee salaries first.',
-      );
-      return;
-    }
     setState(() => _processing = true);
+    final messages = <String>[];
     try {
-      var processed = 0;
-      for (final item in eligible) {
-        final id = '${item.employee.id}_$period';
-        final saved = await _firestore.runTransaction((transaction) async {
-          final entry = _firestore.collection('payrollEntries').doc(id);
-          final audit = _firestore.collection('auditLogs').doc();
-          final current = (await transaction.get(entry)).data();
-          if (current?['status'] == 'paid' ||
-              current?['status'] == 'processed') {
-            return false;
-          }
-          final adjustment = (await transaction.get(
-            _firestore.collection('payrollAdjustments').doc(id),
-          )).data();
-          if (((adjustment?['amount'] as num?)?.toDouble() ?? 0) !=
-                  item.adjustment ||
-              (adjustment?['remarks'] ?? '') != item.remarks) {
-            throw StateError(
-              'An adjustment changed. Refresh payroll and review it again.',
-            );
-          }
-          final punches = _firestore.collection('attendance');
-          final lastDay = DateTime(month.year, month.month + 1, 0).day;
-          final refs = [
-            for (var d = 1; d <= lastDay; d++)
-              for (final kind in ['in', 'out'])
-                punches.doc(
-                  '${item.employee.id}_${period}-${d.toString().padLeft(2, '0')}_$kind',
-                ),
-          ];
-          final records = await Future.wait(
-            refs.map((ref) => transaction.get(ref)),
-          );
-          for (final record in records) {
-            final row = record.data();
-            if (item.punchVersions[record.id] !=
-                (row == null ? null : _punchVersion(row))) {
-              throw StateError(
-                'Attendance changed. Refresh payroll and review the new totals.',
-              );
-            }
-            if (row?['networkStatus'] == 'offline' &&
-                row?['voided'] != true &&
-                row?['clockApprovedBy'] == null) {
-              throw StateError(
-                'Review the offline punch for ${item.employee.data()['fullName']} on ${row?['workDate']} in the employee calendar.',
-              );
-            }
-          }
-          transaction.set(
-            entry,
-            _payrollEntry(item, month, widget.administratorUid, approved: true),
-            SetOptions(merge: true),
-          );
-          transaction.set(audit, {
-            'action': 'payroll_calculated',
-            'performedByUid': widget.administratorUid,
-            'targetUserId': item.employee.id,
-            'targetRecord': 'payrollEntries/$id',
-            'period': period,
-            'netPay': item.netPay,
-            'approvedLatePenaltyDays': item.latePenaltyDays,
-            'createdAt': FieldValue.serverTimestamp(),
-            'outcome': 'success',
+      for (final item in selected) {
+        if (['processed', 'paid'].contains(item.entry?['status'])) continue;
+        try {
+          await callFsmBackend('finalizeApprovedPayroll', {
+            'userId': item.employee.id,
+            'period': _period,
           });
-          return true;
-        });
-        if (saved) processed++;
+          messages.add('${item.employee.data()['fullName']}: finalized');
+        } on FirebaseException catch (e) {
+          messages.add(
+            '${item.employee.data()['fullName']}: ${e.message ?? e.code}',
+          );
+        }
       }
-      if (!mounted) return;
-      setState(() => _data = _load());
-      _message('Payroll calculated for $processed employee(s).');
-    } on FirebaseException catch (error) {
-      _message(firestoreActionError(error, 'Processing payroll'));
-    } on StateError catch (error) {
-      if (mounted) setState(() => _data = _load());
-      _message(error.message);
+      if (mounted) {
+        setState(() => _data = _load());
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Payroll results'),
+            content: SingleChildScrollView(
+              child: Text(
+                messages.isEmpty
+                    ? 'No new payroll was finalized.'
+                    : messages.join('\n'),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close'),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          const AttendanceWorkflowPage(administrator: true),
+                    ),
+                  );
+                },
+                child: const Text('Attendance approval'),
+              ),
+            ],
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _processing = false);
     }
@@ -1278,6 +1210,7 @@ class EmployeePayslipsPage extends StatelessWidget {
       stream: _firestore
           .collection('payrollEntries')
           .where('userId', isEqualTo: userId)
+          .where('status', whereIn: ['processed', 'paid'])
           .snapshots(),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
@@ -1292,7 +1225,7 @@ class EmployeePayslipsPage extends StatelessWidget {
               final period = _parseDate('${data['period']}-01');
               final now = indiaBusinessTime(DateTime.now());
               final firstAllowed = DateTime(now.year, now.month - 3, 1);
-              return data['status'] == 'paid' &&
+              return ['processed', 'paid'].contains(data['status']) &&
                   period != null &&
                   !period.isBefore(firstAllowed) &&
                   payrollPeriodMayBeIssued(
@@ -1305,7 +1238,9 @@ class EmployeePayslipsPage extends StatelessWidget {
               ),
             );
         if (entries.isEmpty) {
-          return const Center(child: Text('Paid payslips will appear here.'));
+          return const Center(
+            child: Text('Finalized payslips will appear here.'),
+          );
         }
         return ListView.builder(
           padding: const EdgeInsets.all(16),

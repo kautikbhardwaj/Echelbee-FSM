@@ -36,7 +36,6 @@ Future<Map<String, dynamic>> callFsmBackend(
     'machineAttachmentDownload',
     'registerNotificationDevice',
     'acknowledgeNotification',
-
   };
   if (!actions.contains(action)) {
     throw ArgumentError.value(action, 'action', 'Unknown backend action');
@@ -68,7 +67,9 @@ Future<Map<String, dynamic>> callFsmBackend(
           },
           body: jsonEncode(data),
         )
-        .timeout(Duration(seconds: action == 'machineAttachmentUpload' ? 90 : 60));
+        .timeout(
+          Duration(seconds: action == 'machineAttachmentUpload' ? 90 : 60),
+        );
   } catch (_) {
     throw FirebaseException(
       plugin: 'fsm-backend',

@@ -7,6 +7,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import 'fsm_backend.dart';
+import 'workflow_portal.dart';
+import 'counter_collection.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -38,7 +40,7 @@ part 'password_sign_in.dart';
 const _supportEmail = 'support@echelbee.in';
 const _secureStorage = FlutterSecureStorage();
 const _employeeSessionLease = Duration(hours: 24);
-const _employeeAppVersion = '1.1.44+60';
+const _employeeAppVersion = '1.1.45+61';
 
 String _createSessionId() {
   final random = math.Random.secure();
@@ -149,6 +151,8 @@ const _adminNavigation = <_PortalNavItem>[
   _PortalNavItem('Communications', Icons.forum_outlined),
   _PortalNavItem('Location Tracking', Icons.location_searching_outlined),
   _PortalNavItem('More', Icons.grid_view_rounded),
+  _PortalNavItem('Machines', Icons.print_outlined),
+  _PortalNavItem('Attendance approval', Icons.approval_outlined),
 ];
 
 const _adminMobileNavigation = <_PortalNavItem>[
@@ -801,7 +805,9 @@ class AuthGate extends StatelessWidget {
                 onAction: () => FirebaseAuth.instance.signOut(),
               );
             }
-            if (kIsWeb && profile['role'] != 'admin') {
+            if (kIsWeb &&
+                profile['role'] != 'admin' &&
+                profile['webAccessEnabled'] != true) {
               return _MessagePage(
                 title: 'Use the employee application',
                 message: 'Employee accounts can sign in through the mobile application. Web portal access is reserved for administrators.',
@@ -1162,6 +1168,8 @@ class _AdminShellState extends State<AdminShell> {
           ),
         ),
       ),
+      const MachineLifecyclePage(),
+      const AttendanceWorkflowPage(administrator: true),
     ];
     return Scaffold(
       body: SafeArea(
@@ -1712,6 +1720,18 @@ class AdminUsersPage extends StatelessWidget {
                                 ),
                               PopupMenuButton<String>(
                                 onSelected: (value) {
+                                  if (value == 'web_access') {
+                                    callFsmBackend('setEmployeeWebAccess', {
+                                      'userId': doc.id,
+                                      'enabled':
+                                          doc.data()['webAccessEnabled'] !=
+                                          true,
+                                    }).catchError((Object e) {
+                                      if (context.mounted)
+                                        workflowMessage(context, e);
+                                      return <String, dynamic>{};
+                                    });
+                                  }
                                   if (value == 'edit')
                                     _editAccount(context, doc);
                                   if (value == 'toggle') {
@@ -1746,6 +1766,15 @@ class AdminUsersPage extends StatelessWidget {
                                   }
                                 },
                                 itemBuilder: (context) => [
+                                  if (role == 'employee')
+                                    PopupMenuItem(
+                                      value: 'web_access',
+                                      child: Text(
+                                        doc.data()['webAccessEnabled'] == true
+                                            ? 'Disable employee web access'
+                                            : 'Enable employee web access',
+                                      ),
+                                    ),
                                   const PopupMenuItem(
                                     value: 'edit',
                                     child: Text('Edit account details'),
@@ -2620,7 +2649,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _sessionError = null;
     });
     final reference = FirebaseFirestore.instance
-        .collection('activeEmployeeSessions')
+        .collection(kIsWeb ? 'employeeWebSessions' : 'activeEmployeeSessions')
         .doc(widget.user.uid);
     try {
       final deviceId = await _getOrCreateDeviceId();
@@ -2633,16 +2662,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         proof = _createSessionId();
         await _secureStorage.write(key: proofKey, value: proof);
       }
-      final result = await callFsmBackend('claimEmployeeDevice', {
-        'deviceId': deviceId,
-        'hardwareDeviceId': hardwareDeviceId,
-        'proof': proof,
-        'deviceLabel': (_deviceLabel ?? defaultTargetPlatform.name).characters
-            .take(100)
-            .toString(),
-        'appVersion': _employeeAppVersion,
-        'platform': defaultTargetPlatform.name,
-      });
+      final result = await callFsmBackend(
+        kIsWeb ? 'claimEmployeeWeb' : 'claimEmployeeDevice',
+        {
+          'deviceId': deviceId,
+          'hardwareDeviceId': hardwareDeviceId,
+          'proof': proof,
+          'deviceLabel': (_deviceLabel ?? defaultTargetPlatform.name).characters
+              .take(100)
+              .toString(),
+          'appVersion': _employeeAppVersion,
+          'platform': defaultTargetPlatform.name,
+        },
+      );
       final claim = result;
       final token = claim['token'] as String?;
       if (token != null)
@@ -2669,6 +2701,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _sessionReady = true;
         _sessionClaiming = false;
       });
+      unawaited(_registerWorkflowNotifications());
       unawaited(_recordEmployeeSessionEvent('login'));
       _startSessionHeartbeat(deviceId);
     } on StateError catch (error) {
@@ -2685,7 +2718,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (error.code == 'unavailable' || error.code == 'deadline-exceeded') {
         try {
           final token = await widget.user.getIdTokenResult();
-          final id = token.claims?['fsmSession'];
+          final id = token.claims?[kIsWeb ? 'fsmWebSession' : 'fsmSession'];
           final cached = (await reference.get(
             const GetOptions(source: Source.cache),
           )).data();
@@ -2743,6 +2776,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _sessionError = 'Could not confirm your sign-in session. Try again.';
         _sessionClaiming = false;
       });
+    }
+  }
+
+  Future<void> _registerWorkflowNotifications() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      final token = await const MethodChannel('in.echelbee.fsm/counterCapture')
+          .invokeMethod<String>('getNotificationToken');
+      if (token != null)
+        await callFsmBackend('registerNotificationDevice', {
+          'token': token,
+          'platform': 'android',
+        });
+    } catch (_) {
+      /* The in-app inbox remains available. */
     }
   }
 
@@ -2832,7 +2880,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (_sessionHeartbeatBusy || !_sessionReady || _sessionLost) return;
     _sessionHeartbeatBusy = true;
     final reference = FirebaseFirestore.instance
-        .collection('activeEmployeeSessions')
+        .collection(kIsWeb ? 'employeeWebSessions' : 'activeEmployeeSessions')
         .doc(widget.user.uid);
     try {
       final stillOwned = await FirebaseFirestore.instance.runTransaction<bool>((
@@ -2879,7 +2927,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _locationPromptTimer?.cancel();
     await _sessionSubscription?.cancel();
     final reference = FirebaseFirestore.instance
-        .collection('activeEmployeeSessions')
+        .collection(kIsWeb ? 'employeeWebSessions' : 'activeEmployeeSessions')
         .doc(widget.user.uid);
     try {
       await FirebaseFirestore.instance.runTransaction((transaction) async {
@@ -5391,7 +5439,7 @@ class ProfileTab extends StatelessWidget {
             color: Theme.of(context).colorScheme.primary,
           ),
           title: const Text('My payslips'),
-          subtitle: const Text('Download payslips marked paid by Admin.'),
+          subtitle: const Text('Download finalized monthly payslips.'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(
@@ -5401,6 +5449,58 @@ class ProfileTab extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 14),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.calendar_month_outlined),
+          title: const Text('Attendance calendar'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => AttendanceWorkflowPage(userId: user.uid),
+            ),
+          ),
+        ),
+      ),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.receipt_outlined),
+          title: const Text('My deductions'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => const EmployeeDeductionsPage(),
+            ),
+          ),
+        ),
+      ),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.print_outlined),
+          title: const Text('Machines and counter collection'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => const MachineLifecyclePage(administrator: false),
+            ),
+          ),
+        ),
+      ),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.notifications_outlined),
+          title: const Text('Notifications'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => NotificationsPage(userId: user.uid),
+            ),
+          ),
+        ),
+      ),
       const _InfoStrip(
         text: 'Profile changes and salary details are managed by an authorized administrator.',
       ),
