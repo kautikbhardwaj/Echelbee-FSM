@@ -55,9 +55,7 @@ class _AdminCommunicationsPageState extends State<AdminCommunicationsPage> {
     String collection,
     Map<String, dynamic> record,
   ) async {
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     try {
       await FirebaseFirestore.instance.collection(collection).add({
         ...record,
@@ -89,10 +87,7 @@ class _AdminCommunicationsPageState extends State<AdminCommunicationsPage> {
         );
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -104,9 +99,7 @@ class _AdminCommunicationsPageState extends State<AdminCommunicationsPage> {
     final reference = FirebaseFirestore.instance
         .collection('adminCommunicationSettings')
         .doc(settingId);
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     try {
       await reference.set({
         'excludedValues': exclude
@@ -140,10 +133,7 @@ class _AdminCommunicationsPageState extends State<AdminCommunicationsPage> {
         );
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -211,9 +201,7 @@ class _AdminCommunicationsPageState extends State<AdminCommunicationsPage> {
                 children: [
                   _HubHeader(
                     selected: _section,
-                    onSelect: (value) => setState(() {
-                      _section = value;
-                    }),
+                    onSelect: (value) => setState(() => _section = value),
                   ),
                   Expanded(
                     child: switch (_section) {
@@ -422,17 +410,13 @@ class _EmailDashboardState extends State<_EmailDashboard> {
               _FilterChip(
                 label: 'All mailboxes',
                 selected: _mailbox == 'all',
-                onTap: () => setState(() {
-                  _mailbox = 'all';
-                }),
+                onTap: () => setState(() => _mailbox = 'all'),
               ),
               ..._adminMailboxes.map(
                 (address) => _FilterChip(
                   label: address,
                   selected: _mailbox == address,
-                  onTap: () => setState(() {
-                    _mailbox = address;
-                  }),
+                  onTap: () => setState(() => _mailbox = address),
                 ),
               ),
             ],
@@ -482,23 +466,17 @@ class _EmailDashboardState extends State<_EmailDashboard> {
               _FilterChip(
                 label: 'Analyzed',
                 selected: _view == 'analyzed',
-                onTap: () => setState(() {
-                  _view = 'analyzed';
-                }),
+                onTap: () => setState(() => _view = 'analyzed'),
               ),
               _FilterChip(
                 label: 'Other mail',
                 selected: _view == 'other',
-                onTap: () => setState(() {
-                  _view = 'other';
-                }),
+                onTap: () => setState(() => _view = 'other'),
               ),
               SizedBox(
                 width: 330,
                 child: TextField(
-                  onChanged: (value) => setState(() {
-                    _search = value;
-                  }),
+                  onChanged: (value) => setState(() => _search = value),
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
                     hintText: 'Search mail',
@@ -629,44 +607,32 @@ class _CallDashboardState extends State<_CallDashboard> {
               _FilterChip(
                 label: 'All directions',
                 selected: _direction == 'all',
-                onTap: () => setState(() {
-                  _direction = 'all';
-                }),
+                onTap: () => setState(() => _direction = 'all'),
               ),
               _FilterChip(
                 label: 'Incoming',
                 selected: _direction == 'incoming',
-                onTap: () => setState(() {
-                  _direction = 'incoming';
-                }),
+                onTap: () => setState(() => _direction = 'incoming'),
               ),
               _FilterChip(
                 label: 'Outgoing',
                 selected: _direction == 'outgoing',
-                onTap: () => setState(() {
-                  _direction = 'outgoing';
-                }),
+                onTap: () => setState(() => _direction = 'outgoing'),
               ),
               _FilterChip(
                 label: 'Analyzed',
                 selected: _view == 'analyzed',
-                onTap: () => setState(() {
-                  _view = 'analyzed';
-                }),
+                onTap: () => setState(() => _view = 'analyzed'),
               ),
               _FilterChip(
                 label: 'Other · excluded',
                 selected: _view == 'other',
-                onTap: () => setState(() {
-                  _view = 'other';
-                }),
+                onTap: () => setState(() => _view = 'other'),
               ),
               SizedBox(
                 width: 290,
                 child: TextField(
-                  onChanged: (value) => setState(() {
-                    _search = value;
-                  }),
+                  onChanged: (value) => setState(() => _search = value),
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
                     hintText: 'Search calls',
@@ -907,15 +873,15 @@ class _EmailEntryDialogState extends State<_EmailEntryDialog> {
       lastDate: DateTime.now().add(const Duration(days: 1)),
     );
     if (date != null && mounted) {
-      setState(() {
-        _receivedAt = DateTime(
+      setState(
+        () => _receivedAt = DateTime(
           date.year,
           date.month,
           date.day,
           _receivedAt.hour,
           _receivedAt.minute,
-        );
-      });
+        ),
+      );
     }
   }
 
@@ -956,9 +922,8 @@ class _EmailEntryDialogState extends State<_EmailEntryDialog> {
                           DropdownMenuItem(value: value, child: Text(value)),
                     )
                     .toList(),
-                onChanged: (value) => setState(() {
-                  _mailbox = value ?? _mailbox;
-                }),
+                onChanged: (value) =>
+                    setState(() => _mailbox = value ?? _mailbox),
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
@@ -968,9 +933,8 @@ class _EmailEntryDialogState extends State<_EmailEntryDialog> {
                   DropdownMenuItem(value: 'incoming', child: Text('Received')),
                   DropdownMenuItem(value: 'outgoing', child: Text('Sent')),
                 ],
-                onChanged: (value) => setState(() {
-                  _direction = value ?? 'incoming';
-                }),
+                onChanged: (value) =>
+                    setState(() => _direction = value ?? 'incoming'),
               ),
               const SizedBox(height: 8),
               TextFormField(
@@ -1009,9 +973,8 @@ class _EmailEntryDialogState extends State<_EmailEntryDialog> {
                         ),
                       )
                       .toList(),
-                  onChanged: (value) => setState(() {
-                    _category = value ?? 'other';
-                  }),
+                  onChanged: (value) =>
+                      setState(() => _category = value ?? 'other'),
                 ),
                 const SizedBox(height: 8),
                 TextFormField(
@@ -1105,15 +1068,15 @@ class _CallEntryDialogState extends State<_CallEntryDialog> {
       lastDate: DateTime.now().add(const Duration(days: 1)),
     );
     if (date != null && mounted) {
-      setState(() {
-        _callAt = DateTime(
+      setState(
+        () => _callAt = DateTime(
           date.year,
           date.month,
           date.day,
           _callAt.hour,
           _callAt.minute,
-        );
-      });
+        ),
+      );
     }
   }
 
@@ -1151,9 +1114,8 @@ class _CallEntryDialogState extends State<_CallEntryDialog> {
                   DropdownMenuItem(value: 'incoming', child: Text('Incoming')),
                   DropdownMenuItem(value: 'outgoing', child: Text('Outgoing')),
                 ],
-                onChanged: (value) => setState(() {
-                  _direction = value ?? 'incoming';
-                }),
+                onChanged: (value) =>
+                    setState(() => _direction = value ?? 'incoming'),
               ),
               const SizedBox(height: 8),
               TextFormField(
@@ -1205,9 +1167,8 @@ class _CallEntryDialogState extends State<_CallEntryDialog> {
                         ),
                       )
                       .toList(),
-                  onChanged: (value) => setState(() {
-                    _category = value ?? 'other';
-                  }),
+                  onChanged: (value) =>
+                      setState(() => _category = value ?? 'other'),
                 ),
                 const SizedBox(height: 8),
                 TextFormField(

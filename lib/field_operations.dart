@@ -322,9 +322,7 @@ class _AdminWorkOrdersViewState extends State<_AdminWorkOrdersView> {
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
               children: [
                 _StatsStrip(
-                  onTap: (label) => setState(() {
-                    _filter = label;
-                  }),
+                  onTap: (label) => setState(() => _filter = label),
                   values: [
                     ('Open', '$open', Icons.assignment),
                     ('Overdue', '$overdue', Icons.timer_off_outlined),
@@ -376,9 +374,8 @@ class _AdminWorkOrdersViewState extends State<_AdminWorkOrdersView> {
                                 child: ChoiceChip(
                                   label: Text(filter),
                                   selected: _filter == filter,
-                                  onSelected: (_) => setState(() {
-                                    _filter = filter;
-                                  }),
+                                  onSelected: (_) =>
+                                      setState(() => _filter = filter),
                                 ),
                               ),
                             )
@@ -551,9 +548,7 @@ class _AdminReportsViewState extends State<_AdminReportsView> {
       helpText: 'Filter reports by date',
     );
     if (selected != null && mounted) {
-      setState(() {
-        _dateRange = selected;
-      });
+      setState(() => _dateRange = selected);
     }
   }
 
@@ -737,9 +732,7 @@ class _AdminReportsViewState extends State<_AdminReportsView> {
                       child: ChoiceChip(
                         label: Text(filter),
                         selected: _typeFilter == filter,
-                        onSelected: (_) => setState(() {
-                          _typeFilter = filter;
-                        }),
+                        onSelected: (_) => setState(() => _typeFilter = filter),
                       ),
                     ),
                   )
@@ -777,9 +770,8 @@ class _AdminReportsViewState extends State<_AdminReportsView> {
                           ),
                         ),
                       ],
-                      onChanged: (value) => setState(() {
-                        _engineerFilter = value ?? '';
-                      }),
+                      onChanged: (value) =>
+                          setState(() => _engineerFilter = value ?? ''),
                     ),
                   ),
                   SizedBox(
@@ -803,9 +795,8 @@ class _AdminReportsViewState extends State<_AdminReportsView> {
                           ),
                         ),
                       ],
-                      onChanged: (value) => setState(() {
-                        _customerFilter = value ?? '';
-                      }),
+                      onChanged: (value) =>
+                          setState(() => _customerFilter = value ?? ''),
                     ),
                   ),
                   SizedBox(
@@ -1041,10 +1032,7 @@ class _AdminEmployeeWorkViewState extends State<_AdminEmployeeWorkView> {
       lastDate: DateTime(today.year + 10, 12, 31),
       helpText: 'Filter employee work by date',
     );
-    if (selected != null)
-      setState(() {
-        _range = selected;
-      });
+    if (selected != null) setState(() => _range = selected);
   }
 
   @override
@@ -1237,9 +1225,8 @@ class _AdminEmployeeWorkViewState extends State<_AdminEmployeeWorkView> {
                           ),
                         ),
                       ],
-                      onChanged: (value) => setState(() {
-                        _employeeUid = value ?? 'all';
-                      }),
+                      onChanged: (value) =>
+                          setState(() => _employeeUid = value ?? 'all'),
                     ),
                   ),
                   SizedBox(
@@ -1406,16 +1393,13 @@ class _CreateFieldJobDialogState extends State<_CreateFieldJobDialog> {
           .where('accountStatus', isEqualTo: 'active')
           .get();
       if (mounted)
-        setState(() {
-          _engineers = snapshot.docs
+        setState(
+          () => _engineers = snapshot.docs
               .where((doc) => currentEmployee(doc.data()))
-              .toList();
-        });
+              .toList(),
+        );
     } catch (_) {
-      if (mounted)
-        setState(() {
-          _engineers = [];
-        });
+      if (mounted) setState(() => _engineers = []);
     }
   }
 
@@ -1466,9 +1450,7 @@ class _CreateFieldJobDialogState extends State<_CreateFieldJobDialog> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     final distanceKm = double.parse(_distance.text.trim());
     final tat = int.parse(_tatHours.text.trim());
     final ref = FirebaseFirestore.instance.collection('serviceCalls').doc();
@@ -1581,10 +1563,7 @@ class _CreateFieldJobDialogState extends State<_CreateFieldJobDialog> {
         );
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -1629,9 +1608,8 @@ class _CreateFieldJobDialogState extends State<_CreateFieldJobDialog> {
                     child: Text('Installation'),
                   ),
                 ],
-                onChanged: (value) => setState(() {
-                  _workType = value ?? 'service';
-                }),
+                onChanged: (value) =>
+                    setState(() => _workType = value ?? 'service'),
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
@@ -1647,9 +1625,8 @@ class _CreateFieldJobDialogState extends State<_CreateFieldJobDialog> {
                   DropdownMenuItem(value: 'amc', child: Text('AMC')),
                   DropdownMenuItem(value: 'on_call', child: Text('On-call')),
                 ],
-                onChanged: (value) => setState(() {
-                  _serviceMode = value ?? 'auto';
-                }),
+                onChanged: (value) =>
+                    setState(() => _serviceMode = value ?? 'auto'),
               ),
               const SizedBox(height: 8),
               _field(_title, 'Work order title'),
@@ -1834,19 +1811,17 @@ class _AdminJobDetailsSheetState extends State<_AdminJobDetailsSheet> {
         .where('accountStatus', isEqualTo: 'active')
         .get();
     if (mounted) {
-      setState(() {
-        _engineers = snapshot.docs
+      setState(
+        () => _engineers = snapshot.docs
             .where((engineer) => currentEmployee(engineer.data()))
-            .toList();
-      });
+            .toList(),
+      );
     }
   }
 
   Future<void> _assign() async {
     if (_saving || _selected.isEmpty) return;
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     try {
       final latest = (await widget.jobRef.get()).data();
       if (latest != null &&
@@ -1917,10 +1892,7 @@ class _AdminJobDetailsSheetState extends State<_AdminJobDetailsSheet> {
           ),
         );
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -2565,10 +2537,7 @@ class _EmployeeFieldWorkContentState extends State<_EmployeeFieldWorkContent> {
       lastDate: DateTime(today.year + 10, 12, 31),
       helpText: 'Filter your completed work by date',
     );
-    if (selected != null)
-      setState(() {
-        _range = selected;
-      });
+    if (selected != null) setState(() => _range = selected);
   }
 
   bool _matchesDate(Map<String, dynamic> job) {
@@ -2671,9 +2640,7 @@ class _EmployeeFieldWorkContentState extends State<_EmployeeFieldWorkContent> {
               ),
             ],
             selected: {_view},
-            onSelectionChanged: (value) => setState(() {
-              _view = value.first;
-            }),
+            onSelectionChanged: (value) => setState(() => _view = value.first),
           ),
           if (_view == 'assigned') ...[
             const SizedBox(height: 12),
@@ -2741,9 +2708,7 @@ class _EmployeeFieldWorkContentState extends State<_EmployeeFieldWorkContent> {
                 ),
                 if (_range != null)
                   TextButton.icon(
-                    onPressed: () => setState(() {
-                      _range = null;
-                    }),
+                    onPressed: () => setState(() => _range = null),
                     icon: const Icon(Icons.clear),
                     label: const Text('Clear dates'),
                   ),
@@ -3112,9 +3077,7 @@ class _EngineerWorkReportPageState extends State<_EngineerWorkReportPage> {
       );
       return;
     }
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     try {
       final engineerName = widget.user.displayName?.trim().isNotEmpty == true
           ? widget.user.displayName!.trim()
@@ -3201,10 +3164,7 @@ class _EngineerWorkReportPageState extends State<_EngineerWorkReportPage> {
         'Could not submit the report: ${error.toString().replaceFirst('Bad state: ', '')}',
       );
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -3268,12 +3228,12 @@ class _EngineerWorkReportPageState extends State<_EngineerWorkReportPage> {
       });
     } catch (error) {
       if (mounted) {
-        setState(() {
-          _signatureCheckMessage = error.toString().replaceFirst(
+        setState(
+          () => _signatureCheckMessage = error.toString().replaceFirst(
             'Bad state: ',
             '',
-          );
-        });
+          ),
+        );
       }
     }
   }
@@ -3329,9 +3289,7 @@ class _EngineerWorkReportPageState extends State<_EngineerWorkReportPage> {
       );
       return;
     }
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     try {
       final customerName = '${widget.job['customerName'] ?? ''}'.trim();
       if (customerName.isEmpty) {
@@ -3418,10 +3376,7 @@ class _EngineerWorkReportPageState extends State<_EngineerWorkReportPage> {
         'Could not submit the report: ${error.toString().replaceFirst('Bad state: ', '')}',
       );
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -3447,9 +3402,7 @@ class _EngineerWorkReportPageState extends State<_EngineerWorkReportPage> {
 
   Future<bool> _writeUpdate(Map<String, dynamic> values) async {
     try {
-      setState(() {
-        _saving = true;
-      });
+      setState(() => _saving = true);
       if (values['status'] == 'completed') {
         await widget.jobRef.firestore.runTransaction((transaction) async {
           final current = (await transaction.get(widget.jobRef)).data();
@@ -3493,10 +3446,7 @@ class _EngineerWorkReportPageState extends State<_EngineerWorkReportPage> {
       _message('Could not update this work order: $error');
       return false;
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -3615,9 +3565,8 @@ class _EngineerWorkReportPageState extends State<_EngineerWorkReportPage> {
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       value: _physicalSignPending,
-                      onChanged: (value) => setState(() {
-                        _physicalSignPending = value == true;
-                      }),
+                      onChanged: (value) =>
+                          setState(() => _physicalSignPending = value == true),
                       title: const Text(
                         'Print for physical customer signature',
                       ),
@@ -3770,9 +3719,7 @@ class _EngineerWorkReportPageState extends State<_EngineerWorkReportPage> {
       selected: {_useImageSubmission},
       onSelectionChanged: _saving
           ? null
-          : (selected) => setState(() {
-              _useImageSubmission = selected.first;
-            }),
+          : (selected) => setState(() => _useImageSubmission = selected.first),
     ),
   );
 
@@ -4016,9 +3963,7 @@ class _SignatureScreenState extends State<_SignatureScreen> {
 
   Future<void> _save(Size surfaceSize) async {
     if (!_hasStroke || _saving) return;
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     try {
       final ink = _points.whereType<Offset>().toList();
       final left =
@@ -4066,10 +4011,7 @@ class _SignatureScreenState extends State<_SignatureScreen> {
         );
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -4266,15 +4208,7 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
     );
     if (selected == null || selected == current) return;
     try {
-      await callFsmBackend('machineLifecycleEvent', {
-        'machineId': machine.id,
-        'type': 'contract_updated',
-        'details': {'serviceMode': selected},
-        'reason': 'Administrator changed service agreement',
-        'idempotencyKey': DateTime.now().microsecondsSinceEpoch.toRadixString(
-          16,
-        ),
-      });
+      await callFsmBackend('machineLifecycleEvent', {'machineId': machine.id, 'type': 'contract_updated', 'details': {'serviceMode': selected}, 'reason': 'Administrator changed service agreement', 'idempotencyKey': DateTime.now().microsecondsSinceEpoch.toRadixString(16)});
     } on FirebaseException catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -4487,18 +4421,14 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
                 value: '${allMachines.length}',
                 icon: Icons.devices_other_outlined,
                 selected: _basisFilter == 'all',
-                onTap: () => setState(() {
-                  _basisFilter = 'all';
-                }),
+                onTap: () => setState(() => _basisFilter = 'all'),
               ),
               _MachineMetricCard(
                 width: metricWidth,
                 label: 'Customer organizations',
                 value: '${byOrganization.length}',
                 icon: Icons.apartment_outlined,
-                onTap: () => setState(() {
-                  _basisFilter = 'all';
-                }),
+                onTap: () => setState(() => _basisFilter = 'all'),
               ),
               _MachineMetricCard(
                 width: metricWidth,
@@ -4506,9 +4436,7 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
                 value: '$amcCount',
                 icon: Icons.event_repeat_outlined,
                 selected: _basisFilter == 'amc',
-                onTap: () => setState(() {
-                  _basisFilter = 'amc';
-                }),
+                onTap: () => setState(() => _basisFilter = 'amc'),
               ),
               _MachineMetricCard(
                 width: metricWidth,
@@ -4516,9 +4444,7 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
                 value: '$onCallCount',
                 icon: Icons.build_circle_outlined,
                 selected: _basisFilter == 'on_call',
-                onTap: () => setState(() {
-                  _basisFilter = 'on_call';
-                }),
+                onTap: () => setState(() => _basisFilter = 'on_call'),
               ),
             ],
           ),
@@ -4568,9 +4494,7 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
                       ChoiceChip(
                         label: const Text('All machines'),
                         selected: _basisFilter == 'all',
-                        onSelected: (_) => setState(() {
-                          _basisFilter = 'all';
-                        }),
+                        onSelected: (_) => setState(() => _basisFilter = 'all'),
                       ),
                       ChoiceChip(
                         avatar: const Icon(
@@ -4579,17 +4503,14 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
                         ),
                         label: const Text('AMC'),
                         selected: _basisFilter == 'amc',
-                        onSelected: (_) => setState(() {
-                          _basisFilter = 'amc';
-                        }),
+                        onSelected: (_) => setState(() => _basisFilter = 'amc'),
                       ),
                       ChoiceChip(
                         avatar: const Icon(Icons.build_outlined, size: 17),
                         label: const Text('On-call'),
                         selected: _basisFilter == 'on_call',
-                        onSelected: (_) => setState(() {
-                          _basisFilter = 'on_call';
-                        }),
+                        onSelected: (_) =>
+                            setState(() => _basisFilter = 'on_call'),
                       ),
                       const SizedBox(width: 4),
                       Text(
@@ -4996,9 +4917,7 @@ class _AddMachineDialogState extends State<_AddMachineDialog> {
       );
       return;
     }
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     final db = FirebaseFirestore.instance;
     try {
       final customerId = await upsertCustomerRecord(
@@ -5048,10 +4967,7 @@ class _AddMachineDialogState extends State<_AddMachineDialog> {
           ),
         );
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -5079,9 +4995,8 @@ class _AddMachineDialogState extends State<_AddMachineDialog> {
                 DropdownMenuItem(value: 'amc', child: Text('AMC')),
                 DropdownMenuItem(value: 'on_call', child: Text('On-call')),
               ],
-              onChanged: (value) => setState(() {
-                _serviceMode = value ?? 'on_call';
-              }),
+              onChanged: (value) =>
+                  setState(() => _serviceMode = value ?? 'on_call'),
             ),
           ],
         ),

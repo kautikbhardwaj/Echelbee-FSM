@@ -74,16 +74,12 @@ class _AdminCallTranscriptionPanelState
       if (folder != null && ready) await _drainPendingCalls();
     } on PlatformException catch (error) {
       if (mounted)
-        setState(() {
-          _status = error.message ?? 'Phone setup failed.';
-        });
+        setState(() => _status = error.message ?? 'Phone setup failed.');
     }
   }
 
   Future<void> _chooseFolder() async {
-    setState(() {
-      _busy = true;
-    });
+    setState(() => _busy = true);
     try {
       final folder = await _native.invokeMapMethod<String, dynamic>(
         'pickRecordingFolder',
@@ -98,14 +94,11 @@ class _AdminCallTranscriptionPanelState
       if (folder != null && _modelReady) await _drainPendingCalls();
     } on PlatformException catch (error) {
       if (mounted)
-        setState(() {
-          _status = error.message ?? 'Could not connect that folder.';
-        });
+        setState(
+          () => _status = error.message ?? 'Could not connect that folder.',
+        );
     } finally {
-      if (mounted)
-        setState(() {
-          _busy = false;
-        });
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -136,9 +129,7 @@ class _AdminCallTranscriptionPanelState
         sink.add(chunk);
         received += chunk.length;
         if (mounted && total > 0) {
-          setState(() {
-            _downloadProgress = received / total;
-          });
+          setState(() => _downloadProgress = received / total);
         }
       }
       await sink.flush();
@@ -160,33 +151,25 @@ class _AdminCallTranscriptionPanelState
       if (modelFile != null && await modelFile.exists()) {
         await modelFile.delete();
       }
-      if (mounted)
-        setState(() {
-          _status = 'Model download failed: $error';
-        });
+      if (mounted) setState(() => _status = 'Model download failed: $error');
     } finally {
       client?.close(force: true);
-      if (mounted)
-        setState(() {
-          _busy = false;
-        });
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _enableAutomaticProcessing() async {
     if (_folder == null || !_modelReady || _busy) return;
-    setState(() {
-      _busy = true;
-    });
+    setState(() => _busy = true);
     try {
       final granted = await _native.invokeMapMethod<String, dynamic>(
         'requestCallIntakePermissions',
       );
       if (granted?['granted'] != true) {
         if (mounted) {
-          setState(() {
-            _status = 'Allow phone state and call history access to match a saved recording with its call details.';
-          });
+          setState(
+            () => _status = 'Allow phone state and call history access to match a saved recording with its call details.',
+          );
         }
         return;
       }
@@ -202,14 +185,11 @@ class _AdminCallTranscriptionPanelState
       await _drainPendingCalls();
     } on PlatformException catch (error) {
       if (mounted)
-        setState(() {
-          _status = error.message ?? 'Could not enable call processing.';
-        });
+        setState(
+          () => _status = error.message ?? 'Could not enable call processing.',
+        );
     } finally {
-      if (mounted)
-        setState(() {
-          _busy = false;
-        });
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -245,9 +225,9 @@ class _AdminCallTranscriptionPanelState
       }
     } on PlatformException catch (error) {
       if (mounted)
-        setState(() {
-          _status = error.message ?? 'Could not check pending calls.';
-        });
+        setState(
+          () => _status = error.message ?? 'Could not check pending calls.',
+        );
     }
   }
 
@@ -300,9 +280,9 @@ class _AdminCallTranscriptionPanelState
       if (recording == null) {
         await _saveCallWithoutAudio(call);
         if (mounted)
-          setState(() {
-            _status = 'Call details saved. No recording appeared yet; this call stays pending so it can be checked again.';
-          });
+          setState(
+            () => _status = 'Call details saved. No recording appeared yet; this call stays pending so it can be checked again.',
+          );
         return;
       }
 
@@ -312,9 +292,9 @@ class _AdminCallTranscriptionPanelState
         await _saveCallWithoutAudio(call, excluded: true, recording: recording);
         await _acknowledge(callKey);
         if (mounted)
-          setState(() {
-            _status = 'Excluded number saved under Other; its recording was not opened or transcribed.';
-          });
+          setState(
+            () => _status = 'Excluded number saved under Other; its recording was not opened or transcribed.',
+          );
         return;
       }
 
@@ -328,9 +308,9 @@ class _AdminCallTranscriptionPanelState
       }
       temporaryAudioPath = audioPath;
       if (mounted)
-        setState(() {
-          _status = 'Transcribing in English/Hindi on this phone…';
-        });
+        setState(
+          () => _status = 'Transcribing in English/Hindi on this phone…',
+        );
       final result = await _whisper.transcribe(
         model: _model,
         audioPath: audioPath,
@@ -338,10 +318,7 @@ class _AdminCallTranscriptionPanelState
         withSegments: true,
         keepModelLoaded: false,
         onProgress: (percent) {
-          if (mounted)
-            setState(() {
-              _transcriptionProgress = percent;
-            });
+          if (mounted) setState(() => _transcriptionProgress = percent);
         },
       );
       final transcript = result?.transcription.text.trim() ?? '';
@@ -359,10 +336,7 @@ class _AdminCallTranscriptionPanelState
         });
       }
     } catch (error) {
-      if (mounted)
-        setState(() {
-          _status = 'Call is still pending: $error';
-        });
+      if (mounted) setState(() => _status = 'Call is still pending: $error');
     } finally {
       if (temporaryAudioPath != null) {
         try {
@@ -372,10 +346,7 @@ class _AdminCallTranscriptionPanelState
         }
       }
       _processing.remove(callKey);
-      if (mounted)
-        setState(() {
-          _busy = false;
-        });
+      if (mounted) setState(() => _busy = false);
     }
   }
 

@@ -1133,10 +1133,7 @@ class _AdminAttendanceClearPageState extends State<AdminAttendanceClearPage> {
       firstDate: DateTime(2020),
       lastDate: DateTime.now().add(const Duration(days: 30)),
     );
-    if (picked != null)
-      setState(() {
-        _day = picked;
-      });
+    if (picked != null) setState(() => _day = picked);
   }
 
   Future<void> _clear(
@@ -1163,9 +1160,7 @@ class _AdminAttendanceClearPageState extends State<AdminAttendanceClearPage> {
       ),
     );
     if (confirmed != true) return;
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     try {
       final adminUid = FirebaseAuth.instance.currentUser?.uid;
       if (adminUid == null)
@@ -1203,10 +1198,7 @@ class _AdminAttendanceClearPageState extends State<AdminAttendanceClearPage> {
           ),
         );
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -1256,9 +1248,7 @@ class _AdminAttendanceClearPageState extends State<AdminAttendanceClearPage> {
                     ),
                   )
                   .toList(),
-              onChanged: (value) => setState(() {
-                _employeeUid = value;
-              }),
+              onChanged: (value) => setState(() => _employeeUid = value),
             ),
             const SizedBox(height: 8),
             Align(
@@ -2319,9 +2309,8 @@ class _LocationInactivityPageState extends State<LocationInactivityPage> {
                   ),
                   DropdownButton<String>(
                     value: _typeFilter,
-                    onChanged: (value) => setState(() {
-                      _typeFilter = value ?? 'all';
-                    }),
+                    onChanged: (value) =>
+                        setState(() => _typeFilter = value ?? 'all'),
                     items: const [
                       DropdownMenuItem(
                         value: 'all',
@@ -2343,9 +2332,8 @@ class _LocationInactivityPageState extends State<LocationInactivityPage> {
                   ),
                   DropdownButton<String>(
                     value: _filter,
-                    onChanged: (value) => setState(() {
-                      _filter = value ?? 'all';
-                    }),
+                    onChanged: (value) =>
+                        setState(() => _filter = value ?? 'all'),
                     items: const [
                       DropdownMenuItem(
                         value: 'open',
@@ -2376,18 +2364,13 @@ class _LocationInactivityPageState extends State<LocationInactivityPage> {
                         lastDate: DateTime(today.year + 1),
                         initialDateRange: _dateRange,
                       );
-                      if (picked != null)
-                        setState(() {
-                          _dateRange = picked;
-                        });
+                      if (picked != null) setState(() => _dateRange = picked);
                     },
                   ),
                   if (_dateRange != null)
                     IconButton(
                       tooltip: 'Clear date range',
-                      onPressed: () => setState(() {
-                        _dateRange = null;
-                      }),
+                      onPressed: () => setState(() => _dateRange = null),
                       icon: const Icon(Icons.filter_alt_off),
                     ),
                   OutlinedButton.icon(
@@ -3070,9 +3053,7 @@ class _EmployeeHolidayCalendarPageState
                       final selected = _dateKey(_selected) == key;
                       return InkWell(
                         borderRadius: BorderRadius.circular(14),
-                        onTap: () => setState(() {
-                          _selected = date;
-                        }),
+                        onTap: () => setState(() => _selected = date),
                         child: Container(
                           margin: const EdgeInsets.all(2),
                           decoration: BoxDecoration(
@@ -4104,9 +4085,7 @@ class _EmployeeAttendanceHistoryPageState
         (_hasMoreLocations && cursor == null) ||
         (_hasMoreAttempts && attemptCursor == null))
       return;
-    setState(() {
-      _loadingMoreLocations = true;
-    });
+    setState(() => _loadingMoreLocations = true);
     try {
       final page = await _loadDay(
         locationStartAfter: cursor,
@@ -4131,10 +4110,7 @@ class _EmployeeAttendanceHistoryPageState
         );
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _loadingMoreLocations = false;
-        });
+      if (mounted) setState(() => _loadingMoreLocations = false);
     }
   }
 
@@ -4316,9 +4292,7 @@ class _EmployeeAttendanceHistoryPageState
     );
     reasonController.dispose();
     if (reason == null || reason.isEmpty || !mounted) return;
-    setState(() {
-      _savingDefaultDay = true;
-    });
+    setState(() => _savingDefaultDay = true);
 
     final inRef = db
         .collection('attendance')
@@ -4464,10 +4438,7 @@ class _EmployeeAttendanceHistoryPageState
         );
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _savingDefaultDay = false;
-        });
+      if (mounted) setState(() => _savingDefaultDay = false);
     }
   }
 
@@ -4956,9 +4927,9 @@ class _EmployeeAttendanceHistoryPageState
                             child: Text('Punch-out'),
                           ),
                         ],
-                        onChanged: (value) => setState(() {
-                          _locationSourceFilter = value ?? 'all';
-                        }),
+                        onChanged: (value) => setState(
+                          () => _locationSourceFilter = value ?? 'all',
+                        ),
                       ),
                     ),
                     SizedBox(
@@ -4988,9 +4959,9 @@ class _EmployeeAttendanceHistoryPageState
                             child: Text('Synced'),
                           ),
                         ],
-                        onChanged: (value) => setState(() {
-                          _locationStatusFilter = value ?? 'all';
-                        }),
+                        onChanged: (value) => setState(
+                          () => _locationStatusFilter = value ?? 'all',
+                        ),
                       ),
                     ),
                     OutlinedButton.icon(
@@ -5871,10 +5842,7 @@ class _LocationTrackingSettingsTabState
       final db = FirebaseFirestore.instance;
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) {
-        if (mounted)
-          setState(() {
-            _loading = false;
-          });
+        if (mounted) setState(() => _loading = false);
         return;
       }
       final settingsSnapshot = await db
@@ -5902,10 +5870,7 @@ class _LocationTrackingSettingsTabState
     } on FirebaseException {
       // Defaults stay visible with an explicit save error path.
     }
-    if (mounted)
-      setState(() {
-        _loading = false;
-      });
+    if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _save() async {
@@ -5946,9 +5911,7 @@ class _LocationTrackingSettingsTabState
       );
       return;
     }
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     final db = FirebaseFirestore.instance;
     final audit = db.collection('auditLogs').doc();
     try {
@@ -5996,10 +5959,7 @@ class _LocationTrackingSettingsTabState
         );
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -6127,9 +6087,8 @@ class _LocationTrackingSettingsTabState
                       child: Text('Review every 7 years'),
                     ),
                   ],
-                  onChanged: (value) => setState(() {
-                    _reviewDays = value ?? 0;
-                  }),
+                  onChanged: (value) =>
+                      setState(() => _reviewDays = value ?? 0),
                 ),
                 const SizedBox(height: 8),
                 const Text('Automatic deletion is off.'),
@@ -7104,9 +7063,8 @@ class _AdminCallMonitoringPageState extends State<AdminCallMonitoringPage> {
                       ),
                     ),
                   ],
-                  onChanged: (value) => setState(() {
-                    _employeeUid = value ?? '__all__';
-                  }),
+                  onChanged: (value) =>
+                      setState(() => _employeeUid = value ?? '__all__'),
                 ),
                 const SizedBox(height: 8),
                 Wrap(

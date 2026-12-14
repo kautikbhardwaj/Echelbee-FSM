@@ -50,9 +50,7 @@ class _AdminProductCatalogPageState extends State<AdminProductCatalogPage> {
       builder: (_) => _ProductEditor(initial: document?.data() ?? const {}),
     );
     if (values == null) return;
-    setState(() {
-      _busy = true;
-    });
+    setState(() => _busy = true);
     try {
       final db = FirebaseFirestore.instance;
       final ref = document == null
@@ -111,10 +109,7 @@ class _AdminProductCatalogPageState extends State<AdminProductCatalogPage> {
     } catch (error) {
       _message('Could not save the catalog item: $error');
     } finally {
-      if (mounted)
-        setState(() {
-          _busy = false;
-        });
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -266,9 +261,7 @@ class _AdminProductCatalogPageState extends State<AdminProductCatalogPage> {
                     ChoiceChip(
                       label: Text(option),
                       selected: _division == option,
-                      onSelected: (_) => setState(() {
-                        _division = option;
-                      }),
+                      onSelected: (_) => setState(() => _division = option),
                     ),
                 ],
               ),
@@ -518,9 +511,7 @@ class _ProductEditorState extends State<_ProductEditor> {
                 DropdownMenuItem(value: 'MFD', child: Text('MFD')),
                 DropdownMenuItem(value: 'IT', child: Text('IT')),
               ],
-              onChanged: (value) => setState(() {
-                _division = value ?? 'MFD';
-              }),
+              onChanged: (value) => setState(() => _division = value ?? 'MFD'),
             ),
             const SizedBox(height: 8),
             TextFormField(
@@ -586,9 +577,7 @@ class _ProductEditorState extends State<_ProductEditor> {
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               value: _active,
-              onChanged: (value) => setState(() {
-                _active = value;
-              }),
+              onChanged: (value) => setState(() => _active = value),
               title: const Text('Available for new draft quotations'),
             ),
             const Text(
@@ -627,9 +616,7 @@ class _AdminSalesQuotesPageState extends State<AdminSalesQuotesPage> {
       builder: (_) => _QuoteEditor(initial: document?.data() ?? const {}),
     );
     if (values == null) return;
-    setState(() {
-      _busy = true;
-    });
+    setState(() => _busy = true);
     try {
       final db = FirebaseFirestore.instance;
       final ref = document == null
@@ -701,10 +688,7 @@ class _AdminSalesQuotesPageState extends State<AdminSalesQuotesPage> {
     } catch (error) {
       _message('Could not save the draft quotation: $error');
     } finally {
-      if (mounted)
-        setState(() {
-          _busy = false;
-        });
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -1110,10 +1094,7 @@ class _QuoteEditorState extends State<_QuoteEditor> {
       firstDate: DateTime(now.year, now.month, now.day),
       lastDate: DateTime(now.year + 5),
     );
-    if (date != null)
-      setState(() {
-        _validUntil = date;
-      });
+    if (date != null) setState(() => _validUntil = date);
   }
 
   void _addLine() => setState(() => _lines.add(_QuoteLineDraft()));
@@ -1340,9 +1321,8 @@ class _QuoteEditorState extends State<_QuoteEditor> {
                     DropdownMenuItem(value: 'MFD', child: Text('MFD')),
                     DropdownMenuItem(value: 'IT', child: Text('IT')),
                   ],
-                  onChanged: (value) => setState(() {
-                    _division = value ?? 'MFD';
-                  }),
+                  onChanged: (value) =>
+                      setState(() => _division = value ?? 'MFD'),
                 ),
                 const SizedBox(height: 8),
                 for (var index = 0; index < _lines.length; index++)

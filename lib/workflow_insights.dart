@@ -438,9 +438,7 @@ class _MachineInsightsPageState extends State<MachineInsightsPage> {
                       ),
                     )
                     .toList(),
-                onChanged: (v) => setState(() {
-                  _field = v ?? '';
-                }),
+                onChanged: (v) => setState(() => _field = v ?? ''),
               ),
             const SizedBox(height: 20),
             const Text(
@@ -1117,9 +1115,7 @@ class _NotificationDeliveryPageState extends State<NotificationDeliveryPage> {
                         (e) => ChoiceChip(
                           label: Text(e.value),
                           selected: _status == e.key,
-                          onSelected: (_) => setState(() {
-                            _status = e.key;
-                          }),
+                          onSelected: (_) => setState(() => _status = e.key),
                         ),
                       )
                       .toList(),

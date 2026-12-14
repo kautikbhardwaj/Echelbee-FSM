@@ -288,9 +288,7 @@ class _AdminSalesCenterPageState extends State<AdminSalesCenterPage>
     _tabs = TabController(length: _destinations.length, vsync: this);
     _tabs.addListener(() {
       if (_selectedIndex != _tabs.index && mounted) {
-        setState(() {
-          _selectedIndex = _tabs.index;
-        });
+        setState(() => _selectedIndex = _tabs.index);
       }
     });
   }
@@ -913,20 +911,11 @@ class _SalesIntegrationsPageState extends State<_SalesIntegrationsPage> {
           )
           .timeout(const Duration(seconds: 20));
       final payload = _decodeApiReply(response);
-      if (mounted)
-        setState(() {
-          _apiStatus = payload;
-        });
+      if (mounted) setState(() => _apiStatus = payload);
     } catch (error) {
-      if (mounted)
-        setState(() {
-          _apiStatusError = '$error';
-        });
+      if (mounted) setState(() => _apiStatusError = '$error');
     } finally {
-      if (mounted)
-        setState(() {
-          _loadingApiStatus = false;
-        });
+      if (mounted) setState(() => _loadingApiStatus = false);
     }
   }
 
@@ -1008,16 +997,11 @@ class _SalesIntegrationsPageState extends State<_SalesIntegrationsPage> {
         );
     } catch (error) {
       if (mounted) {
-        setState(() {
-          _apiStatusError = '$error';
-        });
+        setState(() => _apiStatusError = '$error');
         _message('Could not save the API.SH key: $error');
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _savingApiKey = false;
-        });
+      if (mounted) setState(() => _savingApiKey = false);
     }
   }
 
@@ -1062,16 +1046,11 @@ class _SalesIntegrationsPageState extends State<_SalesIntegrationsPage> {
       if (mounted) _message('API.SH GeM key removed.');
     } catch (error) {
       if (mounted) {
-        setState(() {
-          _apiStatusError = '$error';
-        });
+        setState(() => _apiStatusError = '$error');
         _message('Could not remove the API.SH key: $error');
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _savingApiKey = false;
-        });
+      if (mounted) setState(() => _savingApiKey = false);
     }
   }
 
@@ -1563,9 +1542,7 @@ class _AdminSalesSummaryState extends State<AdminSalesSummary> {
     );
   }
 
-  void _refresh() => setState(() {
-    _counts = _loadCounts();
-  });
+  void _refresh() => setState(() => _counts = _loadCounts());
 
   @override
   Widget build(BuildContext context) => Card(
@@ -1717,9 +1694,7 @@ class _LeadPipelineState extends State<_LeadPipeline> {
       builder: (_) => _LeadEditor(initial: initial),
     );
     if (values == null) return;
-    setState(() {
-      _busy = true;
-    });
+    setState(() => _busy = true);
     try {
       final db = FirebaseFirestore.instance;
       final ref = document == null
@@ -1755,10 +1730,7 @@ class _LeadPipelineState extends State<_LeadPipeline> {
     } catch (error) {
       _message('Could not save the lead: $error');
     } finally {
-      if (mounted)
-        setState(() {
-          _busy = false;
-        });
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -2060,9 +2032,7 @@ class _LeadPipelineState extends State<_LeadPipeline> {
         ),
       );
       if (approved != true) return;
-      setState(() {
-        _busy = true;
-      });
+      setState(() => _busy = true);
       final db = FirebaseFirestore.instance;
       for (var offset = 0; offset < candidates.length; offset += 200) {
         final batch = db.batch();
@@ -2106,10 +2076,7 @@ class _LeadPipelineState extends State<_LeadPipeline> {
             : '$committedCount leads were saved before the import stopped. The rest were not confirmed: $error',
       );
     } finally {
-      if (mounted)
-        setState(() {
-          _busy = false;
-        });
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -2287,30 +2254,22 @@ class _LeadPipelineState extends State<_LeadPipeline> {
                               ),
                             ),
                           ),
-                          _filterMenu(
-                            'Division',
-                            _division,
-                            const ['All', 'MFD', 'IT'],
-                            (value) => setState(() {
-                              _division = value;
-                            }),
-                          ),
-                          _filterMenu(
-                            'Stage',
-                            _stage,
-                            ['All', ..._leadStages],
-                            (value) => setState(() {
-                              _stage = value;
-                            }),
-                          ),
+                          _filterMenu('Division', _division, const [
+                            'All',
+                            'MFD',
+                            'IT',
+                          ], (value) => setState(() => _division = value)),
+                          _filterMenu('Stage', _stage, [
+                            'All',
+                            ..._leadStages,
+                          ], (value) => setState(() => _stage = value)),
                           _locationDropdown(
                             context: context,
                             label: 'Location',
                             value: _location,
                             options: locations,
-                            onChanged: (value) => setState(() {
-                              _location = value;
-                            }),
+                            onChanged: (value) =>
+                                setState(() => _location = value),
                           ),
                           _locationDropdown(
                             context: context,
@@ -2327,9 +2286,7 @@ class _LeadPipelineState extends State<_LeadPipeline> {
                             label: 'City',
                             value: _city,
                             options: cities,
-                            onChanged: (value) => setState(() {
-                              _city = value;
-                            }),
+                            onChanged: (value) => setState(() => _city = value),
                           ),
                           _rajasthanFocusChip(),
                           _filterMenu(
@@ -2342,9 +2299,7 @@ class _LeadPipelineState extends State<_LeadPipeline> {
                               'Expired',
                               'No deadline',
                             ],
-                            (value) => setState(() {
-                              _deadlineFilter = value;
-                            }),
+                            (value) => setState(() => _deadlineFilter = value),
                           ),
                           PopupMenuButton<String>(
                             tooltip: 'More lead actions',
@@ -2710,9 +2665,7 @@ class _TenderDeskState extends State<_TenderDesk> {
 
   void _setAutoScan(bool enabled) {
     _autoTimer?.cancel();
-    setState(() {
-      _autoScanEnabled = enabled;
-    });
+    setState(() => _autoScanEnabled = enabled);
     if (enabled) {
       unawaited(_scanPublicTenders(automatic: true));
       _autoTimer = Timer.periodic(
@@ -2724,9 +2677,7 @@ class _TenderDeskState extends State<_TenderDesk> {
 
   Future<void> _scanPublicTenders({bool automatic = false}) async {
     if (_busy || !mounted) return;
-    setState(() {
-      _busy = true;
-    });
+    setState(() => _busy = true);
     final db = FirebaseFirestore.instance;
     final runRef = db.collection('crawlRuns').doc();
     try {
@@ -3142,10 +3093,7 @@ class _TenderDeskState extends State<_TenderDesk> {
       } catch (_) {}
       if (mounted && !automatic) _message('Could not scan tenders: $error');
     } finally {
-      if (mounted)
-        setState(() {
-          _busy = false;
-        });
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -3157,9 +3105,7 @@ class _TenderDeskState extends State<_TenderDesk> {
       builder: (_) => _TenderEditor(initial: document?.data() ?? const {}),
     );
     if (values == null) return;
-    setState(() {
-      _busy = true;
-    });
+    setState(() => _busy = true);
     try {
       final db = FirebaseFirestore.instance;
       final ref = document == null
@@ -3192,10 +3138,7 @@ class _TenderDeskState extends State<_TenderDesk> {
     } catch (error) {
       _message('Could not save the tender: $error');
     } finally {
-      if (mounted)
-        setState(() {
-          _busy = false;
-        });
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -3516,9 +3459,8 @@ class _TenderDeskState extends State<_TenderDesk> {
                           label: 'Location',
                           value: _location,
                           options: locations,
-                          onChanged: (value) => setState(() {
-                            _location = value;
-                          }),
+                          onChanged: (value) =>
+                              setState(() => _location = value),
                         ),
                         _locationDropdown(
                           context: context,
@@ -3535,25 +3477,16 @@ class _TenderDeskState extends State<_TenderDesk> {
                           label: 'City',
                           value: _city,
                           options: cities,
-                          onChanged: (value) => setState(() {
-                            _city = value;
-                          }),
+                          onChanged: (value) => setState(() => _city = value),
                         ),
                         _rajasthanFocusChip(),
-                        _filterMenu(
-                          'Deadline',
-                          _deadlineFilter,
-                          const [
-                            'All',
-                            'Next 7 days',
-                            'Next 30 days',
-                            'Expired',
-                            'No deadline',
-                          ],
-                          (value) => setState(() {
-                            _deadlineFilter = value;
-                          }),
-                        ),
+                        _filterMenu('Deadline', _deadlineFilter, const [
+                          'All',
+                          'Next 7 days',
+                          'Next 30 days',
+                          'Expired',
+                          'No deadline',
+                        ], (value) => setState(() => _deadlineFilter = value)),
                         OutlinedButton.icon(
                           onPressed: _manageTenderSources,
                           icon: const Icon(Icons.source_outlined),
@@ -3679,10 +3612,7 @@ class _LeadEditorState extends State<_LeadEditor> {
       firstDate: DateTime(now.year - 1),
       lastDate: DateTime(now.year + 8),
     );
-    if (picked != null)
-      setState(() {
-        _followUp = picked;
-      });
+    if (picked != null) setState(() => _followUp = picked);
   }
 
   String? _validateUrl(String? input, {bool drive = false}) {
@@ -3743,9 +3673,7 @@ class _LeadEditorState extends State<_LeadEditor> {
                 DropdownMenuItem(value: 'MFD', child: Text('MFD')),
                 DropdownMenuItem(value: 'IT', child: Text('IT')),
               ],
-              onChanged: (value) => setState(() {
-                _division = value ?? 'MFD';
-              }),
+              onChanged: (value) => setState(() => _division = value ?? 'MFD'),
             ),
             DropdownButtonFormField<String>(
               value: _stage,
@@ -3756,9 +3684,7 @@ class _LeadEditorState extends State<_LeadEditor> {
                         DropdownMenuItem(value: value, child: Text(value)),
                   )
                   .toList(),
-              onChanged: (value) => setState(() {
-                _stage = value ?? 'New';
-              }),
+              onChanged: (value) => setState(() => _stage = value ?? 'New'),
             ),
             for (final field in _fieldNames.entries)
               Padding(
@@ -3800,17 +3726,13 @@ class _LeadEditorState extends State<_LeadEditor> {
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               value: _emailAllowed,
-              onChanged: (value) => setState(() {
-                _emailAllowed = value;
-              }),
+              onChanged: (value) => setState(() => _emailAllowed = value),
               title: const Text('Email marketing permission recorded'),
             ),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               value: _whatsappAllowed,
-              onChanged: (value) => setState(() {
-                _whatsappAllowed = value;
-              }),
+              onChanged: (value) => setState(() => _whatsappAllowed = value),
               title: const Text('WhatsApp marketing permission recorded'),
             ),
             const Text(
@@ -3891,10 +3813,7 @@ class _TenderEditorState extends State<_TenderEditor> {
       firstDate: DateTime(now.year - 1),
       lastDate: DateTime(now.year + 8),
     );
-    if (picked != null)
-      setState(() {
-        _deadline = picked;
-      });
+    if (picked != null) setState(() => _deadline = picked);
   }
 
   String? _validateLink(String? input, {bool drive = false}) {
@@ -3941,9 +3860,7 @@ class _TenderEditorState extends State<_TenderEditor> {
                 DropdownMenuItem(value: 'MFD', child: Text('MFD')),
                 DropdownMenuItem(value: 'IT', child: Text('IT')),
               ],
-              onChanged: (value) => setState(() {
-                _division = value ?? 'MFD';
-              }),
+              onChanged: (value) => setState(() => _division = value ?? 'MFD'),
             ),
             DropdownButtonFormField<String>(
               value: _status,
@@ -3951,9 +3868,7 @@ class _TenderEditorState extends State<_TenderEditor> {
               items: _tenderStatuses
                   .map((v) => DropdownMenuItem(value: v, child: Text(v)))
                   .toList(),
-              onChanged: (value) => setState(() {
-                _status = value ?? 'New';
-              }),
+              onChanged: (value) => setState(() => _status = value ?? 'New'),
             ),
             for (final field in _fieldNames.entries)
               Padding(
@@ -4407,9 +4322,7 @@ class _LeadSourceManagerDialogState extends State<_LeadSourceManagerDialog> {
   bool _saving = false;
 
   Future<void> _addOfficialSourcePack() async {
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     try {
       final collection = FirebaseFirestore.instance.collection('leadSources');
       final existing = await collection.get();
@@ -4466,10 +4379,7 @@ class _LeadSourceManagerDialogState extends State<_LeadSourceManagerDialog> {
         );
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -4552,9 +4462,7 @@ class _LeadSourceManagerDialogState extends State<_LeadSourceManagerDialog> {
       builder: (_) => const _LeadSourceEditorDialog(),
     );
     if (values == null) return;
-    setState(() {
-      _saving = true;
-    });
+    setState(() => _saving = true);
     try {
       await FirebaseFirestore.instance.collection('leadSources').add({
         ...values,
@@ -4577,10 +4485,7 @@ class _LeadSourceManagerDialogState extends State<_LeadSourceManagerDialog> {
         );
       }
     } finally {
-      if (mounted)
-        setState(() {
-          _saving = false;
-        });
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -4825,10 +4730,7 @@ class _LeadSourceEditorDialogState extends State<_LeadSourceEditorDialog> {
                     DropdownMenuItem(value: 'IT', child: Text('IT solutions')),
                   ],
                   onChanged: (value) {
-                    if (value != null)
-                      setState(() {
-                        _division = value;
-                      });
+                    if (value != null) setState(() => _division = value);
                   },
                 ),
                 const SizedBox(height: 10),
@@ -4868,9 +4770,8 @@ class _LeadSourceEditorDialogState extends State<_LeadSourceEditorDialog> {
                   value: _termsReviewed,
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
-                  onChanged: (value) => setState(() {
-                    _termsReviewed = value ?? false;
-                  }),
+                  onChanged: (value) =>
+                      setState(() => _termsReviewed = value ?? false),
                   title: const Text('I reviewed the terms and robots.txt'),
                   subtitle: const Text(
                     'Confirm this source permits limited collection of public organization information.',

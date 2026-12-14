@@ -96,9 +96,8 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
               ),
             ],
             selected: {_section},
-            onSelectionChanged: (selection) => setState(() {
-              _section = selection.first;
-            }),
+            onSelectionChanged: (selection) =>
+                setState(() => _section = selection.first),
           ),
         ),
       ),
@@ -176,9 +175,8 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
                     ButtonSegment(value: '12 months', label: Text('12 months')),
                   ],
                   selected: {_period},
-                  onSelectionChanged: (value) => setState(() {
-                    _period = value.first;
-                  }),
+                  onSelectionChanged: (value) =>
+                      setState(() => _period = value.first),
                 ),
               ],
             ),
