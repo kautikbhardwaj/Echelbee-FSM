@@ -288,6 +288,10 @@ function createMachineWorkflows(c) {
     const owner = { uid: typeof reporter === 'string' ? reporter : 'system', username, role: 'admin' };
     const serialNumber = work.machineSerialNumber || values.MachineSerialNumber || values.SerialNumber || values.machineSerialNumber || values.serialNumber || values.serial || values['Machine Serial Number'] || '';
     const model = work.machineModel || values.MachineModel || values.Model || values.machineModel || values.model || values['Machine Model'] || '';
+    if(!work.customerId&&(work.customerName||work.organizationName)){
+      work.customerId=await ensureCustomer({customerName:work.customerName||work.organizationName,siteAddress:work.address||work.organizationAddress||'',contactPhone:work.customerPhone||work.phone||'',contactName:work.contactPerson||'',contactEmail:work.customerEmail||''},owner);
+      await event.data.after.ref.set({customerId:work.customerId},{merge:true});
+    }
     if (!serialNumber && !model && !work.machineId) return;
     const marker = digest([event.params.id, work.reportData, work.status, work.assignedEngineerUids || [], serialNumber, model]);
     const prior = await db.doc('machineSourceEvents/' + marker).get(); if (prior.exists) return;

@@ -4,6 +4,46 @@ import 'package:fsm/payroll_payslip.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('finalized ledger payslips never recalculate or prorate the saved amounts twice', () {
+    final rows = buildOptionAPayslipRows({
+      'finalized': true,
+      'username': 'test_employee',
+      'employeeName': 'Synthetic Employee',
+      'employeeId': 'TEST-61',
+      'period': '2026-10',
+      'baseMonthlySalary': 27000,
+      'monthlyGrossEarnings': 27000,
+      'monthlyDeductions': 0,
+      'monthBasisDays': 27,
+      'activeDays': 27,
+      'paidBasisDays': 23,
+      'unpaidLeaveDays': 4,
+      'grossPay': 27000,
+      'deductionPay': 4000,
+      'netPay': 23000,
+      'earningsBreakdown': [
+        {'label': 'Basic', 'amount': 27000},
+      ],
+      'deductionsBreakdown': [
+        {'label': 'Approved unpaid leave', 'amount': 4000},
+      ],
+    });
+    expect(
+      rows.any(
+        (row) => row.contains('USERNAME') && row.contains('test_employee'),
+      ),
+      isTrue,
+    );
+    expect(
+      rows.firstWhere((row) => row.first == 'Gross Earnings'),
+      containsAll(['27000.00', '4000.00']),
+    );
+    expect(
+      rows.firstWhere((row) => row.first == 'NET SALARY PAYABLE').last,
+      'INR 23000.00',
+    );
+  });
+
   group('payroll calculation', () {
     test('full-month employee receives the configured gross amount', () {
       final result = calculatePayrollProration(
