@@ -119,7 +119,9 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
     );
   }
 
-  void _refresh() => setState(() => _data = _load());
+  void _refresh() => setState(() {
+    _data = _load();
+  });
 
   @override
   Widget build(BuildContext context) => FutureBuilder<_AdminDashboardData>(
@@ -882,7 +884,9 @@ class _AdminAttendancePageState extends State<AdminAttendancePage> {
                 children: [
                   _AttendanceChangeRequestsPanel(
                     administratorUid: widget.administratorUid,
-                    onRequestReviewed: () => setState(() => _data = _load()),
+                    onRequestReviewed: () => setState(() {
+                      _data = _load();
+                    }),
                   ),
                   if (snapshot.data!.hasMissingSummary)
                     const _AdminNotice(

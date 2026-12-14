@@ -1900,8 +1900,9 @@ class _EmployeeDeductionsPageState extends State<EmployeeDeductionsPage> {
     _reload();
   }
 
-  void _reload() =>
-      setState(() => _data = callFsmBackend('employeeDeductions', {}));
+  void _reload() => setState(() {
+    _data = callFsmBackend('employeeDeductions', {});
+  });
   Future<void> _downloadStatement(Map<String, dynamic> entry) async {
     try {
       if (!['processed', 'paid'].contains(entry['status']))

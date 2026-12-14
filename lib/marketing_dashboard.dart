@@ -70,7 +70,9 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
     return data;
   }
 
-  void _refresh() => setState(() => _data = _load());
+  void _refresh() => setState(() {
+    _data = _load();
+  });
 
   @override
   Widget build(BuildContext context) => Column(
@@ -956,7 +958,12 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
       _ => 'Google OAuth setup is required on the hosting account',
     };
 
-    Widget metric(String label, Object? value, String? previous, {String suffix = ''}) {
+    Widget metric(
+      String label,
+      Object? value,
+      String? previous, {
+      String suffix = '',
+    }) {
       final oldValue = int.tryParse(previous ?? '');
       final nowValue = int.tryParse(value?.toString() ?? '');
       final change = oldValue == null || nowValue == null
@@ -969,9 +976,8 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
         child: ListTile(
           title: Text(
             '${value ?? '—'}$suffix',
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
+            style: Theme.of(context).textTheme.titleLarge
+                ?.copyWith(fontWeight: FontWeight.w800),
           ),
           subtitle: Text('$label$change'),
         ),
@@ -997,37 +1003,79 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
                 return Wrap(
                   spacing: gap,
                   runSpacing: gap,
-                  children: [
-                    ('Active users', gaCurrent['activeUsers'], gaPrevious['activeUsers']),
-                    ('Sessions', gaCurrent['sessions'], gaPrevious['sessions']),
-                    ('Page views', gaCurrent['pageViews'], gaPrevious['pageViews']),
-                  ].map((item) => SizedBox(
-                    width: width,
-                    child: metric(item.$1, item.$2, item.$3?.toString()),
-                  )).toList(),
+                  children:
+                      [
+                            (
+                              'Active users',
+                              gaCurrent['activeUsers'],
+                              gaPrevious['activeUsers'],
+                            ),
+                            (
+                              'Sessions',
+                              gaCurrent['sessions'],
+                              gaPrevious['sessions'],
+                            ),
+                            (
+                              'Page views',
+                              gaCurrent['pageViews'],
+                              gaPrevious['pageViews'],
+                            ),
+                          ]
+                          .map(
+                            (item) => SizedBox(
+                              width: width,
+                              child: metric(
+                                item.$1,
+                                item.$2,
+                                item.$3?.toString(),
+                              ),
+                            ),
+                          )
+                          .toList(),
                 );
               },
             ),
             const SizedBox(height: 10),
-            Text('Search Console · ${search['currentRange'] ?? 'latest complete 28 days'}'),
+            Text(
+              'Search Console · ${search['currentRange'] ?? 'latest complete 28 days'}',
+            ),
             const SizedBox(height: 6),
             LayoutBuilder(
               builder: (context, box) {
                 final columns = box.maxWidth >= 900 ? 4 : 2;
                 const gap = 8.0;
                 final width = (box.maxWidth - gap * (columns - 1)) / columns;
-                final ctr = ((double.tryParse(scCurrent['ctr']?.toString() ?? '') ?? 0) * 100).toStringAsFixed(2);
-                final position = (double.tryParse(scCurrent['averagePosition']?.toString() ?? '') ?? 0).toStringAsFixed(1);
+                final ctr =
+                    ((double.tryParse(scCurrent['ctr']?.toString() ?? '') ??
+                                0) *
+                            100)
+                        .toStringAsFixed(2);
+                final position =
+                    (double.tryParse(
+                              scCurrent['averagePosition']?.toString() ?? '',
+                            ) ??
+                            0)
+                        .toStringAsFixed(1);
                 final items = <Widget>[
-                  metric('Search clicks', scCurrent['clicks'], scPrevious['clicks']?.toString()),
-                  metric('Impressions', scCurrent['impressions'], scPrevious['impressions']?.toString()),
+                  metric(
+                    'Search clicks',
+                    scCurrent['clicks'],
+                    scPrevious['clicks']?.toString(),
+                  ),
+                  metric(
+                    'Impressions',
+                    scCurrent['impressions'],
+                    scPrevious['impressions']?.toString(),
+                  ),
                   metric('Average CTR', ctr, null, suffix: '%'),
                   metric('Average position', position, null),
                 ];
                 return Wrap(
                   spacing: gap,
                   runSpacing: gap,
-                  children: items.map((item) => SizedBox(width: width, child: item)).toList(),
+                  children: items
+                      .map((item) => SizedBox(width: width, child: item))
+                      .toList(),
                 );
               },
             ),
@@ -1035,7 +1083,8 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
             const SizedBox(height: 6),
             Text(google['error'].toString()),
           ],
-          if (!connected && google['configured'] == true || status == 'reconnect_required') ...[
+          if (!connected && google['configured'] == true ||
+              status == 'reconnect_required') ...[
             const SizedBox(height: 10),
             Align(
               alignment: Alignment.centerRight,
@@ -1066,9 +1115,9 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
       if (token == null || token.isEmpty) {
         throw StateError('The Admin session could not be verified.');
       }
-      final endpoint = Uri.base.resolve('../admin_api.php').replace(
-        queryParameters: {'action': 'google-connect'},
-      );
+      final endpoint = Uri.base
+          .resolve('../admin_api.php')
+          .replace(queryParameters: {'action': 'google-connect'});
       final response = await http
           .post(
             endpoint,
@@ -1081,13 +1130,19 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
           )
           .timeout(const Duration(seconds: 20));
       final decoded = jsonDecode(response.body);
-      if (decoded is! Map) throw StateError('Google connection setup returned unreadable data.');
+      if (decoded is! Map)
+        throw StateError('Google connection setup returned unreadable data.');
       final result = Map<String, dynamic>.from(decoded);
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw StateError((result['error'] ?? 'Google reporting setup is incomplete.').toString());
+        throw StateError(
+          (result['error'] ?? 'Google reporting setup is incomplete.')
+              .toString(),
+        );
       }
       final uri = Uri.tryParse((result['authorizationUrl'] ?? '').toString());
-      if (uri == null || uri.scheme != 'https' || uri.host != 'accounts.google.com') {
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host != 'accounts.google.com') {
         throw StateError('Google authorization link was not valid.');
       }
       if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
@@ -1096,7 +1151,9 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.toString().replaceFirst('Bad state: ', ''))),
+          SnackBar(
+            content: Text(error.toString().replaceFirst('Bad state: ', '')),
+          ),
         );
       }
     }
@@ -1119,8 +1176,12 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
         final width = (box.maxWidth - gap * (columns - 1)) / columns;
         final status = (google['status'] ?? 'not_configured').toString();
         final liveStatus = google['connected'] == true
-            ? (status == 'connected' ? 'Connected · read-only' : 'Connected · report issue')
-            : (google['configured'] == true ? 'Ready to connect' : 'Setup pending');
+            ? (status == 'connected'
+                  ? 'Connected · read-only'
+                  : 'Connected · report issue')
+            : (google['configured'] == true
+                  ? 'Ready to connect'
+                  : 'Setup pending');
         final items = <(String, String, String, IconData, String?)>[
           (
             'Google Analytics 4',

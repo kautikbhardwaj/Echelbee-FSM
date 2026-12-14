@@ -1039,7 +1039,10 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
             ? result.$2
             : 'Administrator approved salary adjustment',
       });
-      if (mounted) setState(() => _data = _load());
+      if (mounted)
+        setState(() {
+          _data = _load();
+        });
     } on FirebaseException catch (error) {
       _message(firestoreActionError(error, 'Saving the adjustment'));
     } on StateError catch (error) {
@@ -1094,7 +1097,9 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
         }
       }
       if (mounted) {
-        setState(() => _data = _load());
+        setState(() {
+          _data = _load();
+        });
         await showDialog<void>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -1149,7 +1154,10 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
         'paidAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
-      if (mounted) setState(() => _data = _load());
+      if (mounted)
+        setState(() {
+          _data = _load();
+        });
     } on FirebaseException catch (error) {
       _message(firestoreActionError(error, 'Saving the payment status'));
     }
@@ -1173,7 +1181,10 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
       'exitAccessUntil': employeeExitAccessBoundary(picked),
       'updatedAt': FieldValue.serverTimestamp(),
     });
-    if (mounted) setState(() => _data = _load());
+    if (mounted)
+      setState(() {
+        _data = _load();
+      });
   }
 
   void _message(String text) {
@@ -1220,7 +1231,9 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
                   : row.netPay),
         );
         return RefreshIndicator(
-          onRefresh: () async => setState(() => _data = _load()),
+          onRefresh: () async => setState(() {
+            _data = _load();
+          }),
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
             children: [

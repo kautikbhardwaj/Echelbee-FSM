@@ -29,7 +29,10 @@ class _WebsiteVisitDashboardState extends State<WebsiteVisitDashboard> {
     super.initState();
     _data = _load();
     _refreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() => _data = _load());
+      if (mounted)
+        setState(() {
+          _data = _load();
+        });
     });
   }
 
@@ -93,7 +96,9 @@ class _WebsiteVisitDashboardState extends State<WebsiteVisitDashboard> {
 
   Future<void> _refresh() async {
     final request = _load();
-    setState(() => _data = request);
+    setState(() {
+      _data = request;
+    });
     await request;
   }
 
