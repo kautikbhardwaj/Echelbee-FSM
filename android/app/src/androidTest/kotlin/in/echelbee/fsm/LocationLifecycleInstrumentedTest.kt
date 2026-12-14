@@ -83,7 +83,12 @@ class LocationLifecycleInstrumentedTest {
             until("Successful GPS recovery did not reset the failure counter",60){settings.getLong("last_location_synced_at_$uid",0)>firstSync&&count(read("locationFailureStates/${uid}_location_not_updated"),"count")==0}
             write("attendance/${uid}_${day}_out",mapOf("userId" to uid,"workDate" to day,"eventType" to "checkOut","eventAt" to Date(),"createdAt" to Date(),"authSessionId" to session))
             until("Tracking notification remained after checkout"){notifications.activeNotifications.none{it.id==4207}}
-            val stopped=settings.getLong("last_location_synced_at_$uid",0);Thread.sleep(3500);assertEquals("No new location may sync after checkout",stopped,settings.getLong("last_location_synced_at_$uid",0))
+            // An already captured encrypted queue item may finish uploading
+            // after checkout. Capture time, not upload acknowledgement time,
+            // determines whether tracking continued beyond the shift.
+            val stopped=settings.getLong("last_location_at_$uid",0);Thread.sleep(3500)
+            assertEquals("No new location may be captured after checkout",stopped,settings.getLong("last_location_at_$uid",0))
+            assertTrue("Tracking notice returned after checkout",notifications.activeNotifications.none{it.id==4207})
         }finally{shell("cmd location set-location-enabled true");context.stopService(Intent(context,EmployeeLocationService::class.java));instrumentation.uiAutomation.dropShellPermissionIdentity();auth.signOut()}
     }
 }

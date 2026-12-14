@@ -22,6 +22,7 @@ Future<Map<String, dynamic>> callFsmBackend(
     'attendanceDashboard',
     'reviewAttendanceViolation',
     'approveAttendanceMonth',
+    'bulkApproveAttendanceMonths',
     'reopenAttendanceMonth',
     'decidePayrollDeduction',
     'finalizeApprovedPayroll',

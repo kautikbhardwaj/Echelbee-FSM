@@ -256,6 +256,15 @@ function createAttendanceWorkflows(c) {
     });
     return { reopened: true };
   };
+  actions.bulkApproveAttendanceMonths = async ({auth,data}) => {
+    await actor(auth,{administrator:true});monthDays(data.period);
+    if(!Array.isArray(data.employees)||!data.employees.length||data.employees.length>50||new Set(data.employees.map(r=>r.userId)).size!==data.employees.length)fail('invalid-argument','Select between one and 50 distinct reviewed employee months.');
+    const why=reason(data.reason),results=[];
+    // Each employee retains the same independent transaction, stale-input
+    // check and mandatory-review gate as an individual approval.
+    for(const row of data.employees){try{await actions.approveAttendanceMonth({auth,data:{userId:row.userId,period:data.period,inputHash:row.inputHash,reason:why}});results.push({userId:row.userId,approved:true});}catch(error){results.push({userId:row.userId,approved:false,code:error.code,message:error.message});}}
+    return {results};
+  };
   actions.decidePayrollDeduction = async ({ auth, data }) => {
     const { who, employee } = await target(auth, data.userId); monthDays(data.period);
     if (!['approve_lop', 'reject', 'waive', 'carry_forward', 'future_leave', 'approve_credit', 'approve_debit'].includes(data.decision)) fail('invalid-argument', 'Choose an authorized adjustment decision.');
