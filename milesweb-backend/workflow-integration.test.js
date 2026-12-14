@@ -78,3 +78,14 @@ test('machine merge rejects cross-brand histories and repeated merges do not dup
  await machine.actions.machineMerge({auth:auth(admin),data:input});const first=(await db.collection('machines/'+ricoh.machineId+'/timeline').get()).size;
  await machine.actions.machineMerge({auth:auth(admin),data:input});assert.equal((await db.collection('machines/'+ricoh.machineId+'/timeline').get()).size,first);
 });
+
+test('carry-forward groups span months once and a waiver reverses the linked leave ledger',async()=>{
+ const uid=prefix+'_carry';await db.doc('users/'+uid).set({username:'synthetic_carry',fullName:'Synthetic Carry',role:'employee',accountStatus:'active',dateOfJoining:'2026-01-01'});await db.doc('appSettings/organization').set({countingMode:'carry_forward'},{merge:true});
+ for(const day of ['2026-09-28','2026-09-29','2026-10-01'])for(const[type,time]of [['checkIn','09:40:00'],['checkOut','17:45:00']])await db.doc(`attendance/${uid}_${day}_${type==='checkIn'?'in':'out'}`).set({userId:uid,workDate:day,eventType:type,eventAt:Timestamp.fromDate(new Date(day+'T'+time+'+05:30'))});
+ const month=await attendance.monthly(uid,'2026-10');assert.equal(month.lateCarryForwardCount,2);assert.equal(month.proposedLeaveDays,1);await attendance.reconcileLateProposals({uid,username:'synthetic_carry',fullName:'Synthetic Carry'},month);
+ const requests=await c.getByUser('lateArrivalPenaltyRequests',uid);assert.equal(requests.length,1);assert.equal(requests[0].lateDates.length,3);
+ await attendance.actions.reviewLateDeduction({auth:auth(admin),data:{id:requests[0].id,decision:'approved',reason:'Synthetic policy approval'}});
+ await attendance.reconcileLateProposals({uid,username:'synthetic_carry'},await attendance.monthly(uid,'2026-10'));assert.equal((await c.getByUser('lateArrivalPenaltyRequests',uid)).length,1);
+ await attendance.actions.reviewAttendanceViolation({auth:auth(admin),data:{userId:uid,date:'2026-09-28',decision:'waive',reason:'Approved prior-month exemption'}});
+ assert.equal((await c.getByUser('latePenaltyReversals',uid)).length,1);assert.equal((await attendance.monthly(uid,'2026-10')).approvedLeaveDeductionDays,0);
+});

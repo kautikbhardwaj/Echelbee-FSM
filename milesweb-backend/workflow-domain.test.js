@@ -68,3 +68,8 @@ test('OCR geometry links separated serial labels and counters without taking val
  const lines=[{text:'Serial No.:',bounds:{left:10,top:100,width:110,height:20,slope:0}},{text:'TEST-61-001',bounds:{left:250,top:100,width:120,height:20}},{text:'Printer:Color',bounds:{left:10,top:200,width:110,height:20,slope:0}},{text:'1234',bounds:{left:250,top:200,width:70,height:20}},{text:'Fax',bounds:{left:10,top:500,width:30,height:20}}];
  const result=d.parseCounterText(lines.map(l=>l.text).join('\n'),{lines});assert.equal(result.serialNumber,'TEST-61-001');assert.equal(result.counters.printerColor,1234);assert.equal(result.counters.fax,undefined);
 });
+
+test('all configured grace boundaries are inclusive to the second and departure uses its own grace',()=>{
+ const clock=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+ for(const grace of [0,5,15,30]){const policy={lateArrivalGraceMinutes:grace,earlyDepartureGraceMinutes:grace,independentDepartureGrace:true};const boundary=d.classifyPunches('2026-10-05',punch('2026-10-05',clock(570+grace)+':00'),punch('2026-10-05',clock(1065-grace)+':00'),policy);assert.equal(boundary.late,false);assert.equal(boundary.early,false);const beyond=d.classifyPunches('2026-10-05',punch('2026-10-05',clock(570+grace)+':01'),punch('2026-10-05',clock(1064-grace)+':59'),policy);assert.equal(beyond.late,true);assert.equal(beyond.early,true);}
+});

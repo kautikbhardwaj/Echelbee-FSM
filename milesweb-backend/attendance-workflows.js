@@ -193,14 +193,16 @@ function createAttendanceWorkflows(c) {
     const allowed = ['approve_violation', 'reject_violation', 'waive', 'regularize', 'approve_present', 'approve_half_day', 'approve_lop', 'request_clarification'];
     if (!allowed.includes(data.decision) || !/^\d{4}-\d{2}-\d{2}$/.test(data.date || '')) fail('invalid-argument', 'Choose an attendance date and decision.');
     const why = reason(data.reason), period = data.date.slice(0, 7), key = employee.uid + '_' + period;
-    const affectedLedgers = ['waive', 'reject_violation', 'regularize', 'approve_present'].includes(data.decision) ? (await getByUser('lateArrivalPenaltyLedger', employee.uid)).filter(p => p.period === period && p.lateDates?.includes(data.date)) : [];
+    const affectedLedgers = ['waive', 'reject_violation', 'regularize', 'approve_present'].includes(data.decision) ? (await getByUser('lateArrivalPenaltyLedger', employee.uid)).filter(p => p.lateDates?.includes(data.date)) : [];
     await db.runTransaction(async tx => {
       const [month, payroll, prior] = await tx.getAll(db.doc('monthlyAttendance/' + key), db.doc('payrollEntries/' + key), db.doc('attendanceViolationReviews/' + employee.uid + '_' + data.date));
       const reverseDocs = affectedLedgers.length ? await tx.getAll(...affectedLedgers.map(p => db.doc('latePenaltyReversals/' + p.id))) : [];
+      const affectedPeriods=[...new Set(affectedLedgers.map(p=>p.period))];const dependentMonths=affectedPeriods.length?await tx.getAll(...affectedPeriods.flatMap(p=>[db.doc('monthlyAttendance/'+employee.uid+'_'+p),db.doc('payrollEntries/'+employee.uid+'_'+p)])):[];
+      if(dependentMonths.some(m=>m.get('locked')||['processed','paid'].includes(m.get('status'))))fail('failed-precondition','This date belongs to a deduction in locked attendance or finalized payroll. Reopen the affected month or record a future correction.');
       if (month.get('locked') || ['processed', 'paid'].includes(payroll.get('status'))) fail('failed-precondition', 'Reopen approved attendance first. Finalized payroll requires a separate adjustment.');
       const row = { userId: employee.uid, username: employee.username, date: data.date, period, decision: data.decision, reason: why, reviewedByUsername: who.username, reviewedByUid: who.uid, reviewedAt: stamp() };
       tx.set(prior.ref, row);
-      for (const [index, ledger] of affectedLedgers.entries()) if (!reverseDocs[index].exists) tx.create(reverseDocs[index].ref, { userId: employee.uid, username: employee.username, ledgerId: ledger.id, period, reason: why, attendanceDate: data.date, reversedByUsername: who.username, createdAt: stamp() });
+      for (const [index, ledger] of affectedLedgers.entries()) if (!reverseDocs[index].exists) tx.create(reverseDocs[index].ref, { userId: employee.uid, username: employee.username, ledgerId: ledger.id, period:ledger.period, reason: why, attendanceDate: data.date, reversedByUsername: who.username, createdAt: stamp() });
       audit(tx, who, 'attendance_violation_reviewed', prior.ref.path, prior.data() || null, { decision: data.decision, employeeUsername: employee.username }, why, period);
     });
     await notification({ recipientUid: employee.uid, employee, category: 'attendance_review', title: 'Attendance decision recorded', message: `${data.date}: ${data.decision.replaceAll('_', ' ')}. ${why}`, eventId: digest(data), action: { kind: 'attendance', period } });
