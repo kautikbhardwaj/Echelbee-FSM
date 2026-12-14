@@ -166,8 +166,12 @@ function parseCounterText(raw, { confidence = null, lines = [], templates = [] }
     if (numeric && number(numeric) !== null) return number(numeric);
     const bounds = lines.find(line => text(line.text) === row)?.bounds;
     if (bounds) {
-      const candidate = lines.filter(line => number(text(line.text)) !== null && line.bounds && Math.abs(line.bounds.top - bounds.top) < Math.max(bounds.height || 0, 20) && line.bounds.left > bounds.left).sort((a, b) => Math.abs(a.bounds.top-bounds.top)-Math.abs(b.bounds.top-bounds.top)||a.bounds.left - b.bounds.left)[0];
-      if (candidate) return number(candidate.text);
+      const alignment = line => Math.abs((line.bounds.top+(line.bounds.height||0)/2)-(bounds.top+(bounds.height||0)/2+(bounds.slope||0)*(line.bounds.left+(line.bounds.width||0)/2-bounds.left-(bounds.width||0)/2)));
+      const candidate = lines.filter(line => number(text(line.text)) !== null && line.bounds && line.bounds.left>bounds.left && alignment(line)<Math.max(bounds.height||0,line.bounds.height||0,20)).sort((a,b)=>alignment(a)-alignment(b)||a.bounds.left-b.bounds.left)[0];
+      if(candidate)return number(candidate.text);
+      const next=lines.find(line=>text(line.text)===rows[index+1]);
+      if(next?.bounds&&number(text(next.text))!==null&&next.bounds.top>=bounds.top&&next.bounds.top-bounds.top<Math.max(bounds.height||20,20)*2.5&&Math.abs(next.bounds.left-bounds.left)<Math.max(bounds.width||0,80))return number(next.text);
+      return null;
     }
     return rows[index + 1] ? number(rows[index + 1]) : null;
   }

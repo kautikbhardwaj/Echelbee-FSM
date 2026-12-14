@@ -1,6 +1,5 @@
 package `in`.echelbee.fsm
 
-import android.graphics.BitmapFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.gms.tasks.Tasks
@@ -27,12 +26,12 @@ class CounterOcrInstrumentedTest {
         try {
             for(name in names){
                 val bytes=instrumentation.context.assets.open("qa-private/$name").use { it.readBytes() }
-                val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+                val bitmap=CounterImageDecoder.decode(bytes)
                 assertNotNull(bitmap)
                 val result=Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap,0)),90,TimeUnit.SECONDS)
                 assertTrue("An uploaded counter photograph must yield readable text",result.text.isNotBlank())
                 val lines=JSONArray()
-                for(block in result.textBlocks)for(line in block.lines){val box=line.boundingBox;lines.put(JSONObject().put("text",line.text).put("bounds",JSONObject().put("left",box?.left?:0).put("top",box?.top?:0).put("width",box?.width()?:0).put("height",box?.height()?:0)))}
+                for(block in result.textBlocks)for(line in block.lines){val box=line.boundingBox;lines.put(JSONObject().put("text",line.text).put("bounds",JSONObject().put("left",box?.left?:0).put("top",box?.top?:0).put("width",box?.width()?:0).put("height",box?.height()?:0).put("slope",line.cornerPoints?.let { pts -> if(pts.size>1&&pts[1].x!=pts[0].x)(pts[1].y-pts[0].y).toDouble()/(pts[1].x-pts[0].x) else 0.0 }?:0.0)))}
                 results.put(JSONObject().put("fixture",name).put("text",result.text).put("lines",lines))
                 bitmap.recycle()
             }

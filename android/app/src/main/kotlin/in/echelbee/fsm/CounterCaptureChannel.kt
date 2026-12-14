@@ -3,7 +3,6 @@ package `in`.echelbee.fsm
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.os.Build
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.messaging.FirebaseMessaging
@@ -34,14 +33,14 @@ class CounterCaptureChannel(private val context: Context, messenger: BinaryMesse
                     val bytes = call.argument<ByteArray>("bytes")
                     if (bytes == null || bytes.size > 12 * 1024 * 1024) result.error("invalid_image", "Use a photo smaller than 12 MB.", null)
                     else {
-                        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        val bitmap = CounterImageDecoder.decode(bytes)
                         if (bitmap == null) result.error("invalid_image", "This image could not be read.", null)
                         else {
                             val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                             recognizer.process(InputImage.fromBitmap(bitmap, 0)).addOnSuccessListener { text ->
                                 result.success(mapOf("text" to text.text, "confidence" to null, "lines" to text.textBlocks.flatMap { block -> block.lines.map { line ->
                                     val box = line.boundingBox
-                                    mapOf("text" to line.text, "bounds" to mapOf("left" to (box?.left ?: 0), "top" to (box?.top ?: 0), "width" to (box?.width() ?: 0), "height" to (box?.height() ?: 0)))
+                                    mapOf("text" to line.text, "bounds" to mapOf("left" to (box?.left ?: 0), "top" to (box?.top ?: 0), "width" to (box?.width() ?: 0), "height" to (box?.height() ?: 0), "slope" to (line.cornerPoints?.let { pts -> if(pts.size>1 && pts[1].x!=pts[0].x) (pts[1].y-pts[0].y).toDouble()/(pts[1].x-pts[0].x) else 0.0 } ?: 0.0)))
                                 } }))
                                 recognizer.close(); bitmap.recycle()
                             }.addOnFailureListener { result.error("ocr_failed", "The photo could not be read. Enter the reading manually.", null); recognizer.close(); bitmap.recycle() }
