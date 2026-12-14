@@ -147,3 +147,20 @@ test('machine bulk import preserves missing identities, raw fields and retries w
  const record=await machine.actions.machineDetails({auth:auth(admin),data:{machineId:first.results[0].machineId}});assert.equal(record.machine.serviceMode,'amc');assert.equal(record.imports[0].originalInput.importOriginalColumns['Unknown printed field'],'Preserve this');
  await assert.rejects(machine.actions.machineBulkImport({auth:auth(a),data}),/Administrator/);
 });
+
+
+test('overlapping approved leave remains visible for review and blocks month approval',async()=>{
+ const uid=prefix+'_overlap';await db.doc('users/'+uid).set({username:'synthetic_overlap',fullName:'Synthetic Overlap',role:'employee',accountStatus:'active',dateOfJoining:'2026-10-31'});
+ for(const type of ['Casual Leave','Unpaid Leave'])await db.collection('leaveRequests').add({userId:uid,startDate:'2026-10-31',endDate:'2026-10-31',leaveType:type,status:'approved'});
+ const month=await attendance.monthly(uid,'2026-10');assert.ok(month.days.at(-1).leaveConflict);assert.equal(month.pendingMandatoryReviews,1);
+ await assert.rejects(attendance.actions.approveAttendanceMonth({auth:auth(admin),data:{userId:uid,period:'2026-10',inputHash:month.inputHash}}),/discrepancies/);
+});
+
+test('counter verification completes its queue item and cannot be bypassed by queue status editing',async()=>{
+ const created=await machine.actions.machineUpsert({auth:auth(admin),data:{machine:{brand:'RICOH',model:'IM C3010',serialNumber:prefix+'-QUEUE',customerName:'Synthetic Queue Customer',confirmVerifiedChange:true,reason:'Synthetic verified master'}}});
+ const reading=await machine.actions.counterSubmit({auth:auth(admin),data:{idempotencyKey:'queue-reading',machine:{id:created.machineId},counters:{total:123},originalText:'RICOH Total 123'}});
+ const ref=db.doc('machineReviewQueue/counter_'+reading.submissionId);assert.equal((await ref.get()).get('status'),'pending');
+ await assert.rejects(machine.actions.reviewMachineConflict({auth:auth(admin),data:{id:ref.id,status:'completed',reason:'Attempt to bypass verification'}}),/verify or reject/);
+ await machine.actions.counterReview({auth:auth(admin),data:{machineId:created.machineId,counterId:reading.submissionId,decision:'verified',reason:'Synthetic reading checked',acknowledgeAnomalies:true}});
+ assert.equal((await ref.get()).get('status'),'completed');assert.equal((await db.doc('machines/'+created.machineId).get()).get('needsReview'),false);
+});
