@@ -7,13 +7,16 @@ function createWorkflowContext({ db, authApi, config = {} }) {
   const fail = (code, message) => { throw new ApiError(code, message); };
   const id = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,180}$/.test(value) ? value : fail('invalid-argument', 'Invalid record reference.');
   const reason = value => domain.text(value).length >= 3 && domain.text(value).length <= 2000 ? domain.text(value) : fail('invalid-argument', 'Enter an explanation of at least three characters.');
-  async function actor(auth, { administrator = false } = {}) {
+  async function actor(auth, { administrator = false, allowExitGrace = false } = {}) {
     if (!auth?.uid) fail('unauthenticated', 'Sign in again.');
     const row = await db.doc('users/' + auth.uid).get();
     const data = row.data() || {};
     if (data.accountStatus !== 'active' || data.isDeleted) fail('permission-denied', 'This account is unavailable.');
+    if (!['admin','employee'].includes(data.role)) fail('permission-denied', 'This account does not have FSM access.');
     if (administrator && data.role !== 'admin') fail('permission-denied', 'Administrator access is required.');
     if (data.role === 'employee') {
+      const exit = domain.millis(data.exitDateAt), deadline = Math.min(domain.millis(data.exitAccessUntil) || 0, exit + 4 * 86400000);
+      if (Number.isFinite(exit) && Date.now() >= exit && (!allowExitGrace || Date.now() >= deadline)) fail('permission-denied', 'Employee access has ended.');
       const isWeb = !!auth.token?.fsmWebSession;
       const session = await db.doc((isWeb ? 'employeeWebSessions/' : 'activeEmployeeSessions/') + auth.uid).get();
       if (session.get('status') !== 'active' || session.get('sessionId') !== (isWeb ? auth.token.fsmWebSession : auth.token?.fsmSession) || (isWeb && data.webAccessEnabled !== true)) fail('permission-denied', 'The device session is no longer active.');

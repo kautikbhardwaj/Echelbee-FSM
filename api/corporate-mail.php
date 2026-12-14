@@ -2,6 +2,7 @@
 declare(strict_types=1);
 function fsm_mail_escape($value): string { return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function fsm_mail_ist($value): string {
+    if (!is_string($value) || trim($value) === '') return 'Time unavailable';
     try { return (new DateTimeImmutable((string)$value))->setTimezone(new DateTimeZone('Asia/Kolkata'))->format('d M Y, h:i:s A') . ' IST'; }
     catch (Throwable $error) { return 'Time unavailable'; }
 }

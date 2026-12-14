@@ -243,7 +243,7 @@ function createAttendanceWorkflows(c) {
     return { finalized: true, payroll: wire((await payRef.get()).data()) };
   };
   actions.employeeDeductions = async ({ auth, data }) => {
-    const who = await actor(auth); const uid = data.userId || who.uid; c.own(who, uid);
+    const who = await actor(auth, { allowExitGrace: true }); const uid = data.userId || who.uid; c.own(who, uid);
     const entries = (await getByUser('payrollEntries', uid)).filter(p => ['processed', 'paid'].includes(p.status));
     return wire({ entries: entries.sort((a, b) => b.period.localeCompare(a.period)) });
   };
