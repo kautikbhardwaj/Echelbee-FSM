@@ -14,4 +14,26 @@ void main() {
   test('machine CSV rejects incomplete quoted cells rather than merging customer records', () {
     expect(() => readMachineCsv('A,B\n"unfinished'), throwsFormatException);
   });
+  test(
+    'customer documents link distinct machine rows to the same organization',
+    () {
+      final first = machineFromCustomerImport('synthetic_customer', {
+        'name': 'Synthetic Organization',
+        'customFields': {'Machine Model': 'Model A', 'Serial Number': '00001'},
+      });
+      final second = machineFromCustomerImport('synthetic_customer', {
+        'name': 'Synthetic Organization',
+        'customFields': {'Machine Model': 'Model B', 'Serial Number': '00002'},
+      });
+      expect(first!['customerId'], second!['customerId']);
+      expect(first['serialNumber'], '00001');
+      expect(second['serialNumber'], '00002');
+      expect(
+        machineFromCustomerImport('synthetic_customer', {
+          'name': 'Synthetic Organization',
+        }),
+        isNull,
+      );
+    },
+  );
 }

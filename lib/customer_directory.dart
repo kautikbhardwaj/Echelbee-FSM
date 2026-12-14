@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:excel/excel.dart';
 import 'package:file_picker/file_picker.dart';
@@ -10,6 +11,8 @@ import 'package:xml/xml.dart';
 
 import 'customer_pdf_reader.dart' as customer_pdf_reader;
 import 'trash_center.dart';
+import 'machine_import.dart';
+import 'fsm_backend.dart';
 
 /// Creates or updates the canonical customer record and returns its document ID.
 /// Imported records and work orders use the same stable customer key.
@@ -426,7 +429,7 @@ class _AdminCustomerDirectoryPageState
         phone: record['phone']!,
         address: record['siteAddress']!,
       );
-      if (seen.add(key)) records.add(record);
+      if (seen.add('$key|${record['_customFields']}')) records.add(record);
     }
     return records;
   }
@@ -435,6 +438,10 @@ class _AdminCustomerDirectoryPageState
     final value = raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
     const aliases = <String, List<String>>{
       'name': [
+        'organizationname',
+        'organisationname',
+        'organization',
+        'organisation',
         'customername',
         'customer',
         'companyname',
@@ -497,6 +504,10 @@ class _AdminCustomerDirectoryPageState
     try {
       final db = FirebaseFirestore.instance;
       final existingCustomers = (await db.collection('customers').get()).docs;
+      final machineBatchId = sha256
+          .convert(utf8.encode(jsonEncode(_preview)))
+          .toString();
+      final machineFailures = <String>[];
       var imported = 0;
       var skippedDeleted = 0;
       for (var start = 0; start < _preview.length; start += 400) {
@@ -606,6 +617,22 @@ class _AdminCustomerDirectoryPageState
         }
         if (prepared.isNotEmpty) {
           await batch.commit();
+          final machineRows = prepared
+              .map((entry) => machineFromCustomerImport(entry.$1, entry.$2))
+              .whereType<Map<String, dynamic>>()
+              .toList();
+          for (var offset = 0; offset < machineRows.length; offset += 50) {
+            final result = await callFsmBackend('machineBulkImport', {
+              'batchId': machineBatchId,
+              'offset': start + offset,
+              'rows': machineRows.skip(offset).take(50).toList(),
+            });
+            for (final value in result['results'] as List? ?? []) {
+              final row = value as Map;
+              if (row['saved'] != true)
+                machineFailures.add('Row ${row['row']}: ${row['message']}');
+            }
+          }
           imported += prepared.length;
         }
         if (mounted) setState(() => _imported = imported);
@@ -614,7 +641,7 @@ class _AdminCustomerDirectoryPageState
         setState(() {
           _preview = const [];
           _parseMessage = skippedDeleted == 0
-              ? 'Imported $imported customer records.'
+              ? 'Imported $imported customer records. ${machineFailures.isEmpty ? 'Available machine details were linked to the machine register.' : machineFailures.join(' ')}'
               : 'Imported $imported records. $skippedDeleted in Trash were skipped.';
         });
       }

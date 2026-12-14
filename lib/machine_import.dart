@@ -239,3 +239,43 @@ Future<void> importMachineSpreadsheet(BuildContext context) async {
           .showSnackBar(SnackBar(content: Text('Machine import: $e')));
   }
 }
+
+Map<String, dynamic>? machineFromCustomerImport(
+  String customerId,
+  Map<String, dynamic> customer,
+) {
+  final raw = customer['customFields'] is Map
+      ? Map<String, dynamic>.from(customer['customFields'] as Map)
+      : <String, dynamic>{};
+  final normalized = {
+    for (final e in raw.entries)
+      e.key.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), ''): '${e.value}',
+  };
+  String value(List<String> aliases) => aliases
+      .map((key) => normalized[key] ?? '')
+      .firstWhere((s) => s.isNotEmpty, orElse: () => '');
+  final model = value(['machinemodel', 'model', 'modelnumber']),
+      serial = value([
+        'machineserialnumber',
+        'serialnumber',
+        'serialno',
+        'serial',
+        'sn',
+      ]),
+      brand = value(['manufacturer', 'brand', 'make']);
+  if (model.isEmpty && serial.isEmpty && brand.isEmpty) return null;
+  return {
+    'customerId': customerId,
+    'customerName': customer['name'] ?? '',
+    'siteAddress': customer['siteAddress'] ?? '',
+    'contactName': customer['contactPerson'] ?? '',
+    'contactPhone': customer['phone'] ?? '',
+    'contactEmail': customer['email'] ?? '',
+    'model': model,
+    'serialNumber': serial,
+    'brand': brand,
+    'serviceMode': value(['servicemode', 'agreement', 'contracttype']),
+    'location': value(['machinelocation', 'location']),
+    'importOriginalColumns': raw,
+  };
+}
