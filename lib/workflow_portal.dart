@@ -1737,6 +1737,33 @@ class _EmployeeDeductionsPageState extends State<EmployeeDeductionsPage> {
 
   void _reload() =>
       setState(() => _data = callFsmBackend('employeeDeductions', {}));
+  Future<void> _downloadStatement(Map<String,dynamic> entry) async {
+    try {
+      if(!['processed','paid'].contains(entry['status']))throw StateError('Only finalized statements can be downloaded.');
+      final doc=pw.Document();
+      String money(Object? n)=>'INR ${((n as num?)??0).toStringAsFixed(2)}';
+      doc.addPage(pw.MultiPage(margin:const pw.EdgeInsets.all(32),build:(_)=>[
+        pw.Text('ECH EL BEE PIXEL 2 PAPER',style:pw.TextStyle(fontSize:20,fontWeight:pw.FontWeight.bold)),
+        pw.SizedBox(height:8),pw.Text('Finalized deduction statement - ${entry['period']}'),
+        pw.Text('${entry['employeeName']} | @${entry['username']} | ${entry['employeeId']}'),
+        pw.Text('Payroll reference: ${entry['payrollReference']}'),pw.SizedBox(height:16),
+        pw.TableHelper.fromTextArray(headers:['Gross pay','Deductions','Net pay','Per-day salary'],data:[[money(entry['grossPay']),money(entry['deductionPay']),money(entry['netPay']),money(entry['perDaySalary'])]],cellStyle:const pw.TextStyle(fontSize:9)),
+        pw.SizedBox(height:16),
+        ...workflowRows(entry['deductions']).map((d)=>pw.Padding(padding:const pw.EdgeInsets.only(bottom:12),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+          pw.Text('${d['description']} - ${money(d['amount'])}',style:pw.TextStyle(fontWeight:pw.FontWeight.bold)),
+          pw.Text('Category: ${d['category']} | Days: ${d['days']} | Rate: ${money(d['rate'])}'),
+          pw.Text('Attendance dates: ${(d['dates'] as List? ?? []).join(', ')}'),
+          pw.Text('Approval reference: ${d['approvalReference'] ?? 'Salary configuration'}'),pw.Text('Remarks: ${d['remarks'] ?? ''}'),
+        ]))),
+        pw.SizedBox(height:12),pw.Text('Leave balance'),
+        pw.TableHelper.fromTextArray(headers:['Type','Opening','Credited','Used','Closing'],data:workflowRows(entry['leaveBalanceSnapshot']).map((l)=>[l['name'],l['opening'],l['due'],l['taken'],l['closing']]).toList(),cellStyle:const pw.TextStyle(fontSize:9)),
+        pw.SizedBox(height:18),pw.Text('For a clarification, open My deductions in the application and select the relevant deduction. This statement does not change the finalized payroll ledger.'),
+        pw.SizedBox(height:12),pw.Text('This is a system generated statement and does not require a signature.',style:const pw.TextStyle(fontSize:9)),
+      ]));
+      final bytes=await doc.save();if(mounted)await saveAndOfferPdf(context,name:'Echelbee_Deductions_${entry['period']}',bytes:bytes);
+    }catch(e){if(mounted)workflowMessage(context,e);}
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -1800,6 +1827,7 @@ class _EmployeeDeductionsPageState extends State<EmployeeDeductionsPage> {
                               ),
                             );
                           }),
+                          OutlinedButton.icon(onPressed:()=>_downloadStatement(e),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Download deduction statement')),
                           OutlinedButton.icon(
                             onPressed: () =>
                                 raisePayrollClarification(context, e),
