@@ -945,8 +945,11 @@ class _AdminShellState extends State<AdminShell> {
   @override
   void initState() {
     super.initState();
-    if (kIsWeb && Uri.base.queryParameters['notification']
-        case final String id) {
+    final notificationLink = kIsWeb
+        ? Uri.base.queryParameters['notification']
+        : null;
+    if (notificationLink != null) {
+      final id = notificationLink;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted)
           Navigator.push(

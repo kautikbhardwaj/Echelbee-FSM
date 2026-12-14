@@ -26,7 +26,7 @@ class CounterOcrInstrumentedTest {
         try {
             for(name in names){
                 val bytes=instrumentation.context.assets.open("qa-private/$name").use { it.readBytes() }
-                val bitmap=CounterImageDecoder.decode(bytes)
+                val bitmap=CounterImageDecoder.decode(bytes) ?: error("Counter image could not be decoded")
                 assertNotNull(bitmap)
                 val result=Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap,0)),90,TimeUnit.SECONDS)
                 assertTrue("An uploaded counter photograph must yield readable text",result.text.isNotBlank())
