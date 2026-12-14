@@ -40,7 +40,7 @@ function createWorkflowContext({ db, authApi, config = {} }) {
     await notification({ recipientUid: employee.uid, employee, category, title, message, eventId, payload, emailTo: employee.email || null, action: { kind: 'attendance', userId: employee.uid, period: payload.period || null } });
     if (critical) {
       const admins = await db.collection('users').where('role', '==', 'admin').where('accountStatus', '==', 'active').get();
-      for (const doc of admins.docs) await notification({ recipientUid: doc.id, employee, category, title, message, eventId, severity: 'warning', emailTo: null, payload, action: { kind: 'attendance_approval', userId: employee.uid, period: payload.period || null } });
+      for (const [i,doc] of admins.docs.filter(d=>!d.get('isDeleted')).entries()) await notification({ recipientUid: doc.id, employee, category, title, message, eventId, severity: 'warning', emailTo: i===0?'support@echelbee.in':null, payload, action: { kind: 'attendance_approval', userId: employee.uid, period: payload.period || null } });
     }
   }
   async function getByUser(collection, uid) { const query = await db.collection(collection).where('userId', '==', uid).get(); return query.docs.map(doc => ({ id: doc.id, ...doc.data() })); }

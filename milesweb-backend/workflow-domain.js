@@ -64,7 +64,7 @@ function monthDays(period) {
   const count = new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5)), 0)).getUTCDate();
   return Array.from({ length: count }, (_, i) => period + '-' + String(i + 1).padStart(2, '0'));
 }
-function leaveBalances({ joining, through, period, leaves, penalties, holidays, settings }) {
+function leaveBalances({ joining, through, period, leaves, penalties, holidays, settings, credits = [] }) {
   const joined = new Date(joining + 'T00:00:00Z'), end = new Date(through + 'T00:00:00Z');
   const start = new Date(period + '-01T00:00:00Z'), previous = new Date(start.getTime() - 86400000);
   const key = d => d.toISOString().slice(0, 10);
@@ -96,6 +96,7 @@ function leaveBalances({ joining, through, period, leaves, penalties, holidays, 
         balance += rate * Math.max(0, completed(last) - completed(new Date(from.getTime() - 86400000)));
         balance -= taken(name, from, last);
         balance -= relevantPenalties.filter(p => p.period?.startsWith(year + '-') && p.period <= key(last).slice(0, 7)).reduce((s, p) => s + Number(p.penaltyDays || 0), 0);
+        balance += credits.filter(p=>p.leaveType===name&&p.period?.startsWith(year+'-')&&p.period<=key(last).slice(0,7)).reduce((sum,p)=>sum+Number(p.days||0),0);
       }
       return balance;
     }
@@ -114,7 +115,9 @@ function payrollCalculation({ salary, snapshot, adjustments = [] }) {
   if (!Number.isFinite(divisor) || divisor <= 0 || !Number.isFinite(grossMonthly) || grossMonthly < 0) throw Error('Salary configuration is invalid');
   const activeBasisDays = policy.salaryBasis === 'calendar_days' ? snapshot.activeCalendarDays : policy.salaryBasis === 'fixed_days' ? Math.min(divisor, snapshot.activeCalendarDays) : snapshot.activeWorkingDays;
   const additionalLop = adjustments.filter(a => a.decision === 'approve_lop').reduce((s, a) => s + Number(a.days || 0), 0);
-  const unpaid = Math.min(activeBasisDays, Math.max(0, snapshot.unpaidDays + additionalLop));
+  const unpaid = Math.max(0, snapshot.unpaidDays + additionalLop);
+  if (unpaid > activeBasisDays + 0.001) throw Error('Approved loss-of-pay days exceed the available payable days. Review overlapping deductions.');
+  if ([base, ...slabs.map(s=>Number(s.amount)), ...adjustments.map(a=>Number(a.amount||0)), ...adjustments.map(a=>Number(a.days||0))].some(n=>!Number.isFinite(n)||n<0)) throw Error('Salary amounts and adjustment units must be non-negative finite values.');
   const grossPay = round(grossMonthly * activeBasisDays / divisor);
   const rate = grossMonthly / divisor;
   const deductions = [];
@@ -153,7 +156,7 @@ function parseCounterText(raw, { confidence = null, lines = [], templates = [] }
   const counters = {}, extendedAttributes = {}, fieldConfidence = {}, warnings = [];
   const brand = brandKey(raw);
   const serialMatch = raw.match(/(?:Serial\s*(?:No\.?|Number)?|S\s*\/\s*N|\bS\.?N\.?)\s*[:#-]?\s*([A-Z0-9][A-Z0-9-]{4,31})/i);
-  const serialNumber = serialMatch ? serialKey(serialMatch[1]) : '';
+  const serialNumber = serialMatch && /\d/.test(serialMatch[1]) ? serialKey(serialMatch[1]) : '';
   const model = rows.map(row => row.match(/(?:Model(?:\s*(?:No\.?|Number))?\s*[:#-]?\s*)([A-Z][A-Z0-9 -]{2,30})/i)?.[1]).find(Boolean)
     || rows.map(row => row.match(/\b(?:BP|MX|AR|IM|MP|SP|M|P)[ -]?(?:C|MC)?\d{2,5}(?:[A-Z]\d{1,4})?[A-Z0-9-]{0,8}\b/i)?.[0]).find(Boolean) || '';
   const number = value => /^\s*[\d, ]{1,18}\s*$/.test(value) ? Number(value.replace(/[, ]/g, '')) : null;
@@ -163,7 +166,7 @@ function parseCounterText(raw, { confidence = null, lines = [], templates = [] }
     if (numeric && number(numeric) !== null) return number(numeric);
     const bounds = lines.find(line => text(line.text) === row)?.bounds;
     if (bounds) {
-      const candidate = lines.filter(line => number(text(line.text)) !== null && line.bounds && Math.abs(line.bounds.top - bounds.top) < Math.max(bounds.height || 0, 20) && line.bounds.left > bounds.left).sort((a, b) => a.bounds.left - b.bounds.left)[0];
+      const candidate = lines.filter(line => number(text(line.text)) !== null && line.bounds && Math.abs(line.bounds.top - bounds.top) < Math.max(bounds.height || 0, 20) && line.bounds.left > bounds.left).sort((a, b) => Math.abs(a.bounds.top-bounds.top)-Math.abs(b.bounds.top-bounds.top)||a.bounds.left - b.bounds.left)[0];
       if (candidate) return number(candidate.text);
     }
     return rows[index + 1] ? number(rows[index + 1]) : null;
@@ -182,12 +185,12 @@ function parseCounterText(raw, { confidence = null, lines = [], templates = [] }
     const pair = row.match(/^([^:]{2,70})\s*:\s*(.{1,160})$/);
     if (pair && !matched) extendedAttributes[pair[1].trim()] = pair[2].trim();
   }
-  for (const template of templates.filter(t => t.enabled === true && (t.brand === brand || t.brand === 'ANY'))) {
+  for (const template of templates.filter(t => t.enabled === true && (t.brand === brand || t.brand === 'ANY') && (!t.model || text(model).toLowerCase().includes(t.model.toLowerCase())))) {
     for (const alias of (template.aliases || []).slice(0, 100)) {
       if (!/^[A-Za-z][A-Za-z0-9_]{0,50}$/.test(alias.key || '') || typeof alias.label !== 'string') continue;
       const label = alias.label.toLowerCase();
       const index = rows.findIndex(row => row.toLowerCase().startsWith(label));
-      if (index >= 0) { const value = number(rows[index].slice(label.length).replace(/^\s*[:=-]\s*/, '')); if (value !== null) counters[alias.key] = value; }
+      if (index >= 0) { const value = nearbyValue(index,rows[index],{index:0,0:alias.label}); if (value !== null) counters[alias.key] = value; }
     }
   }
   if (!serialNumber) warnings.push('missing_serial_number');
@@ -197,7 +200,10 @@ function parseCounterText(raw, { confidence = null, lines = [], templates = [] }
   if (confidence !== null && Number(confidence) < (Number(confidence) > 1 ? 85 : 0.85)) warnings.push('low_ocr_confidence');
   if (counters.colorTotal !== undefined && counters.copierColor !== undefined && counters.printerColor !== undefined && counters.colorTotal !== counters.copierColor + counters.printerColor) warnings.push('colour_components_do_not_match_total');
   if (counters.bwTotal !== undefined && counters.copierBw !== undefined && counters.printerBw !== undefined && counters.bwTotal !== counters.copierBw + counters.printerBw) warnings.push('monochrome_components_do_not_match_total');
-  return { brand, model: text(model), serialNumber, counters, extendedAttributes, fieldConfidence, ocrConfidence: confidence, originalText: raw, warnings: [...new Set(warnings)], verificationStatus: warnings.length ? 'pending_verification' : 'ready_for_review', derivedCounters: counters.colorTotal !== undefined && counters.bwTotal !== undefined ? { total: counters.colorTotal + counters.bwTotal } : {} };
+  const printed=raw.match(/\b(\d{1,2})[ /.-]([A-Za-z]{3,9}|\d{1,2})[ /.-](20\d{2})(?:[ /A-Za-z]*\s+(\d{1,2}):(\d{2}))?/);
+  let reportGeneratedAtLocal=null;
+  if(printed){const months=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];const month=/^\d+$/.test(printed[2])?Number(printed[2]):months.indexOf(printed[2].slice(0,3).toLowerCase())+1;const day=Number(printed[1]),year=Number(printed[3]);if(month>=1&&month<=12&&day>=1&&day<=new Date(Date.UTC(year,month,0)).getUTCDate())reportGeneratedAtLocal=`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}${printed[4]?'T'+printed[4].padStart(2,'0')+':'+printed[5]:''}`;}
+  return { reportGeneratedAtLocal, reportTimeZone:'unknown_machine_clock', brand, model: text(model), serialNumber, counters, extendedAttributes, fieldConfidence, ocrConfidence: confidence, originalText: raw, warnings: [...new Set(warnings)], verificationStatus: warnings.length ? 'pending_verification' : 'ready_for_review', derivedCounters: counters.colorTotal !== undefined && counters.bwTotal !== undefined ? { total: counters.colorTotal + counters.bwTotal } : {} };
 }
 function counterAnomalies(previous, next, { maximumIncrease = 100000, newEpoch = false } = {}) {
   const result = [];
@@ -210,4 +216,28 @@ function counterAnomalies(previous, next, { maximumIncrease = 100000, newEpoch =
   if (Object.keys(next).length && Object.entries(next).every(([key, value]) => previous[key] === value)) result.push('duplicate_reading');
   return result;
 }
-module.exports = { IST, text, millis, dayKey, monthKey, digest, round, serialKey, brandKey, attendancePolicy, policyForDate, classifyPunches, monthDays, leaveBalances, payrollCalculation, parseCounterText, counterAnomalies };
+function counterUsage(readings,options={}){
+  const ordered=[...readings].filter(r=>r.status==='verified'&&Number.isFinite(Date.parse(r.observedAt))).sort((a,b)=>String(a.machineId).localeCompare(String(b.machineId))||Date.parse(a.observedAt)-Date.parse(b.observedAt));
+  const previous=new Map(),periods=new Map(),totals={};
+  for(const row of ordered){
+    const prior=previous.get(row.machineId);previous.set(row.machineId,row);if(!prior)continue;
+    const date=dayKey(row.observedAt);if((options.from&&date<options.from)||(options.through&&date>options.through))continue;
+    if(options.engineerUsername&&row.submittedByUsername!==options.engineerUsername)continue;
+    let key=date.slice(0,7);
+    if(options.groupBy==='day')key=date;
+    if(options.groupBy==='year')key=date.slice(0,4);
+    if(options.groupBy==='week'){const monday=new Date(date+'T00:00:00Z');monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);key='Week of '+monday.toISOString().slice(0,10);}
+    if(options.groupBy==='brand')key=brandKey(row.brand);
+    if(options.groupBy==='model')key=row.model||'Model not recorded';
+    if(options.groupBy==='customer')key=row.customerName||'Organization not recorded';
+    if(options.groupBy==='engineer')key=row.submittedByUsername||'Username not recorded';
+    const group=periods.get(key)||{period:key,counters:{},observations:0};group.observations++;
+    for(const[field,value]of Object.entries(row.counters||{})){
+      const old=prior.counters?.[field];if(typeof old!=='number')continue;
+      const delta=(row.epoch||0)===(prior.epoch||0)?value-old:row.lifetimeCounters?.[field]!==undefined&&prior.lifetimeCounters?.[field]!==undefined?row.lifetimeCounters[field]-prior.lifetimeCounters[field]:null;
+      if(delta!==null&&delta>=0){group.counters[field]=(group.counters[field]||0)+delta;totals[field]=(totals[field]||0)+delta;}
+    }periods.set(key,group);
+  }
+  return {totals,periods:[...periods.values()],verifiedReadings:ordered.length,firstObservedAt:ordered[0]?.observedAt||null,lastObservedAt:ordered.at(-1)?.observedAt||null};
+}
+module.exports = { IST, text, millis, dayKey, monthKey, digest, round, serialKey, brandKey, attendancePolicy, policyForDate, classifyPunches, monthDays, leaveBalances, payrollCalculation, parseCounterText, counterAnomalies, counterUsage };

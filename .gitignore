@@ -72,3 +72,7 @@ __pycache__/
 /website/site/wp-includes/
 /website/site/wp-*.php
 /website/site/xmlrpc.php
+
+# Required relational schema is source; private OCR fixtures stay out of Git.
+!/milesweb-backend/db/schema.sql
+/android/app/src/androidTest/assets/qa-private/

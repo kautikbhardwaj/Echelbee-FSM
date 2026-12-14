@@ -13,6 +13,7 @@ import 'counter_ocr.dart';
 import 'counter_parser.dart';
 import 'fsm_backend.dart';
 import 'workflow_portal.dart';
+import 'workflow_insights.dart';
 
 const _counterChannel = MethodChannel('in.echelbee.fsm/counterCapture');
 
@@ -32,7 +33,8 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
   final Map<String, TextEditingController> _counters = {};
   final List<Uint8List> _photos = [];
   String _brand = 'UNIDENTIFIED', _status = '';
-  bool _busy = false;
+  bool _busy = false, _submitted = false;
+  DateTime _observedAt = DateTime.now().toUtc();
   double? _confidence;
   Map<String, dynamic> _extracted = {};
   final _id = List.generate(
@@ -137,7 +139,10 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
   }
 
   Future<void> _extract([Object? lines]) async {
-    final local = parseCounterLocally(_raw.text);
+    final local = parseCounterLocally(
+      _raw.text,
+      lines: lines is List ? lines : const [],
+    );
     setState(() {
       _extracted = local;
       if (_serial.text.isEmpty) _serial.text = '${local['serialNumber']}';
@@ -197,7 +202,7 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
   }
 
   Future<void> _submit() async {
-    if (_busy) return;
+    if (_busy || _submitted) return;
     final counters = <String, int>{};
     for (final e in _counters.entries) {
       if (e.value.text.trim().isEmpty) continue;
@@ -227,7 +232,7 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
       'counters': counters,
       'originalText': _raw.text,
       'confidence': _confidence,
-      'observedAt': DateTime.now().toUtc().toIso8601String(),
+      'observedAt': _observedAt.toIso8601String(),
       'correctionReason': _correction.text,
       'photos': _photos.map(base64Encode).toList(),
     };
@@ -238,9 +243,10 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
           'payload': jsonEncode(payload),
         });
         if (mounted)
-          setState(
-            () => _status = 'Saved in the encrypted device queue. Server confirmation is pending.',
-          );
+          setState(() {
+            _submitted = true;
+            _status = 'Saved in the encrypted device queue. Server confirmation is pending.';
+          });
       } else {
         final ids = <String>[];
         for (final p in _photos) {
@@ -253,6 +259,7 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
         payload.remove('photos');
         payload['attachmentIds'] = ids;
         final result = await callFsmBackend('counterSubmit', payload);
+        _submitted = true;
         if (mounted)
           setState(
             () => _status =
@@ -356,7 +363,7 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
               controller: e.value,
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
-                labelText: e.key,
+                labelText: counterLabel(e.key),
                 suffixIcon: IconButton(
                   onPressed: () => setState(() => e.value.clear()),
                   icon: const Icon(Icons.clear),
@@ -372,6 +379,48 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
             ),
           ),
         const SizedBox(height: 18),
+        ListTile(
+          title: const Text('Reading observed at'),
+          subtitle: Text(workflowTime(_observedAt.toIso8601String())),
+          trailing: const Icon(Icons.edit_calendar),
+          onTap: _submitted
+              ? null
+              : () async {
+                  final current = _observedAt.add(
+                    const Duration(hours: 5, minutes: 30),
+                  );
+                  final date = await showDatePicker(
+                    context: context,
+                    initialDate: DateTime(
+                      current.year,
+                      current.month,
+                      current.day,
+                    ),
+                    firstDate: DateTime(2000),
+                    lastDate: DateTime.now().toUtc().add(
+                      const Duration(hours: 5, minutes: 30),
+                    ),
+                  );
+                  if (date == null || !mounted) return;
+                  final time = await showTimePicker(
+                    context: context,
+                    initialTime: TimeOfDay(
+                      hour: current.hour,
+                      minute: current.minute,
+                    ),
+                  );
+                  if (time != null && mounted)
+                    setState(
+                      () => _observedAt = DateTime.utc(
+                        date.year,
+                        date.month,
+                        date.day,
+                        time.hour,
+                        time.minute,
+                      ).subtract(const Duration(hours: 5, minutes: 30)),
+                    );
+                },
+        ),
         TextField(
           controller: _correction,
           minLines: 2,
@@ -401,9 +450,11 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
         ),
         const SizedBox(height: 20),
         FilledButton.icon(
-          onPressed: _busy ? null : _submit,
+          onPressed: _busy || _submitted ? null : _submit,
           icon: const Icon(Icons.cloud_upload_outlined),
-          label: const Text('Submit for verification'),
+          label: Text(
+            _submitted ? 'Submission saved' : 'Submit for verification',
+          ),
         ),
       ],
     ),

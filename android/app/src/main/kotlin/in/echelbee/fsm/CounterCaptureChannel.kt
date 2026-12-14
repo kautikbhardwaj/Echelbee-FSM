@@ -25,6 +25,7 @@ class CounterCaptureChannel(private val context: Context, messenger: BinaryMesse
             when (call.method) {
                 "configureTestEnvironment" -> {
                     if (BuildConfig.DEBUG) {
+                        SupportMailSender.isolatedTest = true
                         context.getSharedPreferences("fsm_debug_testing", Context.MODE_PRIVATE).edit().putBoolean("useEmulators", true).apply()
                         result.success(true)
                     } else result.notImplemented()

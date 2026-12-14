@@ -15,6 +15,7 @@ Future<Map<String, dynamic>> callFsmBackend(
     'endEmployeeDevices',
     'adminSetEmployeePassword',
     'setEmployeeWebAccess',
+    'setEmployeeAttendanceExemption',
     'claimEmployeeWeb',
     'saveAttendancePolicy',
     'attendanceMonth',
@@ -30,12 +31,15 @@ Future<Map<String, dynamic>> callFsmBackend(
     'reviewPayrollQuery',
     'reviewLateDeduction',
     'bulkAttendanceReview',
+    'reviewLeaveRequest',
     'machineUpsert',
     'machineDirectory',
     'machineDetails',
     'counterExtract',
+    'saveCounterTemplate',
     'counterSubmit',
     'counterReview',
+    'counterReassign',
     'machineAttachmentUpload',
     'machineAttachmentDownload',
     'machineLifecycleEvent',
@@ -45,6 +49,7 @@ Future<Map<String, dynamic>> callFsmBackend(
     'machineCounterAnalytics',
     'registerNotificationDevice',
     'acknowledgeNotification',
+    'retryWorkflowNotification',
   };
   if (!actions.contains(action)) {
     throw ArgumentError.value(action, 'action', 'Unknown backend action');

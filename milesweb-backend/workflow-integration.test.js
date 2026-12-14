@@ -27,7 +27,8 @@ test('unapproved payroll is blocked per employee; approved attendance finalizes 
   for(const uid of [a,b]){
     const month=await attendance.monthly(uid,'2026-10');assert.equal(month.pendingMandatoryReviews,0);
     await attendance.actions.approveAttendanceMonth({auth:auth(admin),data:{userId:uid,period:'2026-10',inputHash:month.inputHash}});
-    const result=await attendance.actions.finalizeApprovedPayroll({auth:auth(admin),data:{userId:uid,period:'2026-10'}});
+    const preview=await attendance.actions.previewApprovedPayroll({auth:auth(admin),data:{userId:uid,period:'2026-10'}});
+    const result=await attendance.actions.finalizeApprovedPayroll({auth:auth(admin),data:{userId:uid,period:'2026-10',calculationHash:preview.calculation.calculationHash}});
     assert.equal(result.payroll.netPay,uid===a?27000:23000);
     assert.equal(result.payroll.unpaidLeaveDays,uid===a?0:4);
     await assert.rejects(attendance.actions.finalizeApprovedPayroll({auth:auth(admin),data:{userId:uid,period:'2026-10'}}),/already finalized/);
@@ -56,4 +57,24 @@ test('provisional machines, counter retries, duplicate identities and immutable 
   const details=await machine.actions.machineDetails({auth:auth(a),data:{machineId:created.machineId}});assert.equal(details.counters.length,2);assert.equal(details.machine.counterEpoch,1);assert.equal(details.machine.lifetimeCounters.total,120);
   await assert.rejects(machine.actions.machineDetails({auth:auth(b),data:{machineId:created.machineId}}),/not assigned/);
   const same=await machine.actions.machineUpsert({auth:auth(admin),data:{machine:{brand:'UNIDENTIFIED',serialNumber:prefix+'-001'}}});assert.equal(same.machineId,created.machineId);
+});
+
+test('locked attendance prevents leave mutation and rejects changed payroll inputs',async()=>{
+  const person=prefix+'_locked';await db.doc('users/'+person).set({username:'locked_synthetic',fullName:'Synthetic locked',role:'employee',accountStatus:'active',dateOfJoining:'2026-10-31'});
+  const day='2026-10-31';for(const[type,time]of [['checkIn','09:30:00'],['checkOut','14:30:00']])await db.doc(`attendance/${person}_${day}_${type==='checkIn'?'in':'out'}`).set({userId:person,workDate:day,eventType:type,eventAt:Timestamp.fromDate(new Date(day+'T'+time+'+05:30'))});
+  await db.collection('salaryRecords').add({userId:person,baseMonthlySalary:27000,effectiveFrom:'2026-01-01'});
+  const summary=await attendance.monthly(person,'2026-10');await attendance.actions.approveAttendanceMonth({auth:auth(admin),data:{userId:person,period:'2026-10',inputHash:summary.inputHash}});
+  const leave=await db.collection('leaveRequests').add({userId:person,startDate:day,endDate:day,status:'pending',leaveType:'Casual Leave'});
+  await assert.rejects(attendance.actions.reviewLeaveRequest({auth:auth(admin),data:{id:leave.id,status:'approved',reason:'Synthetic change'}}),/locked attendance/);
+  await db.doc(`attendance/${person}_${day}_out`).update({eventAt:Timestamp.fromDate(new Date(day+'T15:00:00+05:30'))});
+  await assert.rejects(attendance.actions.finalizeApprovedPayroll({auth:auth(admin),data:{userId:person,period:'2026-10'}}),/changed after approval/);
+});
+test('machine merge rejects cross-brand histories and repeated merges do not duplicate audit events',async()=>{
+ const ricoh=await machine.actions.machineUpsert({auth:auth(admin),data:{machine:{brand:'RICOH',serialNumber:prefix+'-RIC',model:'IM C3010'}}});
+ const sharp=await machine.actions.machineUpsert({auth:auth(admin),data:{machine:{brand:'SHARP',serialNumber:prefix+'-SHA',model:'BP-20M31'}}});
+ await assert.rejects(machine.actions.machineMerge({auth:auth(admin),data:{sourceId:ricoh.machineId,targetId:sharp.machineId,reason:'Synthetic conflict test'}}),/cannot be merged/);
+ const unknown=await machine.actions.machineUpsert({auth:auth(admin),data:{machine:{brand:'UNIDENTIFIED',serialNumber:prefix+'-TMP'}}});
+ const input={sourceId:unknown.machineId,targetId:ricoh.machineId,reason:'Verified provisional identity belongs to registered machine'};
+ await machine.actions.machineMerge({auth:auth(admin),data:input});const first=(await db.collection('machines/'+ricoh.machineId+'/timeline').get()).size;
+ await machine.actions.machineMerge({auth:auth(admin),data:input});assert.equal((await db.collection('machines/'+ricoh.machineId+'/timeline').get()).size,first);
 });

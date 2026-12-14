@@ -43,6 +43,8 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   bool _independentGrace = false;
   Set<int> _weeklyOffs = {0};
   String _salaryBasis = 'working_days';
+  String _countingMode = 'monthly';
+  final _fixedDays = TextEditingController(text: '30');
   DateTime _policyEffective = DateTime.now();
   final _casualCarry = TextEditingController();
   final _sickCarry = TextEditingController();
@@ -75,6 +77,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     _lateGrace.dispose();
     _earlyGrace.dispose();
     _lateEvery.dispose();
+    _fixedDays.dispose();
     _casualCarry.dispose();
     _sickCarry.dispose();
     _annualCarry.dispose();
@@ -102,6 +105,10 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
         _lateGrace.text = '${data['lateArrivalGraceMinutes'] ?? 0}';
         _earlyGrace.text = '${data['earlyDepartureGraceMinutes'] ?? 0}';
         _lateEvery.text = '${data['latePenaltyEvery'] ?? 3}';
+        _countingMode = data['countingMode'] == 'carry_forward'
+            ? 'carry_forward'
+            : 'monthly';
+        _fixedDays.text = '${data['fixedSalaryDays'] ?? 30}';
         _independentGrace = data['independentDepartureGrace'] == true;
         _weeklyOffs = (data['weeklyOffDays'] as List? ?? [0])
             .whereType<num>()
@@ -218,6 +225,8 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
           'effectiveDate':
               '${_policyEffective.year}-${_policyEffective.month.toString().padLeft(2, '0')}-${_policyEffective.day.toString().padLeft(2, '0')}',
           'latePenaltyEvery': int.tryParse(_lateEvery.text) ?? 3,
+          'countingMode': _countingMode,
+          'fixedSalaryDays': int.tryParse(_fixedDays.text) ?? 30,
           'latePenaltyLeaveType': 'Casual Leave',
           'latePenaltyApprovalRequired': true,
           'latePenaltyExcessPayrollPolicy': _latePenaltyExcessPolicy,
@@ -457,6 +466,33 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                       ),
                     ),
                   const SizedBox(height: 18),
+                  DropdownButtonFormField<String>(
+                    initialValue: _countingMode,
+                    decoration: const InputDecoration(
+                      labelText: 'Late-arrival counting period',
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'monthly',
+                        child: Text('Reset each month'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'carry_forward',
+                        child: Text('Carry unused late arrivals forward'),
+                      ),
+                    ],
+                    onChanged: (v) =>
+                        setState(() => _countingMode = v ?? 'monthly'),
+                  ),
+                  const SizedBox(height: 16),
+                  if (_salaryBasis == 'fixed_days')
+                    TextField(
+                      controller: _fixedDays,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Fixed salary-day divisor',
+                      ),
+                    ),
                   TextField(
                     controller: _lateEvery,
                     keyboardType: TextInputType.number,
@@ -1024,7 +1060,7 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
       builder: (ctx) => AlertDialog(
         title: const Text('Finalize approved payroll?'),
         content: Text(
-          'Only employees with approved and locked attendance for $_period can be processed. Each employee is checked independently. Payment is recorded separately.',
+          '${selected.length} employee(s) selected for $_period.\nNet payroll: ₹${selected.fold<double>(0, (sum, item) => sum + item.netPay).toStringAsFixed(2)}\n\nOnly approved and locked attendance can be finalized. Payment is recorded separately.',
         ),
         actions: [
           TextButton(
@@ -1048,6 +1084,7 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
           await callFsmBackend('finalizeApprovedPayroll', {
             'userId': item.employee.id,
             'period': _period,
+            'calculationHash': item.calculationHash,
           });
           messages.add('${item.employee.data()['fullName']}: finalized');
         } on FirebaseException catch (e) {
@@ -2048,6 +2085,7 @@ class _EmployeePayroll {
     required this.deductionsBreakdown,
     required this.leaveBalanceSnapshot,
     this.attendanceApproved = false,
+    this.calculationHash = '',
     required this.presentDays,
     required this.latePenaltyDays,
     required this.latePenaltyDates,
@@ -2070,6 +2108,7 @@ class _EmployeePayroll {
   final List<Map<String, dynamic>> deductionsBreakdown;
   final List<Map<String, Object>> leaveBalanceSnapshot;
   final bool attendanceApproved;
+  final String calculationHash;
   final int presentDays;
   final double latePenaltyDays;
   final List<String> latePenaltyDates;
@@ -2205,6 +2244,7 @@ Future<_MonthlyPayrollData> _calculateMonth(
         entry: finalized ? saved : null,
         salary: salary,
         attendanceApproved: approved,
+        calculationHash: '${calculation['calculationHash'] ?? ''}',
         base: base,
         monthlyGross:
             (calculation['monthlyGrossEarnings'] as num? ??

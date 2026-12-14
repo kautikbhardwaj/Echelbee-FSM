@@ -353,12 +353,20 @@ class _PayslipRow {
 
 class _PayslipData {
   _PayslipData(Map<String, Object?> data)
-    : finalized = data['finalized'] == true,
+    : finalized =
+          data['finalized'] == true ||
+          (const ['processed', 'paid'].contains(data['status']) &&
+              data['grossPay'] is num &&
+              data['netPay'] is num &&
+              data['deductionPay'] is num),
       ledgerGross = _asDouble(data['grossPay']),
       ledgerDeduction = _asDouble(data['deductionPay']),
       ledgerNet = _asDouble(data['netPay']),
       ledgerPaidDays = _asDouble(data['paidBasisDays']),
       username = data['username']?.toString() ?? '',
+      designation = data['designation']?.toString() ?? '',
+      reference = data['payrollReference']?.toString() ?? '',
+      finalizedAt = data['finalizedAt']?.toString() ?? '',
       period = data['period']?.toString() ?? 'Payroll period',
       employee = data['employeeName']?.toString() ?? 'Employee',
       employeeId = data['employeeId']?.toString() ?? '',
@@ -404,7 +412,7 @@ class _PayslipData {
 
   final bool finalized;
   final double ledgerGross, ledgerDeduction, ledgerNet, ledgerPaidDays;
-  final String username;
+  final String username, designation, reference, finalizedAt;
   final String period;
   final String employee;
   final String employeeId;
@@ -546,6 +554,9 @@ List<List<String>> buildOptionAPayslipRows(Map<String, Object?> data) {
     ['EMPLOYEE', slip.employee],
     if (slip.username.isNotEmpty) ['USERNAME', slip.username],
     ['ECN NO.', slip.employeeId.isEmpty ? '-' : slip.employeeId],
+    if (slip.designation.isNotEmpty) ['DESIGNATION', slip.designation],
+    if (slip.reference.isNotEmpty) ['PAYROLL REFERENCE', slip.reference],
+    ['LOSS OF PAY DAYS', '${slip.unpaidLeaveDays}'],
     ['DAYS', '${slip.basisDays}'],
     ['PRESENT DAYS', '${slip.presentDays}'],
     ['PAID DAYS', '${proration.paidDays}'],
@@ -769,6 +780,25 @@ Future<Uint8List> buildOptionAPayslipPdf(
               color: const PdfColor.fromInt(0xFF28283C),
             ),
           ),
+        ),
+        if (slip.username.isNotEmpty)
+          pw.Text(
+            'USERNAME  ${slip.username}',
+            style: const pw.TextStyle(fontSize: 9),
+          ),
+        if (slip.designation.isNotEmpty)
+          pw.Text(
+            'DESIGNATION  ${slip.designation}',
+            style: const pw.TextStyle(fontSize: 9),
+          ),
+        if (slip.reference.isNotEmpty)
+          pw.Text(
+            'PAYROLL REFERENCE  ${slip.reference}',
+            style: const pw.TextStyle(fontSize: 9),
+          ),
+        pw.Text(
+          'LOSS OF PAY DAYS  ${slip.unpaidLeaveDays}',
+          style: const pw.TextStyle(fontSize: 9),
         ),
         pw.SizedBox(height: 14),
         _optionATable(tableRows),

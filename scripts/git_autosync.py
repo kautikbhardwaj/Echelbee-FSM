@@ -20,7 +20,7 @@ EXPECTED_REMOTE = "https://github.com/kautikbhardwaj/Echelbee-FSM.git"
 SKIP_DIRS = {
     ".git", "node_modules", "build", ".dart_tool", ".gradle", ".cxx",
     ".idea", ".vscode", "__pycache__", "private", "secrets", "recordings",
-    "wp-admin", "wp-content", "wp-includes",
+    "wp-admin", "wp-content", "wp-includes", "qa-private",
 }
 SKIP_SUFFIXES = {
     ".apk", ".aab", ".zip", ".7z", ".tgz", ".pem", ".key", ".p12",
@@ -70,6 +70,8 @@ def digest(path: Path) -> str:
 
 def private_path(relative: str) -> bool:
     p = Path(relative)
+    if p.as_posix().replace("\\", "/") == "milesweb-backend/db/schema.sql":
+        return False
     name = p.name.lower()
     if any(part.lower() in SKIP_DIRS for part in p.parts):
         return True

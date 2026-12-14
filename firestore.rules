@@ -487,22 +487,8 @@ service cloud.firestore {
         && request.resource.data.reason.size() >= 3
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
-      allow update: if (admin()
-        && request.resource.data.userId == resource.data.userId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'reviewedByUid', 'reviewedAt', 'reviewerRemarks', 'updatedAt'
-        ])
-        && request.resource.data.status in ['approved', 'rejected', 'held', 'cancelled'])
-        || (activeEmployee()
-          && resource.data.userId == request.auth.uid
-          && resource.data.status in ['pending', 'approved']
-          && request.resource.data.status == 'cancelled'
-          && request.resource.data.cancelledByUid == request.auth.uid
-          && request.resource.data.cancelledAt == request.time
-          && request.resource.data.updatedAt == request.time
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'status', 'cancelledByUid', 'cancelledAt', 'updatedAt'
-          ]));
+      // Status changes run through the backend so every affected month is checked.
+      allow update: if false;
       allow delete: if false;
     }
 
@@ -1167,7 +1153,8 @@ service cloud.firestore {
       }
       allow get: if admin() || activeEmployee();
       allow list: if admin();
-      allow create, update: if admin() && validLocationSettingValues();
+      allow create: if admin() && validLocationSettingValues();
+      allow update: if admin() && validLocationSettingValues() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['workStartMinute','workEndMinute','saturdayEndMinute','lateArrivalGraceMinutes','earlyDepartureGraceMinutes','latePenaltyEvery','countingMode','independentDepartureGrace','salaryBasis','fixedSalaryDays','weeklyOffDays','attendancePolicyRevision']);
       allow delete: if false;
     }
 
@@ -1191,8 +1178,8 @@ service cloud.firestore {
     }
 
     match /payrollAdjustments/{entryId} {
-      allow read, create, update: if admin();
-      allow delete: if false;
+      allow read: if admin();
+      allow write: if false;
     }
 
     function validPayrollPeriod() {
@@ -1423,12 +1410,13 @@ service cloud.firestore {
     match /attendancePolicyVersions/{recordId} { allow read: if admin() || activeEmployee(); }
     match /attendanceViolationReviews/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
     match /attendanceViolations/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
+    match /leaveAdjustmentLedger/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
     match /latePenaltyReversals/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
     match /payrollDeductionApprovals/{recordId} { allow read: if admin(); }
     match /payrollClarifications/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
     match /machineReviewQueue/{recordId} { allow read: if admin(); }
     match /counterSubmissions/{recordId} { allow read: if admin() || (activeEmployee() && resource.data.userId == request.auth.uid); }
-    match /counterOcrTemplates/{recordId} { allow read: if admin() || activeEmployee(); allow write: if admin(); }
+    match /counterOcrTemplates/{recordId} { allow read: if admin() || activeEmployee(); }
     match /machines/{machineId}/{kind}/{recordId} {
       allow read: if kind in ['counterReadings','timeline'] && (admin() || (activeEmployee() && request.auth.uid in get(/databases/$(database)/documents/machines/$(machineId)).data.get('historyReaderUids',[])));
     }

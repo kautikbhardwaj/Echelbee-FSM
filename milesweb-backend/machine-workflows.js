@@ -5,7 +5,7 @@ function createMachineWorkflows(c) {
   const { db, actor, fail, id, reason, stamp, digest, serialKey, brandKey, audit, wire } = c;
   const actions = {};
   const clean = (v, length = 200) => c.text(v).slice(0, length);
-  const fields = ['customerName', 'customerId', 'organizationName', 'branch', 'siteAddress', 'location', 'contactName', 'contactPhone', 'contactEmail', 'model', 'serialNumber', 'installationDate', 'warrantyUntil', 'amcStartDate', 'amcEndDate', 'contractNumber', 'ownership', 'serviceMode', 'status', 'remarks'];
+  const fields = ['customerName', 'customerId', 'organizationName', 'branch', 'siteAddress', 'location', 'contactName', 'contactPhone', 'contactEmail', 'model', 'serialNumber', 'installationDate', 'warrantyUntil', 'amcStartDate', 'amcEndDate', 'contractNumber', 'ownership', 'serviceMode', 'status', 'remarks', 'category', 'machineType', 'colourMode', 'manufacturingDetails', 'assetId', 'firmwareVersion', 'department', 'city', 'state', 'postalCode', 'billingAddress', 'ownershipType', 'purchaseOrRental', 'warrantyStartDate', 'warrantyEndDate', 'contractType', 'billingCycle', 'perPageBwRate', 'perPageColourRate', 'contractStatus', 'assignedEngineerUsername', 'installationEngineerUsername', 'firstServiceDate', 'nextServiceDate', 'nextCounterDueDate', 'downtimeMinutes'];
   const uploadRoot = path.resolve(c.config.attachmentDirectory || path.join(__dirname, 'private', 'machine-attachments'));
   async function canRead(who, machineId) {
     const doc = await db.doc('machines/' + id(machineId)).get();
@@ -115,7 +115,8 @@ function createMachineWorkflows(c) {
     for (const row of records) { counts[brandKey(row.brand || row.manufacturer)]++; if (row.needsReview || brandKey(row.brand || row.manufacturer) === 'UNIDENTIFIED' || !row.serialNumber || !row.model || !row.customerName) counts.incomplete++; counts[row.serviceMode === 'amc' ? 'amc' : 'on_call']++; }
     const search = clean(data.search).toLowerCase();
     const rows = records.filter(m => (!data.brand || brandKey(m.brand || m.manufacturer) === data.brand) && (!data.serviceMode || m.serviceMode === data.serviceMode) && (!data.incomplete || m.needsReview || !m.model || !m.serialNumber || !m.customerName) && (!search || [m.customerName, m.organizationName, m.model, m.serialNumber, m.location, m.contactName, m.contactPhone].some(v => clean(v).toLowerCase().includes(search))));
-    return wire({ counts, rows: rows.sort((a, b) => clean(a.customerName).localeCompare(clean(b.customerName))) });
+    const sorted=rows.sort((a,b)=>clean(a.customerName).localeCompare(clean(b.customerName))||a.id.localeCompare(b.id)), offset=Math.max(0,Math.floor(Number(data.offset)||0)),limit=Math.min(500,Math.max(1,Math.floor(Number(data.pageSize)||100)));
+    return wire({ counts, total:sorted.length, offset, nextOffset:offset+limit<sorted.length?offset+limit:null, rows:sorted.slice(offset,offset+limit) });
   };
   actions.machineDetails = async ({ auth, data }) => {
     const who = await actor(auth), doc = await canRead(who, data.machineId);
@@ -128,6 +129,12 @@ function createMachineWorkflows(c) {
     if (typeof data.text !== 'string' || data.text.length > 100000) fail('invalid-argument', 'OCR text is missing or too long.');
     const templates = await db.collection('counterOcrTemplates').where('enabled', '==', true).get();
     return c.parseCounterText(data.text, { confidence: data.confidence ?? null, lines: Array.isArray(data.lines) ? data.lines.slice(0, 1000) : [], templates: templates.docs.map(d => d.data()) });
+  };
+  actions.saveCounterTemplate = async ({auth,data})=>{
+    const who=await actor(auth,{administrator:true}),why=reason(data.reason),name=clean(data.name,100),label=clean(data.label,100);
+    if(!name||!label||!['RICOH','SHARP','ANY'].includes(data.brand)||!['total','bwTotal','colorTotal','copierBw','copierColor','printerBw','printerColor','duplex','scanner','fax','a3','a4'].includes(data.field))fail('invalid-argument','Choose a manufacturer, counter, template name and printed label.');
+    const ref=db.doc('counterOcrTemplates/'+digest([data.brand,name.toLowerCase(),clean(data.model).toLowerCase()]));
+    await db.runTransaction(async tx=>{const old=await tx.get(ref);const aliases=(old.get('aliases')||[]).filter(a=>a.label.toLowerCase()!==label.toLowerCase());aliases.push({label,key:data.field});if(aliases.length>100)fail('invalid-argument','A template supports up to 100 labels.');if(old.exists)tx.create(ref.collection('history').doc(),{...old.data(),supersededAt:stamp(),supersededByUsername:who.username});tx.set(ref,{name,brand:data.brand,model:clean(data.model),aliases,enabled:true,revision:Number(old.get('revision')||0)+1,updatedAt:stamp(),updatedByUsername:who.username,createdAt:old.get('createdAt')||stamp()});audit(tx,who,'counter_template_updated',ref.path,old.data()||null,{name,label,field:data.field},why);});return {id:ref.id};
   };
   actions.counterSubmit = async ({ auth, data }) => {
     const who = await actor(auth), key = id(data.idempotencyKey);
@@ -151,8 +158,10 @@ function createMachineWorkflows(c) {
       const [prior, current] = await tx.getAll(submission, machine.ref);
       if (prior.exists) return;
       const warnings = [...new Set([...extraction.warnings, ...c.counterAnomalies(current.get('lastVerifiedCounters') || {}, counters, { maximumIncrease: current.get('maximumCounterIncrease') || 100000 })])];
+      if(extraction.serialNumber&&serialKey(current.get('serialNumber'))&&extraction.serialNumber!==serialKey(current.get('serialNumber')))warnings.push('machine_identity_mismatch');
+      if(extraction.brand!=='UNIDENTIFIED'&&brandKey(current.get('brand'))!=='UNIDENTIFIED'&&extraction.brand!==brandKey(current.get('brand')))warnings.push('manufacturer_mismatch');
       if (hashes.some(h => (current.get('lastImageHashes') || []).includes(h))) warnings.push('duplicate_image');
-      const entry = { machineId, submittedByUid: who.uid, submittedByUsername: who.username, observedAt: new Date(observedAt).toISOString(), counters, originalCounters: extraction.counters, originalText: clean(data.originalText, 100000), extendedAttributes: extraction.extendedAttributes, confidence: extraction.ocrConfidence, fieldConfidence: extraction.fieldConfidence, warnings, attachmentIds, imageHashes: hashes, status: 'pending_verification', correctionReason: clean(data.correctionReason, 2000), epoch: current.get('counterEpoch') || 0, createdAt: stamp(), updatedAt: stamp() };
+      const entry = { machineId, machineSnapshot:{brand:current.get('brand')||'UNIDENTIFIED',model:current.get('model')||'',serialNumber:current.get('serialNumber')||'',customerId:current.get('customerId')||'',customerName:current.get('customerName')||'',location:current.get('location')||''}, submittedByUid: who.uid, submittedByUsername: who.username, observedAt: new Date(observedAt).toISOString(), counters, originalCounters: extraction.counters, reportGeneratedAtLocal:extraction.reportGeneratedAtLocal, reportTimeZone:extraction.reportTimeZone, originalText: clean(data.originalText, 100000), extendedAttributes: extraction.extendedAttributes, confidence: extraction.ocrConfidence, fieldConfidence: extraction.fieldConfidence, warnings, attachmentIds, imageHashes: hashes, status: 'pending_verification', correctionReason: clean(data.correctionReason, 2000), epoch: current.get('counterEpoch') || 0, createdAt: stamp(), updatedAt: stamp() };
       tx.create(ref, entry);
       tx.create(submission, { machineId, userId: who.uid, username: who.username, status: 'pending_verification', createdAt: stamp() });
       tx.update(machine.ref, { lastSubmissionAt: stamp(), needsReview: true, updatedAt: stamp() });
@@ -168,6 +177,7 @@ function createMachineWorkflows(c) {
     await db.runTransaction(async tx => {
       const [m, prior] = await tx.getAll(machine, counter);
       if (!prior.exists || prior.get('status') !== 'pending_verification') fail('failed-precondition', 'Only a pending reading can be reviewed.');
+      if(data.decision==='verified'&&(prior.get('warnings')||[]).some(w=>['machine_identity_mismatch','manufacturer_mismatch'].includes(w)))fail('failed-precondition','Resolve the machine identity conflict by reassigning this reading to the correct machine before verification.');
       const counters = prior.get('counters');
       const anomalies = c.counterAnomalies(m.get('lastVerifiedCounters') || {}, counters, { maximumIncrease: m.get('maximumCounterIncrease') || 100000 });
       if (data.decision === 'verified' && anomalies.some(a => a.startsWith('counter_decreased_')) && data.newEpoch !== true) fail('failed-precondition', 'A decreasing counter requires a documented reset or board replacement and a new counter epoch.');
@@ -200,6 +210,23 @@ function createMachineWorkflows(c) {
     await fs.writeFile(destination, bytes, { mode: 0o600, flag: 'wx' }).catch(error => { if (error.code !== 'EEXIST') throw error; });
     await db.doc('machineAttachments/' + key).set({ ownerUid: who.uid, ownerUsername: who.username, sha256, size: bytes.length, mime, filename: clean(data.filename, 150), createdAt: stamp(), private: true }, { merge: true });
     return { attachmentId: key, sha256, size: bytes.length, mime };
+  };
+  actions.counterReassign = async ({auth,data})=>{
+    const who=await actor(auth,{administrator:true}),why=reason(data.reason);
+    const source=db.doc('machines/'+id(data.machineId)),target=db.doc('machines/'+id(data.targetMachineId)),old=source.collection('counterReadings').doc(id(data.counterId));
+    if(source.id===target.id)fail('invalid-argument','Choose another machine.');
+    const next=target.collection('counterReadings').doc(old.id+'_'+digest(target.id).slice(0,8));
+    await db.runTransaction(async tx=>{
+      const[a,b,prior,existing]=await tx.getAll(source,target,old,next);
+      if(!prior.exists||prior.get('status')!=='pending_verification'||existing.exists||!b.exists||b.get('isDeleted')||b.get('mergedInto'))fail('failed-precondition','Choose an available machine and a pending reading.');
+      const extracted=c.parseCounterText(prior.get('originalText')||'');
+      if(extracted.serialNumber&&serialKey(b.get('serialNumber'))!==extracted.serialNumber)fail('failed-precondition','The selected machine serial number does not match the photographed report.');
+      if(extracted.brand!=='UNIDENTIFIED'&&brandKey(b.get('brand'))!==extracted.brand)fail('failed-precondition','The selected manufacturer does not match the photographed report.');
+      tx.create(next,{...prior.data(),machineId:target.id,previousMachineId:source.id,originalCounterId:old.id,machineSnapshot:{brand:b.get('brand')||'UNIDENTIFIED',model:b.get('model')||'',serialNumber:b.get('serialNumber')||'',customerName:b.get('customerName')||'',customerId:b.get('customerId')||''},warnings:(prior.get('warnings')||[]).filter(w=>!['machine_identity_mismatch','manufacturer_mismatch'].includes(w)),reassignmentReason:why,reassignedByUsername:who.username,reassignedAt:stamp(),updatedAt:stamp()});
+      tx.update(old,{status:'reassigned',reassignedToMachineId:target.id,reassignedCounterId:next.id,reassignedByUsername:who.username,reassignmentReason:why,updatedAt:stamp()});
+      const submission=prior.get('originalCounterId')||old.id;tx.set(db.doc('counterSubmissions/'+submission),{machineId:target.id,counterId:next.id,status:'pending_verification',updatedAt:stamp()},{merge:true});
+      tx.create(target.collection('timeline').doc(),{type:'counter_reassigned',actorUid:who.uid,actorUsername:who.username,sourceMachineId:source.id,counterId:next.id,reason:why,createdAt:stamp()});audit(tx,who,'counter_reassigned',next.path,{machineId:source.id},{machineId:target.id},why);
+    });return {machineId:target.id,counterId:next.id};
   };
   actions.machineAttachmentDownload = async ({ auth, data }) => {
     const who = await actor(auth), key = id(data.attachmentId), ref = await db.doc('machineAttachments/' + key).get();
@@ -250,33 +277,44 @@ function createMachineWorkflows(c) {
     await db.runTransaction(async tx=>{
       const [a,b,prior]=await tx.getAll(source,target,job);
       if(!a.exists||!b.exists||b.get('mergedInto'))fail('not-found','Choose an available source and destination.');
+      if (prior.get('status') === 'completed') return;
+      const sourceBrand=brandKey(a.get('brand')||a.get('manufacturer')),targetBrand=brandKey(b.get('brand')||b.get('manufacturer'));
+      if(sourceBrand!=='UNIDENTIFIED'&&targetBrand!=='UNIDENTIFIED'&&sourceBrand!==targetBrand)fail('failed-precondition','RICOH and SHARP machine histories cannot be merged.');
       if(a.get('mergedInto')&&a.get('mergedInto')!==targetId)fail('failed-precondition','This record was already merged elsewhere.');
       tx.set(job,{sourceId,targetId,status:'copying',reason:why,requestedByUsername:who.username,createdAt:prior.get('createdAt')||stamp(),updatedAt:stamp()},{merge:true});
       tx.set(target,{historyReaderUids:[...new Set([...(a.get('historyReaderUids')||[]),...(b.get('historyReaderUids')||[])])],updatedAt:stamp()},{merge:true});
     });
+    if ((await job.get()).get('status') === 'completed') return {merged:true,machineId:targetId,alreadyCompleted:true};
     // Copy in bounded batches. Source records remain intact; retries reuse the same IDs.
     for(const collection of ['counterReadings','timeline','serviceHistory']){
       const rows=await source.collection(collection).get();
       for(let offset=0;offset<rows.size;offset+=300){const batch=db.batch();for(const row of rows.docs.slice(offset,offset+300))batch.set(target.collection(collection).doc(sourceId+'_'+row.id),{...row.data(),mergedFromMachineId:sourceId,originalRecordId:row.id},{merge:true});await batch.commit();}
     }
     await db.runTransaction(async tx=>{
-      const [a,b]=await tx.getAll(source,target);if(!a.exists||!b.exists)fail('not-found','Machine disappeared during merge.');
+      const [a,b,completed]=await tx.getAll(source,target,job);if(completed.get('status')==='completed')return;if(!a.exists||!b.exists)fail('not-found','Machine disappeared during merge.');
       const serial=serialKey(a.get('serialNumber'));if(serial)tx.set(db.doc('machineIdentities/'+digest([brandKey(a.get('brand')||a.get('manufacturer')),serial])),{machineId:targetId,aliasMachineId:sourceId,updatedAt:stamp()});
       tx.update(source,{mergedInto:targetId,mergedAt:stamp(),mergedByUsername:who.username,updatedAt:stamp()});tx.update(job,{status:'completed',completedAt:stamp(),updatedAt:stamp()});
       tx.create(target.collection('timeline').doc(),{type:'machine_merged',sourceMachineId:sourceId,actorUid:who.uid,actorUsername:who.username,reason:why,createdAt:stamp()});audit(tx,who,'machine_merged',target.path,{sourceId},{targetId},why);
     });return {merged:true,machineId:targetId};
   };
   actions.machineCounterAnalytics = async ({auth,data})=>{
-    const who=await actor(auth),machine=await canRead(who,data.machineId),rows=await machine.ref.collection('counterReadings').where('status','==','verified').get();
-    const readings=rows.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>Date.parse(a.observedAt)-Date.parse(b.observedAt));
-    const periods={},totals={};let previous=null;
-    for(const row of readings){
-      const date=c.dayKey(row.observedAt),included=(!data.from||date>=data.from)&&(!data.through||date<=data.through),period=data.groupBy==='year'?date.slice(0,4):data.groupBy==='day'?date:date.slice(0,7);
-      if(previous&&included){const p=periods[period]||={period,counters:{},observations:0};p.observations++;
-        for(const [key,value]of Object.entries(row.counters||{})){const prior=previous.counters?.[key];if(typeof prior!=='number')continue;let delta=null;if(row.epoch===previous.epoch)delta=value-prior;else if(row.lifetimeCounters?.[key]!==undefined&&previous.lifetimeCounters?.[key]!==undefined)delta=row.lifetimeCounters[key]-previous.lifetimeCounters[key];if(delta!==null&&delta>=0){p.counters[key]=(p.counters[key]||0)+delta;totals[key]=(totals[key]||0)+delta;}}
-      }previous=row;
+    const who=await actor(auth);let readings=[];
+    if(data.machineId){
+      const machine=await canRead(who,data.machineId),rows=await machine.ref.collection('counterReadings').where('status','==','verified').get();
+      readings=rows.docs.map(d=>({...d.data(),id:d.id,machineId:machine.id,brand:d.get('machineSnapshot.brand')&&d.get('machineSnapshot.brand')!=='UNIDENTIFIED'?d.get('machineSnapshot.brand'):machine.get('brand'),model:d.get('machineSnapshot.model')||machine.get('model'),customerName:d.get('machineSnapshot.customerName')||machine.get('customerName')}));
+    }else{
+      if(who.role!=='admin')fail('permission-denied','Choose an assigned machine.');
+      if(c.relational?.status().ready){
+        readings=c.relational.sql.prepare("SELECT r.payload,m.id machine_id,m.manufacturer_id,m.organization,mo.model_name FROM counter_readings r JOIN machines m ON m.id=r.machine_id LEFT JOIN machine_models mo ON mo.id=m.model_id WHERE r.status='verified' AND m.archived=0 AND m.merged_into IS NULL ORDER BY m.id,r.observed_at").all().map(r=>(()=>{const item=JSON.parse(r.payload);return {...item,machineId:r.machine_id,brand:item.machineSnapshot?.brand&&item.machineSnapshot.brand!=='UNIDENTIFIED'?item.machineSnapshot.brand:r.manufacturer_id,customerName:item.machineSnapshot?.customerName||r.organization,model:item.machineSnapshot?.model||r.model_name};})());
+      }else{
+        const machines=await db.collection('machines').get();
+        for(const m of machines.docs.filter(d=>!d.get('isDeleted')&&!d.get('mergedInto'))){const rows=await m.ref.collection('counterReadings').where('status','==','verified').get();readings.push(...rows.docs.map(d=>({...d.data(),machineId:m.id,brand:m.get('brand'),model:m.get('model'),customerName:m.get('customerName')})));}
+      }
     }
-    return wire({machineId:machine.id,totals,periods:Object.values(periods),verifiedReadings:readings.length,firstObservedAt:readings[0]?.observedAt||null,lastObservedAt:readings.at(-1)?.observedAt||null});
+    if(data.brand)readings=readings.filter(r=>brandKey(r.brand)===data.brand);
+    if(data.customerName)readings=readings.filter(r=>r.customerName===data.customerName);
+    
+    return wire(c.counterUsage(readings,data));
   };
   async function indexWorkOrder(event) {
     const work = event.data.after.data();

@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'counter_collection.dart';
+import 'workflow_insights.dart';
 import 'fsm_backend.dart';
 import 'pdf_download.dart';
 
@@ -235,6 +236,7 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
   final _search = TextEditingController();
   String _brand = '', _mode = '';
   bool _incomplete = false;
+  int _offset = 0;
   late Future<Map<String, dynamic>> _data;
   @override
   void initState() {
@@ -254,6 +256,8 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
       'serviceMode': _mode,
       'incomplete': _incomplete,
       'search': _search.text,
+      'offset': _offset,
+      'pageSize': 100,
     });
   });
   Future<void> _edit([Map<String, dynamic>? machine]) async {
@@ -276,8 +280,57 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
         'Contact email': '${m['contactEmail'] ?? ''}',
         'Service agreement': m['serviceMode'] == 'amc' ? 'AMC' : 'On call',
         'Remarks': '${m['remarks'] ?? ''}',
+        ...{
+          for (final field in [
+            'category',
+            'machineType',
+            'colourMode',
+            'assetId',
+            'firmwareVersion',
+            'department',
+            'city',
+            'state',
+            'postalCode',
+            'billingAddress',
+            'ownershipType',
+            'purchaseOrRental',
+            'installationDate',
+            'warrantyStartDate',
+            'warrantyEndDate',
+            'amcStartDate',
+            'amcEndDate',
+            'contractType',
+            'contractNumber',
+            'contractStatus',
+            'billingCycle',
+            'perPageBwRate',
+            'perPageColourRate',
+            'assignedEngineerUsername',
+            'installationEngineerUsername',
+            'nextServiceDate',
+            'nextCounterDueDate',
+          ])
+            counterLabel(field): '${m[field] ?? ''}',
+        },
+        if (machine != null) 'Reason for change': '',
       },
-      multiline: {'Remarks', 'Site address'},
+      multiline: {'Remarks', 'Site address', 'billing Address'},
+      dates: {
+        for (final field in [
+          'installationDate',
+          'warrantyStartDate',
+          'warrantyEndDate',
+          'amcStartDate',
+          'amcEndDate',
+          'nextServiceDate',
+          'nextCounterDueDate',
+        ])
+          counterLabel(field),
+      },
+      numeric: {
+        counterLabel('perPageBwRate'),
+        counterLabel('perPageColourRate'),
+      },
       choices: {
         'Manufacturer': ['Unidentified', 'RICOH', 'SHARP'],
         'Service agreement': ['On call', 'AMC'],
@@ -303,6 +356,40 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
           'contactEmail': form['Contact email'],
           'serviceMode': form['Service agreement'] == 'AMC' ? 'amc' : 'on_call',
           'remarks': form['Remarks'],
+          for (final field in [
+            'category',
+            'machineType',
+            'colourMode',
+            'assetId',
+            'firmwareVersion',
+            'department',
+            'city',
+            'state',
+            'postalCode',
+            'billingAddress',
+            'ownershipType',
+            'purchaseOrRental',
+            'installationDate',
+            'warrantyStartDate',
+            'warrantyEndDate',
+            'amcStartDate',
+            'amcEndDate',
+            'contractType',
+            'contractNumber',
+            'contractStatus',
+            'billingCycle',
+            'perPageBwRate',
+            'perPageColourRate',
+            'assignedEngineerUsername',
+            'installationEngineerUsername',
+            'nextServiceDate',
+            'nextCounterDueDate',
+          ])
+            field: form[counterLabel(field)],
+          if (machine != null) ...{
+            'confirmVerifiedChange': true,
+            'reason': form['Reason for change'],
+          },
         },
       });
       if (mounted) _reload();
@@ -402,8 +489,27 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
         IconButton(onPressed: _reload, icon: const Icon(Icons.refresh)),
         PopupMenuButton<String>(
           onSelected: (v) async {
-            final data = await _data;
-            await _export(workflowRows(data['rows']), v);
+            try {
+              final all = <Map<String, dynamic>>[];
+              var cursor = 0;
+              while (true) {
+                final page = await callFsmBackend('machineDirectory', {
+                  'brand': _brand,
+                  'serviceMode': _mode,
+                  'incomplete': _incomplete,
+                  'search': _search.text,
+                  'offset': cursor,
+                  'pageSize': 500,
+                });
+                all.addAll(workflowRows(page['rows']));
+                final next = page['nextOffset'];
+                if (next is! num || next <= cursor) break;
+                cursor = next.toInt();
+              }
+              if (mounted) await _export(all, v);
+            } catch (e) {
+              if (mounted) workflowMessage(context, e);
+            }
           },
           itemBuilder: (_) => ['csv', 'xlsx', 'pdf']
               .map(
@@ -453,6 +559,7 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
                           : brand} · ${counts[brand.isEmpty ? 'all' : brand] ?? 0}',
                     ),
                     onSelected: (_) {
+                      _offset = 0;
                       _brand = brand;
                       _reload();
                     },
@@ -461,6 +568,7 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
                   selected: _incomplete,
                   label: Text('Needs review · ${counts['incomplete'] ?? 0}'),
                   onSelected: (v) {
+                    _offset = 0;
                     _incomplete = v;
                     _reload();
                   },
@@ -508,9 +616,56 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
                     ),
                     selected: _mode == mode,
                     onSelected: (_) {
+                      _offset = 0;
                       _mode = mode;
                       _reload();
                     },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                Text('${data['total'] ?? rows.length} matching machine(s)'),
+                if (_offset > 0)
+                  OutlinedButton(
+                    onPressed: () {
+                      _offset = (_offset - 100).clamp(0, 10000000);
+                      _reload();
+                    },
+                    child: const Text('Previous page'),
+                  ),
+                if (data['nextOffset'] is num)
+                  OutlinedButton(
+                    onPressed: () {
+                      _offset = (data['nextOffset'] as num).toInt();
+                      _reload();
+                    },
+                    child: const Text('Next page'),
+                  ),
+                if (widget.administrator)
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const MachineInsightsPage(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.bar_chart),
+                    label: const Text('Usage & trends'),
+                  ),
+                if (widget.administrator)
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const MachineReviewQueuePage(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.rule_folder_outlined),
+                    label: const Text('Verification queue'),
                   ),
               ],
             ),
@@ -585,12 +740,173 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
   void _reload() => setState(() {
     _data = callFsmBackend('machineDetails', {'machineId': widget.machineId});
   });
+  Future<void> _activity() async {
+    final types = [
+      'preventive_maintenance',
+      'fault_reported',
+      'part_replaced',
+      'consumable_replaced',
+      if (widget.administrator) ...[
+        'relocated',
+        'contract_updated',
+        'customer_reassigned',
+        'deactivated',
+        'reactivated',
+        'decommissioned',
+      ],
+    ];
+    final choice = await workflowForm(
+      context,
+      'Record machine activity',
+      {'Activity': types.first},
+      choices: {'Activity': types},
+    );
+    if (choice == null || !mounted) return;
+    final type = choice['Activity']!;
+    final fields = <String, String>{
+      'Reason / work performed': '',
+      if (type == 'part_replaced' || type == 'consumable_replaced') ...{
+        'Part name': '',
+        'Part number': '',
+        'Quantity': '1',
+        'Meter reading': '',
+      },
+      if (type == 'fault_reported') ...{
+        'Error code': '',
+        'Fault description': '',
+      },
+      if (type == 'preventive_maintenance') ...{
+        'Meter reading': '',
+        'Next service date': '',
+      },
+      if (type == 'relocated') ...{'Location': '', 'Site address': ''},
+      if (type == 'contract_updated') ...{
+        'Contract number': '',
+        'Service mode': 'on_call',
+        'AMC start date': '',
+        'AMC end date': '',
+      },
+      if (type == 'customer_reassigned') 'Registered customer ID': '',
+    };
+    final f = await workflowForm(
+      context,
+      '${type.replaceAll('_', ' ')}',
+      fields,
+      multiline: {
+        'Reason / work performed',
+        'Fault description',
+        'Site address',
+      },
+      dates: {'Next service date', 'AMC start date', 'AMC end date'},
+      numeric: {'Quantity', 'Meter reading'},
+      choices: {
+        if (type == 'contract_updated') 'Service mode': ['on_call', 'amc'],
+      },
+    );
+    if (f == null) return;
+    try {
+      await callFsmBackend('machineLifecycleEvent', {
+        'machineId': widget.machineId,
+        'idempotencyKey': 'activity_${DateTime.now().microsecondsSinceEpoch}',
+        'type': type,
+        'reason': f['Reason / work performed'],
+        'details': {
+          for (final key in fields.keys.where(
+            (k) => k != 'Reason / work performed',
+          ))
+            const {
+              'Part name': 'partName',
+              'Part number': 'partNumber',
+              'Quantity': 'quantity',
+              'Meter reading': 'meterReading',
+              'Error code': 'errorCode',
+              'Fault description': 'fault',
+              'Next service date': 'nextServiceDate',
+              'Location': 'location',
+              'Site address': 'siteAddress',
+              'Contract number': 'contractNumber',
+              'Service mode': 'serviceMode',
+              'AMC start date': 'amcStartDate',
+              'AMC end date': 'amcEndDate',
+              'Registered customer ID': 'customerId',
+            }[key]!: f[key],
+        },
+      });
+      if (mounted) _reload();
+    } catch (e) {
+      if (mounted) workflowMessage(context, e);
+    }
+  }
+
+  Future<void> _selectOtherMachine({Map<String, dynamic>? reading}) async {
+    try {
+      final result = await callFsmBackend('machineDirectory', {
+        'pageSize': 500,
+      });
+      final labels = <String, String>{
+        for (final m in workflowRows(
+          result['rows'],
+        ).where((r) => r['id'] != widget.machineId))
+          '${m['brand']} · ${m['serialNumber'] ?? 'Serial pending'} · ${m['model'] ?? ''} · ${m['customerName'] ?? ''} (${m['id']})':
+              '${m['id']}',
+      };
+      if (!mounted) return;
+      if (labels.isEmpty) {
+        workflowMessage(context, 'Register the destination machine first.');
+        return;
+      }
+      final f = await workflowForm(
+        context,
+        reading == null
+            ? 'Merge machine histories'
+            : 'Reassign pending counter',
+        {'Destination': labels.keys.first, 'Reason': ''},
+        choices: {'Destination': labels.keys.toList()},
+        multiline: {'Reason'},
+      );
+      if (f == null) return;
+      await callFsmBackend(
+        reading == null ? 'machineMerge' : 'counterReassign',
+        reading == null
+            ? {
+                'sourceId': widget.machineId,
+                'targetId': labels[f['Destination']],
+                'reason': f['Reason'],
+              }
+            : {
+                'machineId': widget.machineId,
+                'counterId': reading['id'],
+                'targetMachineId': labels[f['Destination']],
+                'reason': f['Reason'],
+              },
+      );
+      if (mounted) {
+        workflowMessage(
+          context,
+          reading == null
+              ? 'Histories merged; original records retained.'
+              : 'Reading reassigned for verification.',
+        );
+        _reload();
+      }
+    } catch (e) {
+      if (mounted) workflowMessage(context, e);
+    }
+  }
+
   Future<void> _review(Map<String, dynamic> reading, String decision) async {
     final result = await workflowForm(
       context,
       decision == 'verified' ? 'Verify counter reading' : 'Reject reading',
-      {'Reason': ''},
+      {
+        'Reason': '',
+        if (decision == 'verified') 'Counter reset or replacement': 'No',
+      },
       multiline: {'Reason'},
+      choices: {
+        if (decision == 'verified')
+          'Counter reset or replacement': ['No', 'Yes — start a new epoch'],
+      },
     );
     if (result == null) return;
     final warnings =
@@ -624,6 +940,8 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
         'decision': decision,
         'reason': result['Reason'],
         'acknowledgeAnomalies': warnings,
+        'newEpoch':
+            result['Counter reset or replacement'] == 'Yes — start a new epoch',
       });
       if (mounted) _reload();
     } catch (e) {
@@ -682,6 +1000,16 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
                   icon: const Icon(Icons.add_a_photo_outlined),
                   label: const Text('Add counter'),
                 ),
+                OutlinedButton.icon(
+                  onPressed: _activity,
+                  icon: const Icon(Icons.build_outlined),
+                  label: const Text('Record activity'),
+                ),
+                if (widget.administrator)
+                  TextButton(
+                    onPressed: () => _selectOtherMachine(),
+                    child: const Text('Merge duplicate history'),
+                  ),
                 if (widget.administrator)
                   OutlinedButton(
                     onPressed: () async {
@@ -715,6 +1043,37 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
                   ),
               ],
             ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          MachineInsightsPage(machineId: widget.machineId),
+                    ),
+                  ),
+                  icon: const Icon(Icons.bar_chart),
+                  label: const Text('Verified usage'),
+                ),
+                if (widget.administrator &&
+                    '${m['customerId'] ?? ''}'.isNotEmpty)
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            Customer360Page(customerId: '${m['customerId']}'),
+                      ),
+                    ),
+                    icon: const Icon(Icons.business_outlined),
+                    label: const Text('Customer 360°'),
+                  ),
+              ],
+            ),
             const SizedBox(height: 20),
             Text(
               'Machine details',
@@ -733,6 +1092,29 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
                   'amcEndDate',
                   'contractNumber',
                   'verificationStatus',
+                  'category',
+                  'machineType',
+                  'colourMode',
+                  'assetId',
+                  'firmwareVersion',
+                  'department',
+                  'city',
+                  'state',
+                  'postalCode',
+                  'billingAddress',
+                  'ownershipType',
+                  'purchaseOrRental',
+                  'warrantyStartDate',
+                  'warrantyEndDate',
+                  'contractType',
+                  'contractStatus',
+                  'billingCycle',
+                  'perPageBwRate',
+                  'perPageColourRate',
+                  'assignedEngineerUsername',
+                  'installationEngineerUsername',
+                  'nextServiceDate',
+                  'nextCounterDueDate',
                 ]
                 .where((k) => '${m[k] ?? ''}'.isNotEmpty)
                 .map(
@@ -769,9 +1151,33 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
                         children: [
                           Text(
                             workflowMap(r['counters']).entries
-                                .map((e) => '${e.key}: ${e.value}')
+                                .map(
+                                  (e) => '${counterLabel(e.key)}: ${e.value}',
+                                )
                                 .join('\n'),
                           ),
+                          if ('${r['originalText'] ?? ''}'.isNotEmpty)
+                            ExpansionTile(
+                              title: const Text(
+                                'Original OCR text and extra fields',
+                              ),
+                              children: [
+                                SelectableText(
+                                  '${r['originalText']}\n${workflowMap(r['extendedAttributes']).entries.map((e) => '${e.key}: ${e.value}').join('\n')}',
+                                ),
+                              ],
+                            ),
+                          for (final attachment
+                              in r['attachmentIds'] as List? ?? [])
+                            TextButton.icon(
+                              onPressed: () => openWorkflowAttachment(
+                                context,
+                                '$attachment',
+                                machineId: widget.machineId,
+                              ),
+                              icon: const Icon(Icons.attachment),
+                              label: const Text('View original attachment'),
+                            ),
                           if ((r['warnings'] as List? ?? []).isNotEmpty)
                             Text(
                               'Review: ${(r['warnings'] as List).join(', ')}',
@@ -788,6 +1194,11 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
                                 OutlinedButton(
                                   onPressed: () => _review(r, 'rejected'),
                                   child: const Text('Reject'),
+                                ),
+                                TextButton(
+                                  onPressed: () =>
+                                      _selectOtherMachine(reading: r),
+                                  child: const Text('Wrong machine? Reassign'),
                                 ),
                               ],
                             ),
@@ -849,7 +1260,10 @@ class AttendanceWorkflowPage extends StatefulWidget {
 }
 
 class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
-  DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTime _month = DateTime(
+    DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30)).year,
+    DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30)).month,
+  );
   late Future<Map<String, dynamic>> _data;
   String get _period =>
       '${_month.year}-${_month.month.toString().padLeft(2, '0')}';
@@ -896,7 +1310,7 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
               ListTile(
                 title: Text('${row['date']} · ${row['code']}'),
                 subtitle: Text(
-                  'In: ${workflowTime(workflowMap(row['originalCheckIn'])['eventAt'])}\nOut: ${workflowTime(workflowMap(row['originalCheckOut'])['eventAt'])}\nOfficial: ${workflowMinute(row['officialStartMinute'])}–${workflowMinute(row['officialEndMinute'])}\nLate: ${row['minutesLate']} min · Early: ${row['minutesEarly']} min\n${row['minutesWorked']} working minutes',
+                  'In: ${workflowTime(workflowMap(row['originalCheckIn'])['eventAt'])}\nOut: ${workflowTime(workflowMap(row['originalCheckOut'])['eventAt'])}\nCheck-in location: ${workflowMap(row['originalCheckIn'])['latitude'] ?? 'Unavailable'}, ${workflowMap(row['originalCheckIn'])['longitude'] ?? 'Unavailable'}\nCheck-out location: ${workflowMap(row['originalCheckOut'])['latitude'] ?? 'Unavailable'}, ${workflowMap(row['originalCheckOut'])['longitude'] ?? 'Unavailable'}\nOfficial: ${workflowMinute(row['officialStartMinute'])}–${workflowMinute(row['officialEndMinute'])}\nLate: ${row['minutesLate']} min · Early: ${row['minutesEarly']} min\n${row['minutesWorked']} working minutes',
                 ),
               ),
               for (final d in [
@@ -931,6 +1345,84 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
       'decision': decision,
       'reason': f['Reason'],
     });
+  }
+
+  Future<void> _bulkDays(List<Map<String, dynamic>> rows) async {
+    final selected = <String>{};
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('Select attendance dates'),
+          content: SizedBox(
+            width: 520,
+            height: 400,
+            child: ListView(
+              children: rows
+                  .where((r) => r['active'] == true && r['future'] != true)
+                  .map(
+                    (r) => CheckboxListTile(
+                      value: selected.contains(r['date']),
+                      title: Text('${r['date']} · ${r['code']}'),
+                      subtitle: Text('Late ${r['late']} · Early ${r['early']}'),
+                      onChanged: (v) => set(
+                        () => v == true
+                            ? selected.add('${r['date']}')
+                            : selected.remove('${r['date']}'),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Review selected dates'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || selected.isEmpty || !mounted) return;
+    const labels = {
+      'Approve recorded violation': 'approve_violation',
+      'Waive timing violation': 'waive',
+      'Present / regularized': 'approve_present',
+      'Half day': 'approve_half_day',
+      'Loss of pay': 'approve_lop',
+      'Request clarification': 'request_clarification',
+    };
+    final f = await workflowForm(
+      context,
+      'Bulk attendance review',
+      {'Decision': labels.keys.first, 'Reason': ''},
+      choices: {'Decision': labels.keys.toList()},
+      multiline: {'Reason'},
+    );
+    if (f == null) return;
+    try {
+      final result = await callFsmBackend('bulkAttendanceReview', {
+        'userId': widget.userId,
+        'dates': selected.toList(),
+        'decision': labels[f['Decision']],
+        'reason': f['Reason'],
+      });
+      if (mounted) {
+        final results = workflowRows(result['results']);
+        workflowMessage(
+          context,
+          '${results.where((r) => r['saved'] == true).length} dates reviewed. ${results.where((r) => r['saved'] != true).map((r) => '${r['date']}: ${r['message']}').join(' ')}',
+        );
+        _reload();
+      }
+    } catch (e) {
+      if (mounted) workflowMessage(context, e);
+    }
   }
 
   Future<void> _adjust() async {
@@ -1068,15 +1560,30 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
                     child: Padding(
                       padding: const EdgeInsets.all(16),
                       child: Text(
-                        'Status: ${approval['status']}\nPresent ${data['presentDays']} · Absent ${data['absentDays']} · Half days ${data['halfDays']}\nLate ${data['lateArrivals']} · Early ${data['earlyDepartures']}\nPending reviews ${data['pendingMandatoryReviews']} · Regularizations ${data['pendingRegularizations']}\nApproved leave deductions ${data['approvedLeaveDeductionDays']} · Proposed ${data['proposedLeaveDays']}\nPayable ${data['payableDays']} · Unpaid ${data['unpaidDays']} days\nLeave balance: ${workflowRows(data['leaveBalanceSnapshot']).map((r) => '${r['name']} ${r['closing']}').join(' · ')}',
+                        'Status: ${approval['status']}\nPresent ${data['presentDays']} · Absent ${data['absentDays']} · Half days ${data['halfDays']}\nLate ${data['lateArrivals']} · Early ${data['earlyDepartures']}\nCarried late arrivals ${data['lateCarryForwardCount'] ?? 0} · Threshold ${data['lateThresholdEvery'] ?? 3} · Remaining ${data['remainingBeforeLateProposal'] ?? 3}\nPending reviews ${data['pendingMandatoryReviews']} · Regularizations ${data['pendingRegularizations']}\nApproved leave deductions ${data['approvedLeaveDeductionDays']} · Proposed ${data['proposedLeaveDays']}\nPayable ${data['payableDays']} · Unpaid ${data['unpaidDays']} days\nLeave balance: ${workflowRows(data['leaveBalanceSnapshot']).map((r) => '${r['name']} ${r['closing']}').join(' · ')}',
                       ),
                     ),
                   ),
+                  if (data['sourceInputsChanged'] == true)
+                    const Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text(
+                          'Source records changed after approval. This calendar shows the locked snapshot. Reopen and review attendance before payroll can proceed.',
+                        ),
+                      ),
+                    ),
                   if (widget.administrator)
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: [
+                        if (approval['locked'] != true)
+                          OutlinedButton.icon(
+                            onPressed: () => _bulkDays(rows),
+                            icon: const Icon(Icons.checklist),
+                            label: const Text('Review multiple dates'),
+                          ),
                         if (approval['locked'] != true)
                           FilledButton.icon(
                             onPressed: _busy
@@ -1260,41 +1767,32 @@ class _EmployeeDeductionsPageState extends State<EmployeeDeductionsPage> {
                           Text(
                             'Gross ₹${e['grossPay']}\nTotal deductions ₹${e['deductionPay']}\nPer-day salary ₹${e['perDaySalary'] ?? '—'}\nPayable ${e['paidBasisDays']} days · Unpaid ${e['unpaidLeaveDays']} days',
                           ),
-                          ...workflowRows(e['deductions']).map(
-                            (d) => ListTile(
+                          ...workflowRows(e['deductions']).asMap().entries.map((
+                            entry,
+                          ) {
+                            final d = entry.value;
+                            return ListTile(
                               contentPadding: EdgeInsets.zero,
                               title: Text(
                                 '${d['description']} · ₹${d['amount']}',
                               ),
                               subtitle: Text(
-                                '${d['category']} · ${d['days']} days × ₹${d['rate']}\n${d['remarks'] ?? ''}',
+                                '${d['category']} · ${d['days']} days × ₹${d['rate']}\nDates: ${(d['dates'] as List? ?? []).join(', ')}\nApproval: ${d['approvalReference'] ?? 'Salary configuration'}\n${d['remarks'] ?? ''}',
                               ),
-                            ),
-                          ),
+                              trailing: IconButton(
+                                tooltip: 'Ask about this deduction',
+                                icon: const Icon(Icons.help_outline),
+                                onPressed: () => raisePayrollClarification(
+                                  context,
+                                  e,
+                                  deductionIndex: entry.key,
+                                ),
+                              ),
+                            );
+                          }),
                           OutlinedButton.icon(
-                            onPressed: () async {
-                              final f = await workflowForm(
-                                context,
-                                'Ask about this payroll',
-                                {'Explanation': ''},
-                                multiline: {'Explanation'},
-                              );
-                              if (f == null) return;
-                              try {
-                                await callFsmBackend('raisePayrollQuery', {
-                                  'payrollId': e['id'],
-                                  'explanation': f['Explanation'],
-                                });
-                                if (context.mounted)
-                                  workflowMessage(
-                                    context,
-                                    'Your query has been submitted.',
-                                  );
-                              } catch (error) {
-                                if (context.mounted)
-                                  workflowMessage(context, error);
-                              }
-                            },
+                            onPressed: () =>
+                                raisePayrollClarification(context, e),
                             icon: const Icon(Icons.help_outline),
                             label: const Text('Request clarification'),
                           ),

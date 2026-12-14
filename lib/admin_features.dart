@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'fsm_backend.dart';
 import 'workflow_portal.dart';
+import 'workflow_insights.dart';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:excel/excel.dart' show Excel, TextCellValue;
@@ -1581,12 +1582,10 @@ class LeaveApprovalsPage extends StatelessWidget {
     );
     if (confirmed != true) return;
     try {
-      await doc.reference.update({
+      await callFsmBackend('reviewLeaveRequest', {
+        'id': doc.id,
         'status': decision,
-        'reviewedByUid': administratorUid,
-        'reviewedAt': FieldValue.serverTimestamp(),
-        'reviewerRemarks': remarks.text.trim(),
-        'updatedAt': FieldValue.serverTimestamp(),
+        'reason': remarks.text.trim(),
       });
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -2595,6 +2594,43 @@ class AdminMorePage extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 8),
+      _AdminActionTile(
+        icon: Icons.print_outlined,
+        title: 'Machines and counter collection',
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => const MachineLifecyclePage()),
+        ),
+      ),
+      _AdminActionTile(
+        icon: Icons.approval_outlined,
+        title: 'Monthly attendance approval',
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => const AttendanceWorkflowPage(administrator: true),
+          ),
+        ),
+      ),
+      _AdminActionTile(
+        icon: Icons.question_answer_outlined,
+        title: 'Payroll clarification inbox',
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) =>
+                const PayrollClarificationCenter(administrator: true),
+          ),
+        ),
+      ),
+      _AdminActionTile(
+        icon: Icons.document_scanner_outlined,
+        title: 'Counter reading templates',
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => const CounterTemplatePage()),
+        ),
+      ),
       _AdminActionTile(
         icon: Icons.folder_shared_outlined,
         title: 'Exited employees',

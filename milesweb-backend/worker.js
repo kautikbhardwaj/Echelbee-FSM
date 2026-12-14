@@ -72,6 +72,7 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
       });
     } catch (error) {
       const retry = job.attempts < 9;
+      if(job.handler==='deliverWorkflowNotification')await db.doc('notifications/'+job.data.id).set({deliveryStatus:retry?'retry_pending':'failed',lastDeliveryError:error.code||error.name||'failed',deliveryAttempts:FieldValue.arrayUnion({attempt:job.attempts,at:new Date().toISOString(),outcome:'failed',code:error.code||error.name||'failed'}),updatedAt:FieldValue.serverTimestamp()},{merge:true});
       await ref.update({
         state: retry ? "pending" : "failed",
         notBefore: Timestamp.fromMillis(

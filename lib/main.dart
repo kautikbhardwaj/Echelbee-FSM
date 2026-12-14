@@ -8,6 +8,7 @@ import 'package:firebase_core/firebase_core.dart';
 
 import 'fsm_backend.dart';
 import 'workflow_portal.dart';
+import 'workflow_insights.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -1717,6 +1718,46 @@ class AdminUsersPage extends StatelessWidget {
                                 ),
                               PopupMenuButton<String>(
                                 onSelected: (value) {
+                                  if (value == 'attendance_exemption') {
+                                    final now = DateTime.now().toUtc().add(
+                                      const Duration(hours: 5, minutes: 30),
+                                    );
+                                    final today =
+                                        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+                                    workflowForm(
+                                      context,
+                                      'Attendance exemption',
+                                      {
+                                        'Exemption': 'Enabled',
+                                        'Start date': today,
+                                        'End date': today,
+                                        'Reason': '',
+                                      },
+                                      choices: {
+                                        'Exemption': ['Enabled', 'Disabled'],
+                                      },
+                                      dates: {'Start date', 'End date'},
+                                      multiline: {'Reason'},
+                                    ).then((f) async {
+                                      if (f == null) return;
+                                      try {
+                                        await callFsmBackend(
+                                          'setEmployeeAttendanceExemption',
+                                          {
+                                            'userId': doc.id,
+                                            'enabled':
+                                                f['Exemption'] == 'Enabled',
+                                            'startDate': f['Start date'],
+                                            'endDate': f['End date'],
+                                            'reason': f['Reason'],
+                                          },
+                                        );
+                                      } catch (e) {
+                                        if (context.mounted)
+                                          workflowMessage(context, e);
+                                      }
+                                    });
+                                  }
                                   if (value == 'web_access') {
                                     callFsmBackend('setEmployeeWebAccess', {
                                       'userId': doc.id,
@@ -1771,6 +1812,11 @@ class AdminUsersPage extends StatelessWidget {
                                             ? 'Disable employee web access'
                                             : 'Enable employee web access',
                                       ),
+                                    ),
+                                  if (role == 'employee')
+                                    const PopupMenuItem(
+                                      value: 'attendance_exemption',
+                                      child: Text('Attendance exemption'),
                                     ),
                                   const PopupMenuItem(
                                     value: 'edit',
@@ -5289,11 +5335,10 @@ class _LeaveRequestCard extends StatelessWidget {
                   );
                   if (confirmed != true) return;
                   try {
-                    await document.reference.update({
+                    await callFsmBackend('reviewLeaveRequest', {
+                      'id': document.id,
                       'status': 'cancelled',
-                      'cancelledByUid': employeeUid,
-                      'cancelledAt': FieldValue.serverTimestamp(),
-                      'updatedAt': FieldValue.serverTimestamp(),
+                      'reason': 'Employee cancelled leave',
                     });
                   } on FirebaseException catch (error) {
                     if (context.mounted) {
@@ -5485,6 +5530,19 @@ class ProfileTab extends StatelessWidget {
             context,
             MaterialPageRoute<void>(
               builder: (_) => NotificationsPage(userId: user.uid),
+            ),
+          ),
+        ),
+      ),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.question_answer_outlined),
+          title: const Text('My payroll queries'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => const PayrollClarificationCenter(),
             ),
           ),
         ),

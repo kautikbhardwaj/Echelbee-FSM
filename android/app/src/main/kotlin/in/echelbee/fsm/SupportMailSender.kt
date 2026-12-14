@@ -11,6 +11,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 internal object SupportMailSender {
+    @Volatile var isolatedTest = false
     private const val ENDPOINT = "https://echelbee.in/fsm-portal/api/support-alert.php"
 
     fun send(
@@ -48,6 +49,7 @@ internal object SupportMailSender {
         failedAttempts: org.json.JSONArray,
         completed: (Boolean) -> Unit,
     ) {
+        if (BuildConfig.DEBUG && isolatedTest) { completed(false); return }
         val user = FirebaseAuth.getInstance().currentUser
         if (user?.uid != uid) {
             completed(false)

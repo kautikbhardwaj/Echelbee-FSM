@@ -58,3 +58,8 @@ test('IST date boundaries and image fingerprints are stable',()=>{
   assert.equal(d.serialKey(' ab 12-34 '),'AB12-34');
   assert.equal(d.digest(Buffer.from('abc')),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
 });
+
+test('loss of pay cannot exceed the available payable days or produce negative deduction lines',()=>{
+ const snapshot={id:'synthetic',policy:{salaryBasis:'working_days'},calendarDays:31,activeCalendarDays:31,workingDays:27,activeWorkingDays:27,unpaidDays:26,unpaidBreakdown:[{days:26,category:'absence',description:'Approved absence'}]};
+ assert.throws(()=>d.payrollCalculation({salary:{baseMonthlySalary:27000},snapshot,adjustments:[{decision:'approve_lop',days:2}]}),/exceed/);
+});

@@ -36,11 +36,11 @@ void main() {
     );
     expect(
       rows.firstWhere((row) => row.first == 'Gross Earnings'),
-      containsAll(['27000.00', '4000.00']),
+      containsAll(['27,000.00', '4,000.00']),
     );
     expect(
       rows.firstWhere((row) => row.first == 'NET SALARY PAYABLE').last,
-      'INR 23000.00',
+      'INR 23,000.00',
     );
   });
 
