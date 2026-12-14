@@ -353,7 +353,13 @@ class _PayslipRow {
 
 class _PayslipData {
   _PayslipData(Map<String, Object?> data)
-    : period = data['period']?.toString() ?? 'Payroll period',
+    : finalized = data['finalized'] == true,
+      ledgerGross = _asDouble(data['grossPay']),
+      ledgerDeduction = _asDouble(data['deductionPay']),
+      ledgerNet = _asDouble(data['netPay']),
+      ledgerPaidDays = _asDouble(data['paidBasisDays']),
+      username = data['username']?.toString() ?? '',
+      period = data['period']?.toString() ?? 'Payroll period',
       employee = data['employeeName']?.toString() ?? 'Employee',
       employeeId = data['employeeId']?.toString() ?? '',
       salaryBasis = data['salaryBasis']?.toString() ?? 'scheduled_workdays',
@@ -396,6 +402,9 @@ class _PayslipData {
           .map((row) => Map<String, Object?>.from(row))
           .toList();
 
+  final bool finalized;
+  final double ledgerGross, ledgerDeduction, ledgerNet, ledgerPaidDays;
+  final String username;
   final String period;
   final String employee;
   final String employeeId;
@@ -494,6 +503,14 @@ class _PayslipData {
   }
 
   PayrollProration get proration {
+    if (finalized)
+      return PayrollProration(
+        basisDays: basisDays,
+        paidDays: ledgerPaidDays,
+        grossPay: ledgerGross,
+        deductionPay: ledgerDeduction,
+        netPay: ledgerNet,
+      );
     final monthlyDeductions = hasSavedDeductions
         ? savedDeductions
         : deductions.fold<double>(0, (sum, row) => sum + row.value);
@@ -511,7 +528,9 @@ class _PayslipData {
 List<List<String>> buildOptionAPayslipRows(Map<String, Object?> data) {
   final slip = _PayslipData(data);
   final proration = slip.proration;
-  final factor = slip.basisDays <= 0
+  final factor = slip.finalized
+      ? 1.0
+      : slip.basisDays <= 0
       ? 0.0
       : proration.paidDays / slip.basisDays;
   final earnings = slip.earnings
@@ -525,6 +544,7 @@ List<List<String>> buildOptionAPayslipRows(Map<String, Object?> data) {
     ['Ech El Bee Pixel 2 Paper', ''],
     ['SALARY SLIP', 'for the month of ${_periodLabel(slip.period)}'],
     ['EMPLOYEE', slip.employee],
+    if (slip.username.isNotEmpty) ['USERNAME', slip.username],
     ['ECN NO.', slip.employeeId.isEmpty ? '-' : slip.employeeId],
     ['DAYS', '${slip.basisDays}'],
     ['PRESENT DAYS', '${slip.presentDays}'],
@@ -611,7 +631,11 @@ Future<Uint8List> buildOptionAPayslipPdf(
   final logo = companyLogo == null ? null : pw.MemoryImage(companyLogo);
   final slip = _PayslipData(data);
   final proration = slip.proration;
-  final ratio = slip.basisDays <= 0 ? 0.0 : proration.paidDays / slip.basisDays;
+  final ratio = slip.finalized
+      ? 1.0
+      : slip.basisDays <= 0
+      ? 0.0
+      : proration.paidDays / slip.basisDays;
   final earnings = slip.earnings
       .map((row) => _PayslipRow(row.label, _roundMoney(row.value * ratio)))
       .toList();

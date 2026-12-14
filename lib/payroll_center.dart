@@ -958,20 +958,17 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
     remarks.dispose();
     if (result == null || !mounted) return;
     try {
-      final id = '${row.employee.id}_$_period';
-      await _firestore.runTransaction((transaction) async {
-        final entry = _firestore.collection('payrollEntries').doc(id);
-        final status = (await transaction.get(entry)).data()?['status'];
-        if (status == 'paid' || status == 'processed')
-          throw StateError('Finalized payroll cannot be changed.');
-        transaction.set(_firestore.collection('payrollAdjustments').doc(id), {
-          'userId': row.employee.id,
-          'period': _period,
-          'amount': result.$1,
-          'remarks': result.$2,
-          'updatedByUid': widget.administratorUid,
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
+      await callFsmBackend('decidePayrollDeduction', {
+        'userId': row.employee.id,
+        'period': _period,
+        'decision': result.$1 < 0 ? 'approve_debit' : 'approve_credit',
+        'amount': result.$1.abs(),
+        'days': 0,
+        'category': 'manual_salary_adjustment',
+        'reference': 'salary_adjustment',
+        'reason': result.$2.length >= 3
+            ? result.$2
+            : 'Administrator approved salary adjustment',
       });
       if (mounted) setState(() => _data = _load());
     } on FirebaseException catch (error) {
@@ -2466,18 +2463,37 @@ Future<_MonthlyPayrollData> _calculateMonth(
       unpaidLeaveDays: unpaidDays,
       adjustment: adjustmentAmount,
     );
+    final finalEntry =
+        entry != null && ['processed', 'paid'].contains(entry['status']);
     calculations.add(
       _EmployeePayroll(
         employee: employee,
         entry: entry,
         salary: salary,
-        base: base,
-        monthlyGross: monthlyGross,
-        monthlyDeductions: monthlyDeductions,
-        basisDays: monthBasisDays,
-        activeDays: activeDays,
-        unpaidDays: unpaidDays,
-        adjustment: adjustmentAmount,
+        base: finalEntry
+            ? (entry['baseMonthlySalary'] as num?)?.toDouble() ?? base
+            : base,
+        monthlyGross: finalEntry
+            ? (entry['monthlyGrossEarnings'] as num?)?.toDouble() ??
+                  monthlyGross
+            : monthlyGross,
+        monthlyDeductions: finalEntry
+            ? (entry['monthlyDeductions'] as num?)?.toDouble() ??
+                  monthlyDeductions
+            : monthlyDeductions,
+        basisDays: finalEntry
+            ? (entry['monthBasisDays'] as num?)?.toInt() ?? monthBasisDays
+            : monthBasisDays,
+        activeDays: finalEntry
+            ? (entry['activeDays'] as num?)?.toInt() ?? activeDays
+            : activeDays,
+        unpaidDays: finalEntry
+            ? (entry['unpaidLeaveDays'] as num?)?.toDouble() ?? unpaidDays
+            : unpaidDays,
+        adjustment: finalEntry
+            ? (entry['payrollAdjustment'] as num?)?.toDouble() ??
+                  adjustmentAmount
+            : adjustmentAmount,
         remarks: remarks,
         netPay: entry != null && ['processed', 'paid'].contains(entry['status'])
             ? (entry['netPay'] as num).toDouble()
@@ -2488,7 +2504,10 @@ Future<_MonthlyPayrollData> _calculateMonth(
             .map((row) => row.toMap())
             .toList(),
         punchVersions: versionsByEmployee[employee.id] ?? const {},
-        presentDays: (checkIns[employee.id] ?? {}).length,
+        presentDays: finalEntry
+            ? (entry['presentDays'] as num?)?.toInt() ??
+                  (checkIns[employee.id] ?? {}).length
+            : (checkIns[employee.id] ?? {}).length,
         latePenaltyDays: latePenaltyDays,
         latePenaltyDates: latePenaltyDates,
         latePenaltyUnpaidDays: latePenaltyUnpaidDays,
