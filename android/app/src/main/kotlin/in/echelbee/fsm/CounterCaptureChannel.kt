@@ -23,6 +23,12 @@ class CounterCaptureChannel(private val context: Context, messenger: BinaryMesse
         }
         MethodChannel(messenger, "in.echelbee.fsm/counterCapture").setMethodCallHandler { call, result ->
             when (call.method) {
+                "configureTestEnvironment" -> {
+                    if (BuildConfig.DEBUG) {
+                        context.getSharedPreferences("fsm_debug_testing", Context.MODE_PRIVATE).edit().putBoolean("useEmulators", true).apply()
+                        result.success(true)
+                    } else result.notImplemented()
+                }
                 "recognize" -> {
                     val bytes = call.argument<ByteArray>("bytes")
                     if (bytes == null || bytes.size > 12 * 1024 * 1024) result.error("invalid_image", "Use a photo smaller than 12 MB.", null)

@@ -11,8 +11,8 @@ import androidx.work.WorkerParameters
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.FirebaseAuth
 import java.net.URL
+import java.net.HttpURLConnection
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.HttpsURLConnection
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -43,7 +43,9 @@ class CounterSyncWorker(context: Context, parameters: WorkerParameters) : Worker
     private fun post(action: String, body: JSONObject): JSONObject {
         val user = FirebaseAuth.getInstance().currentUser ?: error("Sign in required")
         val token = Tasks.await(user.getIdToken(false), 30, TimeUnit.SECONDS).token ?: error("Token unavailable")
-        val connection = URL("https://echelbee.in/fsm-api/$action").openConnection() as HttpsURLConnection
+        val testMode = BuildConfig.DEBUG && applicationContext.getSharedPreferences("fsm_debug_testing", Context.MODE_PRIVATE).getBoolean("useEmulators", false)
+        val base = if (testMode) "http://10.0.2.2:3001" else "https://echelbee.in"
+        val connection = URL("$base/fsm-api/$action").openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"; connection.connectTimeout = 30000; connection.readTimeout = 60000; connection.instanceFollowRedirects = false
             connection.setRequestProperty("Authorization", "Bearer $token"); connection.setRequestProperty("Content-Type", "application/json"); connection.doOutput = true

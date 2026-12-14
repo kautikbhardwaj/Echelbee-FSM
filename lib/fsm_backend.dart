@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:http/http.dart' as http;
+import 'package:flutter/foundation.dart';
 
 /// Calls the authenticated backend hosted on the company's existing MilesWeb plan.
 Future<Map<String, dynamic>> callFsmBackend(
@@ -67,7 +68,9 @@ Future<Map<String, dynamic>> callFsmBackend(
   try {
     response = await http
         .post(
-          Uri.https('echelbee.in', '/fsm-api/$action'),
+          !kReleaseMode && const bool.fromEnvironment('FSM_TEST_ENV')
+              ? Uri.parse('http://${kIsWeb ? '127.0.0.1' : '10.0.2.2'}:3001/fsm-api/$action')
+              : Uri.https('echelbee.in', '/fsm-api/$action'),
           headers: {
             'Authorization': 'Bearer $token',
             'Content-Type': 'application/json',
