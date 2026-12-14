@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'fsm_backend.dart';
+import 'field_operations.dart';
 import 'pdf_download.dart';
 import 'workflow_portal.dart';
 
@@ -993,6 +994,209 @@ class _CounterTemplatePageState extends State<CounterTemplatePage> {
                 ),
               ),
             ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+Future<void> openWorkflowNotice(
+  BuildContext context,
+  Map<String, dynamic> notice, {
+  bool administrator = false,
+}) async {
+  final action = workflowMap(notice['action']);
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) return;
+  final kind = '${action['kind'] ?? ''}';
+  Widget? destination;
+  if (kind.startsWith('attendance'))
+    destination = AttendanceWorkflowPage(
+      administrator: administrator,
+      userId: administrator ? action['userId'] as String? : user.uid,
+    );
+  if (kind == 'deductions') destination = const EmployeeDeductionsPage();
+  if (kind == 'payroll_queries')
+    destination = PayrollClarificationCenter(administrator: administrator);
+  if (kind == 'machines')
+    destination = action['machineId'] != null
+        ? MachineLifecycleDetail(
+            machineId: '${action['machineId']}',
+            administrator: administrator,
+          )
+        : MachineLifecyclePage(administrator: administrator);
+  if (kind == 'field_work')
+    destination = administrator
+        ? AdminFieldOperationsPage(administratorUid: user.uid)
+        : EmployeeFieldWorkPage(user: user);
+  if (destination != null && context.mounted)
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => destination!),
+    );
+}
+
+class NotificationDeliveryPage extends StatefulWidget {
+  const NotificationDeliveryPage({super.key, this.notificationId});
+  final String? notificationId;
+  @override
+  State<NotificationDeliveryPage> createState() =>
+      _NotificationDeliveryPageState();
+}
+
+class _NotificationDeliveryPageState extends State<NotificationDeliveryPage> {
+  String _status = '';
+  int _limit = 100;
+  Future<void> _action(String id, String action) async {
+    final f = await workflowForm(
+      context,
+      action == 'retryWorkflowNotification'
+          ? 'Retry delivery'
+          : 'Resolve notification',
+      {'Reason': ''},
+      multiline: {'Reason'},
+    );
+    if (f == null) return;
+    try {
+      await callFsmBackend(action, {
+        'id': id,
+        'reason': f['Reason'],
+        'resolved': action == 'acknowledgeNotification',
+      });
+      if (mounted) workflowMessage(context, 'Saved.');
+    } catch (e) {
+      if (mounted) workflowMessage(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Notification delivery and history')),
+    body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: widget.notificationId == null
+          ? FirebaseFirestore.instance
+                .collection('notifications')
+                .orderBy('createdAt', descending: true)
+                .limit(_limit)
+                .snapshots()
+          : FirebaseFirestore.instance
+                .collection('notifications')
+                .where(FieldPath.documentId, isEqualTo: widget.notificationId)
+                .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError)
+          return const Center(
+            child: Text('Notification history could not be loaded.'),
+          );
+        if (!snapshot.hasData)
+          return const Center(child: CircularProgressIndicator());
+        final rows = snapshot.data!.docs
+            .where(
+              (d) => _status.isEmpty || d.data()['deliveryStatus'] == _status,
+            )
+            .toList();
+        return ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Wrap(
+              spacing: 8,
+              children:
+                  {
+                        '': 'All',
+                        'sent': 'Accepted',
+                        'pending': 'Queued',
+                        'retry_pending': 'Retry pending',
+                        'failed': 'Failed',
+                      }.entries
+                      .map(
+                        (e) => ChoiceChip(
+                          label: Text(e.value),
+                          selected: _status == e.key,
+                          onSelected: (_) => setState(() => _status = e.key),
+                        ),
+                      )
+                      .toList(),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Accepted means the mail or push provider accepted the notification. It does not confirm inbox placement or that a person read it.',
+            ),
+            ...rows.map((doc) {
+              final row = doc.data();
+              return Card(
+                child: ExpansionTile(
+                  title: Text(
+                    '${row['employeeName'] ?? ''} · ${row['title'] ?? 'Update'}',
+                  ),
+                  subtitle: Text(
+                    '${workflowTime(row['createdAt'])} · ${row['severity'] ?? 'information'} · ${row['deliveryStatus'] ?? 'Legacy in-app notice'}',
+                  ),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SelectableText(
+                            '${row['message'] ?? ''}\nUsername: @${row['employeeUsername'] ?? ''}\nEmail: ${row['emailStatus'] ?? 'Not requested'}\nPush: ${row['pushStatus'] ?? 'Pending'}\nState: ${row['status'] ?? 'unread'}\nLast error: ${row['lastDeliveryError'] ?? '—'}',
+                          ),
+                          for (final attempt in workflowRows(
+                            row['deliveryAttempts'],
+                          ))
+                            Text(
+                              '${workflowTime(attempt['at'])} · ${attempt['outcome']} · ${attempt['code']}',
+                            ),
+                          if (row['acknowledgedAt'] != null)
+                            Text(
+                              'Acknowledged ${workflowTime(row['acknowledgedAt'])} by @${row['acknowledgedByUsername']}',
+                            ),
+                          if (row['resolvedAt'] != null)
+                            Text(
+                              'Resolved ${workflowTime(row['resolvedAt'])}: ${row['resolution']}',
+                            ),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              TextButton(
+                                onPressed: () => openWorkflowNotice(
+                                  context,
+                                  row,
+                                  administrator: true,
+                                ),
+                                child: const Text('Open related record'),
+                              ),
+                              if (row['deliveryStatus'] == 'failed' ||
+                                  row['deliveryStatus'] == 'retry_pending')
+                                TextButton(
+                                  onPressed: () => _action(
+                                    doc.id,
+                                    'retryWorkflowNotification',
+                                  ),
+                                  child: const Text('Retry delivery'),
+                                ),
+                              if (row['status'] != 'resolved')
+                                TextButton(
+                                  onPressed: () => _action(
+                                    doc.id,
+                                    'acknowledgeNotification',
+                                  ),
+                                  child: const Text('Resolve'),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            if (widget.notificationId == null && snapshot.data!.size >= _limit)
+              OutlinedButton(
+                onPressed: () => setState(() => _limit += 100),
+                child: const Text('Load earlier notifications'),
+              ),
           ],
         );
       },

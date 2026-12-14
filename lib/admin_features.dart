@@ -2613,6 +2613,16 @@ class AdminMorePage extends StatelessWidget {
         ),
       ),
       _AdminActionTile(
+        icon: Icons.mark_email_read_outlined,
+        title: 'Notification delivery and history',
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => const NotificationDeliveryPage(),
+          ),
+        ),
+      ),
+      _AdminActionTile(
         icon: Icons.question_answer_outlined,
         title: 'Payroll clarification inbox',
         onTap: () => Navigator.push(
@@ -2784,12 +2794,32 @@ class AdminMorePage extends StatelessWidget {
 }
 
 class NotificationsPage extends StatelessWidget {
-  const NotificationsPage({super.key, required this.userId});
+  const NotificationsPage({
+    super.key,
+    required this.userId,
+    this.administrator = false,
+  });
+  final bool administrator;
   final String userId;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Notifications')),
+    appBar: AppBar(
+      title: const Text('Notifications'),
+      actions: [
+        if (administrator)
+          IconButton(
+            tooltip: 'Delivery history',
+            icon: const Icon(Icons.mark_email_read_outlined),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => const NotificationDeliveryPage(),
+              ),
+            ),
+          ),
+      ],
+    ),
     body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance
           .collection('notifications')
@@ -2843,12 +2873,19 @@ class NotificationsPage extends StatelessWidget {
                   '${data['message'] ?? ''}\n${_time(data['createdAt'])}',
                 ),
                 isThreeLine: true,
-                onTap: read
-                    ? null
-                    : () => doc.reference.update({
-                        'read': true,
-                        'readAt': FieldValue.serverTimestamp(),
-                      }),
+                onTap: () async {
+                  if (!read)
+                    await doc.reference.update({
+                      'read': true,
+                      'readAt': FieldValue.serverTimestamp(),
+                    });
+                  if (context.mounted)
+                    await openWorkflowNotice(
+                      context,
+                      data,
+                      administrator: administrator,
+                    );
+                },
               ),
             );
           },

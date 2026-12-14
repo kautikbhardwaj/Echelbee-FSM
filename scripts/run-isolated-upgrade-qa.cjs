@@ -13,7 +13,7 @@ const {createWorkflowContext}=require('../milesweb-backend/workflow-common'),{cr
 async function main(){
   const rulesSdk=require('node:module').createRequire(path.join(root,'rules-tests/package.json'))('@firebase/rules-unit-testing');
   const environment=await rulesSdk.initializeTestEnvironment({projectId:'ech-el-bee-fsm',firestore:{host:'127.0.0.1',port:8080,rules:fs.readFileSync(path.join(root,'firestore.rules'),'utf8')}});await environment.cleanup();
-  const password=crypto.randomBytes(18).toString('base64url')+'A!1';
+  const accountPath=path.join(privateFolder,'qa-accounts.json');const password=fs.existsSync(accountPath)?JSON.parse(fs.readFileSync(accountPath,'utf8')).password:crypto.randomBytes(18).toString('base64url')+'A!1';
   for(const [uid,username,role]of [['qa61_admin','qaadmin','admin'],['qa61_engineer','qaengineer','employee'],['qa61_second','qasecond','employee']]){
     try{await authApi.getUser(uid);}catch(e){if(e.code!=='auth/user-not-found')throw e;await authApi.createUser({uid,email:username+'@users.echelbee.invalid',password,displayName:'Synthetic '+username});}
     await db.doc('users/'+uid).set({username,fullName:'Synthetic '+username,role,accountStatus:'active',employeeId:uid==='qa61_engineer'?'QA61-A':uid==='qa61_second'?'QA61-B':'QA61-ADMIN',department:'Quality assurance',designation:role==='admin'?'QA Administrator':'QA Engineer',dateOfJoining:'2026-01-01',isDeleted:false,webAccessEnabled:role==='admin',webAccessRevision:0,createdAt:Timestamp.now()},{merge:true});

@@ -945,6 +945,18 @@ class _AdminShellState extends State<AdminShell> {
   @override
   void initState() {
     super.initState();
+    if (kIsWeb && Uri.base.queryParameters['notification']
+        case final String id) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted)
+          Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => NotificationDeliveryPage(notificationId: id),
+            ),
+          );
+      });
+    }
     _reconcileExitedEmployees();
     _backfillTrashFlags();
     _machineIndexSubscription = FirebaseFirestore.instance
@@ -1130,7 +1142,8 @@ class _AdminShellState extends State<AdminShell> {
         onOpenTab: (index) => setState(() => _index = index),
         onOpenNotifications: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
-            builder: (_) => NotificationsPage(userId: widget.user.uid),
+            builder: (_) =>
+                NotificationsPage(userId: widget.user.uid, administrator: true),
           ),
         ),
         onOpenFieldOperations: (filter) => Navigator.of(context).push(
@@ -1191,8 +1204,10 @@ class _AdminShellState extends State<AdminShell> {
                         name: widget.profile['fullName'] as String? ?? 'Admin',
                         onNotifications: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
-                            builder: (_) =>
-                                NotificationsPage(userId: widget.user.uid),
+                            builder: (_) => NotificationsPage(
+                              userId: widget.user.uid,
+                              administrator: true,
+                            ),
                           ),
                         ),
                         onSettings: () => Navigator.of(context).push(
