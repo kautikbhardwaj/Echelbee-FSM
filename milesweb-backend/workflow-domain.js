@@ -1,0 +1,169 @@
+"use strict";
+const { createHash } = require('node:crypto');
+const IST = 19800000;
+const text = value => typeof value === 'string' ? value.trim() : '';
+const millis = value => value?.toMillis?.() ?? (typeof value === 'string' ? Date.parse(value) : typeof value === 'number' ? value : NaN);
+const dayKey = value => new Date(millis(value) + IST).toISOString().slice(0, 10);
+const monthKey = value => dayKey(value).slice(0, 7);
+const digest = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
+const round = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+const serialKey = value => text(value).toUpperCase().replace(/[\s\u200b]/g, '');
+function brandKey(value) {
+  const upper = text(value).toUpperCase();
+  return /\bRICOH\b/.test(upper) ? 'RICOH' : /\bSHARP\b/.test(upper) ? 'SHARP' : 'UNIDENTIFIED';
+}
+function attendancePolicy(raw = {}) {
+  const n = (key, fallback, max = 180) => Number.isFinite(Number(raw[key])) ? Math.max(0, Math.min(max, Number(raw[key]))) : fallback;
+  return {
+    ...raw,
+    workStartMinute: n('workStartMinute', 570, 1439),
+    workEndMinute: n('workEndMinute', 1065, 1439),
+    saturdayEndMinute: n('saturdayEndMinute', 870, 1439),
+    lateArrivalGraceMinutes: n('lateArrivalGraceMinutes', 0),
+    earlyDepartureGraceMinutes: raw.independentDepartureGrace === true ? n('earlyDepartureGraceMinutes', 0) : n('lateArrivalGraceMinutes', 0),
+    latePenaltyEvery: Math.max(1, n('latePenaltyEvery', 3, 30)),
+    countingMode: raw.countingMode === 'carry_forward' ? 'carry_forward' : 'monthly',
+    minimumFullDayMinutes: n('minimumFullDayMinutes', 0, 1440),
+    minimumHalfDayMinutes: n('minimumHalfDayMinutes', 0, 1440),
+    salaryBasis: ['working_days', 'calendar_days', 'fixed_days'].includes(raw.salaryBasis) ? raw.salaryBasis : 'working_days',
+    fixedSalaryDays: Math.max(1, n('fixedSalaryDays', 30, 31)),
+  };
+}
+function policyForDate(date, base, versions = [], employee = {}) {
+  const eligible = versions.filter(p => p.effectiveDate <= date).sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate) || (a.revision || 0) - (b.revision || 0));
+  const selected = eligible.at(-1) || base;
+  const exemption = employee.attendanceExemption || {};
+  const applies = (!exemption.startDate || exemption.startDate <= date) && (!exemption.endDate || exemption.endDate >= date);
+  return attendancePolicy({ ...selected, ...(applies ? exemption.policyOverrides || {} : {}), exempt: applies && exemption.enabled === true });
+}
+function classifyPunches(date, checkIn, checkOut, policy, { holiday = false, paidLeave = false } = {}) {
+  policy = attendancePolicy(policy);
+  const weekday = new Date(date + 'T12:00:00Z').getUTCDay();
+  const start = policy.workStartMinute;
+  const end = weekday === 6 ? policy.saturdayEndMinute : policy.workEndMinute;
+  const timeMinute = punch => { const at = millis(punch?.eventAt); if (!Number.isFinite(at)) return null; const d = new Date(at + IST); return d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60; };
+  const inAt = timeMinute(checkIn), outAt = timeMinute(checkOut);
+  const exempt = weekday === 0 || holiday || paidLeave || policy.exempt === true || checkIn?.latePenaltyExempt || checkIn?.attendanceRegularized || checkIn?.officialDutyExempt;
+  const late = !exempt && inAt !== null && inAt > start + policy.lateArrivalGraceMinutes;
+  const early = !exempt && outAt !== null && outAt < end - policy.earlyDepartureGraceMinutes;
+  const minutesWorked = inAt !== null && outAt !== null ? Math.max(0, (millis(checkOut.eventAt) - millis(checkIn.eventAt)) / 60000) : 0;
+  const outsideDate = [checkIn, checkOut].some(p => p && Number.isFinite(millis(p.eventAt)) && dayKey(p.eventAt) !== date);
+  let code = weekday === 0 ? 'WO' : holiday ? 'H' : !checkIn && !checkOut ? 'A' : !checkIn ? 'MC' : !checkOut ? 'MO' : 'P';
+  let portion = code === 'P' || code === 'H' ? 1 : 0;
+  if (code === 'P' && weekday === 6 && outAt < end - policy.earlyDepartureGraceMinutes) { code = 'HD'; portion = 0.5; }
+  if (code === 'P' && policy.minimumFullDayMinutes > 0 && minutesWorked < Math.max(0, policy.minimumFullDayMinutes - policy.lateArrivalGraceMinutes - policy.earlyDepartureGraceMinutes)) {
+    code = 'HD'; portion = minutesWorked >= policy.minimumHalfDayMinutes ? 0.5 : 0;
+  }
+  if (outsideDate || (checkIn && checkOut && millis(checkOut.eventAt) < millis(checkIn.eventAt))) { code = 'REG'; portion = 0; }
+  return { date, code, portion, late: !!late, early: !!early, minutesLate: inAt === null ? 0 : Math.max(0, Math.ceil(inAt - start)), minutesBeyondGrace: late ? Math.ceil(inAt - start - policy.lateArrivalGraceMinutes) : 0, minutesEarly: outAt === null ? 0 : Math.max(0, Math.ceil(end - outAt)), minutesEarlyBeyondGrace: early ? Math.ceil(end - policy.earlyDepartureGraceMinutes - outAt) : 0, minutesWorked: Math.floor(minutesWorked), officialStartMinute: start, officialEndMinute: end, permittedStartMinute: start + policy.lateArrivalGraceMinutes, permittedEndMinute: end - policy.earlyDepartureGraceMinutes, policyId: policy.id || 'legacy-default', policyRevision: policy.revision || 0, exempt: !!exempt, needsReview: ['MC', 'MO', 'REG'].includes(code) || !![checkIn, checkOut].find(p => p?.networkStatus === 'offline' && !p.clockApprovedBy), originalCheckIn: checkIn || null, originalCheckOut: checkOut || null };
+}
+function monthDays(period) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw Error('Invalid payroll month');
+  const count = new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5)), 0)).getUTCDate();
+  return Array.from({ length: count }, (_, i) => period + '-' + String(i + 1).padStart(2, '0'));
+}
+function payrollCalculation({ salary, snapshot, adjustments = [] }) {
+  const policy = attendancePolicy(snapshot.policy || {});
+  const slabs = Array.isArray(salary.salarySlabs) ? salary.salarySlabs : [];
+  const base = Number(salary.baseMonthlySalary || 0);
+  const earnings = [{ label: 'Basic', amount: base, kind: 'earning' }, ...slabs.filter(s => s.kind !== 'deduction').map(s => ({ ...s, amount: Number(s.amount) }))];
+  if (!slabs.length && salary.fixedAllowance) earnings.push({ label: 'Fixed allowance', amount: Number(salary.fixedAllowance), kind: 'earning' });
+  const grossMonthly = earnings.reduce((s, x) => s + x.amount, 0);
+  const divisor = policy.salaryBasis === 'calendar_days' ? snapshot.calendarDays : policy.salaryBasis === 'fixed_days' ? policy.fixedSalaryDays : snapshot.workingDays;
+  if (!Number.isFinite(divisor) || divisor <= 0 || !Number.isFinite(grossMonthly) || grossMonthly < 0) throw Error('Salary configuration is invalid');
+  const activeBasisDays = policy.salaryBasis === 'calendar_days' ? snapshot.activeCalendarDays : policy.salaryBasis === 'fixed_days' ? Math.min(divisor, snapshot.activeCalendarDays) : snapshot.activeWorkingDays;
+  const additionalLop = adjustments.filter(a => a.decision === 'approve_lop').reduce((s, a) => s + Number(a.days || 0), 0);
+  const unpaid = Math.min(activeBasisDays, Math.max(0, snapshot.unpaidDays + additionalLop));
+  const grossPay = round(grossMonthly * activeBasisDays / divisor);
+  const rate = grossMonthly / divisor;
+  const deductions = [];
+  for (const row of snapshot.unpaidBreakdown || []) if (row.days > 0) deductions.push({ category: row.category, description: row.description, dates: row.dates || [], days: row.days, calculationMethod: policy.salaryBasis, rate: round(rate), amount: round(row.days * rate), approvalReference: snapshot.id });
+  for (const item of adjustments.filter(a => a.decision === 'approve_lop')) deductions.push({ category: item.category || 'negative_leave_adjustment', description: item.reason, dates: item.dates || [], days: item.days, rate: round(rate), amount: round(item.days * rate), approvalReference: item.id, remarks: item.employeeRemarks || '' });
+  const statutory = slabs.filter(s => s.kind === 'deduction');
+  if (!slabs.length && salary.monthlyDeduction) statutory.push({ label: 'Other deductions', amount: Number(salary.monthlyDeduction), kind: 'deduction' });
+  for (const item of statutory) deductions.push({ category: /provident|\bpf\b/i.test(item.label || '') ? 'provident_fund' : /\besi\b/i.test(item.label || '') ? 'esi' : /tds/i.test(item.label || '') ? 'tds' : 'other_authorized', description: item.label, days: 0, rate: item.amount, calculationMethod: 'configured_salary_component', amount: round(Number(item.amount) * activeBasisDays / divisor) });
+  // Round once after adding components; never apply the same leave as both paid leave and LOP.
+  const attendanceDeduction = round(unpaid * rate);
+  const otherDeduction = deductions.filter(d => d.calculationMethod === 'configured_salary_component').reduce((s, d) => s + d.amount, 0);
+  const reimbursements = adjustments.filter(a => a.decision === 'approve_credit').reduce((s, a) => s + Number(a.amount || 0), 0);
+  return { baseMonthlySalary: base, monthlyGross: grossMonthly, monthlyGrossEarnings: grossMonthly, grossPay, monthBasisDays: divisor, activeDays: activeBasisDays, paidBasisDays: Math.max(0, activeBasisDays - unpaid), unpaidLeaveDays: unpaid, presentDays: snapshot.presentDays, salaryBasis: policy.salaryBasis, perDaySalary: round(rate), attendanceDeduction, deductionPay: round(attendanceDeduction + otherDeduction), monthlyDeductions: statutory.reduce((s, x) => s + Number(x.amount), 0), deductions, earningsBreakdown: earnings.map(e => ({ ...e, amount: round(e.amount * activeBasisDays / divisor) })), deductionsBreakdown: deductions.map(d => ({ label: d.description, amount: d.amount, kind: 'deduction' })), reimbursements: round(reimbursements), payrollAdjustment: round(reimbursements), netPay: Math.max(0, round(grossPay - attendanceDeduction - otherDeduction + reimbursements)), salarySlabs: slabs, leaveBalanceSnapshot: snapshot.leaveBalanceSnapshot || [] };
+}
+
+const COUNTER_ALIASES = [
+  ['copierColor', /\bcop(?:ier|y)\s*[: -]?\s*(?:colou?r|full\s*colou?r)/i],
+  ['copierBw', /\bcop(?:ier|y)\s*[: -]?\s*(?:b\s*&\s*w|black\s*(?:&|and)\s*white|mono)/i],
+  ['printerColor', /\bprint(?:er)?\s*[: -]?\s*(?:colou?r|full\s*colou?r)/i],
+  ['printerBw', /\bprint(?:er)?\s*[: -]?\s*(?:b\s*&\s*w|black\s*(?:&|and)\s*white|mono)/i],
+  ['colorTotal', /\b(?:colou?r\s*total|total\s*colou?r|full\s*colou?r)\b/i],
+  ['bwTotal', /\b(?:b\s*&\s*w\s*total|total\s*b\s*&\s*w|black\s*(?:&|and)\s*white|black\s*and\s*white|monochrome|mono\s*total)\b/i],
+  ['duplex', /\b(?:duplex|double\s*sided)\b/i],
+  ['scanner', /\bscan(?:ner|s)?\b/i],
+  ['fax', /\bfax\b/i],
+  ['a3', /\bA3(?:\s*(?:counter|total|pages))?\b/i],
+  ['a4', /\bA4(?:\s*(?:counter|total|pages))?\b/i],
+  ['total', /^\s*(?:[■□*]\s*)?(?:total(?:\s*(?:counter|count|pages|impressions))?|meter\s*(?:reading|total)|grand\s*total)\s*[: -]?/i],
+];
+function parseCounterText(raw, { confidence = null, lines = [], templates = [] } = {}) {
+  raw = text(raw).slice(0, 100000);
+  const rows = raw.replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean);
+  const counters = {}, extendedAttributes = {}, fieldConfidence = {}, warnings = [];
+  const brand = brandKey(raw);
+  const serialMatch = raw.match(/(?:Serial\s*(?:No\.?|Number)?|S\s*\/\s*N|\bS\.?N\.?)\s*[:#-]?\s*([A-Z0-9][A-Z0-9-]{4,31})/i);
+  const serialNumber = serialMatch ? serialKey(serialMatch[1]) : '';
+  const model = rows.map(row => row.match(/(?:Model(?:\s*(?:No\.?|Number))?\s*[:#-]?\s*)([A-Z][A-Z0-9 -]{2,30})/i)?.[1]).find(Boolean)
+    || rows.map(row => row.match(/\b(?:BP|MX|AR|IM|MP|SP|M|P)[ -]?(?:C|MC)?\d{3,5}[A-Z0-9-]{0,8}\b/i)?.[0]).find(Boolean) || '';
+  const number = value => /^\s*[\d, ]{1,18}\s*$/.test(value) ? Number(value.replace(/[, ]/g, '')) : null;
+  function nearbyValue(index, row, match) {
+    const tail = row.slice(match.index + match[0].length).replace(/^\s*[:=-]?\s*/, '');
+    const numeric = tail.match(/(?:^|\s)(\d[\d, ]*)\s*$/)?.[1];
+    if (numeric && number(numeric) !== null) return number(numeric);
+    const bounds = lines.find(line => text(line.text) === row)?.bounds;
+    if (bounds) {
+      const candidate = lines.filter(line => number(text(line.text)) !== null && line.bounds && Math.abs(line.bounds.top - bounds.top) < Math.max(bounds.height || 0, 20) && line.bounds.left > bounds.left).sort((a, b) => a.bounds.left - b.bounds.left)[0];
+      if (candidate) return number(candidate.text);
+    }
+    return rows[index + 1] ? number(rows[index + 1]) : null;
+  }
+  for (const [i, row] of rows.entries()) {
+    let matched = false;
+    for (const [key, regex] of COUNTER_ALIASES) {
+      const match = regex.exec(row); if (!match) continue;
+      const value = nearbyValue(i, row, match);
+      if (value !== null && Number.isSafeInteger(value) && value >= 0) {
+        if (counters[key] !== undefined && counters[key] !== value) warnings.push('conflicting_' + key);
+        else { counters[key] = value; fieldConfidence[key] = confidence === null ? null : Math.min(1, Math.max(0, Number(confidence) > 1 ? Number(confidence) / 100 : Number(confidence))); }
+      }
+      matched = true; break;
+    }
+    const pair = row.match(/^([^:]{2,70})\s*:\s*(.{1,160})$/);
+    if (pair && !matched) extendedAttributes[pair[1].trim()] = pair[2].trim();
+  }
+  for (const template of templates.filter(t => t.enabled === true && (t.brand === brand || t.brand === 'ANY'))) {
+    for (const alias of (template.aliases || []).slice(0, 100)) {
+      if (!/^[A-Za-z][A-Za-z0-9_]{0,50}$/.test(alias.key || '') || typeof alias.label !== 'string') continue;
+      const label = alias.label.toLowerCase();
+      const index = rows.findIndex(row => row.toLowerCase().startsWith(label));
+      if (index >= 0) { const value = number(rows[index].slice(label.length).replace(/^\s*[:=-]\s*/, '')); if (value !== null) counters[alias.key] = value; }
+    }
+  }
+  if (!serialNumber) warnings.push('missing_serial_number');
+  if (brand === 'UNIDENTIFIED') warnings.push('manufacturer_unidentified');
+  if (!Object.keys(counters).length) warnings.push('no_readable_counter');
+  if (serialNumber && /[OIL]/.test(serialNumber)) warnings.push('verify_similar_serial_characters');
+  if (confidence !== null && Number(confidence) < (Number(confidence) > 1 ? 85 : 0.85)) warnings.push('low_ocr_confidence');
+  if (counters.colorTotal !== undefined && counters.copierColor !== undefined && counters.printerColor !== undefined && counters.colorTotal !== counters.copierColor + counters.printerColor) warnings.push('colour_components_do_not_match_total');
+  if (counters.bwTotal !== undefined && counters.copierBw !== undefined && counters.printerBw !== undefined && counters.bwTotal !== counters.copierBw + counters.printerBw) warnings.push('monochrome_components_do_not_match_total');
+  return { brand, model: text(model), serialNumber, counters, extendedAttributes, fieldConfidence, ocrConfidence: confidence, originalText: raw, warnings: [...new Set(warnings)], verificationStatus: warnings.length ? 'pending_verification' : 'ready_for_review', derivedCounters: counters.colorTotal !== undefined && counters.bwTotal !== undefined ? { total: counters.colorTotal + counters.bwTotal } : {} };
+}
+function counterAnomalies(previous, next, { maximumIncrease = 100000, newEpoch = false } = {}) {
+  const result = [];
+  for (const [key, value] of Object.entries(next)) {
+    if (!Number.isSafeInteger(value) || value < 0) { result.push('invalid_' + key); continue; }
+    if (typeof previous[key] !== 'number' || newEpoch) continue;
+    if (value < previous[key]) result.push('counter_decreased_' + key);
+    if (value - previous[key] > maximumIncrease) result.push('unusually_high_' + key);
+  }
+  if (Object.keys(next).length && Object.entries(next).every(([key, value]) => previous[key] === value)) result.push('duplicate_reading');
+  return result;
+}
+module.exports = { IST, text, millis, dayKey, monthKey, digest, round, serialKey, brandKey, attendancePolicy, policyForDate, classifyPunches, monthDays, payrollCalculation, parseCounterText, counterAnomalies };
