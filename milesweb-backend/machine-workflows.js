@@ -68,6 +68,7 @@ function createMachineWorkflows(c) {
       const refs = [ref, ...(identity ? [identity] : [])];
       const [prior, unique] = await tx.getAll(...refs);
       const outstandingCounters=await tx.get(ref.collection('counterReadings').where('status','==','pending_verification'));
+      const masterReviewRef=db.doc('machineReviewQueue/master_'+ref.id),masterReview=await tx.get(masterReviewRef);
       if (unique?.exists && unique.get('machineId') !== ref.id) fail('already-exists', 'Machine identity already registered.');
       const before = prior.data() || {};
       if(before.isDeleted)fail('failed-precondition','Restore this machine from Trash before updating it.');
@@ -90,6 +91,8 @@ function createMachineWorkflows(c) {
         const next = { ...incoming, customerName: incoming.customerName || incoming.organizationName || before.customerName || '', organizationName: incoming.organizationName || incoming.customerName || before.organizationName || '', serviceMode: ['amc', 'on_call'].includes(incoming.serviceMode) ? incoming.serviceMode : before.serviceMode || 'on_call', status: incoming.status || before.status || 'installed', verificationStatus: adminVerifiedEdit && complete ? 'verified' : before.verificationStatus === 'verified' ? 'verified' : complete ? 'pending_verification' : 'incomplete', needsReview: outstandingCounters.size>0 || (!(adminVerifiedEdit && complete) && before.verificationStatus !== 'verified'), isDeleted: false, createdByUid: before.createdByUid || who.uid, createdByUsername: before.createdByUsername || who.username, historyReaderUids: [...new Set([...(before.historyReaderUids || []), ...(who.role === 'employee' ? [who.uid] : [])])], createdAt: before.createdAt || stamp(), updatedAt: stamp(), updatedByUsername: who.username, revision: Number(before.revision || 0) + 1 };
         if (adminVerifiedEdit) { next.verifiedByUsername = who.username; next.verifiedAt = stamp(); }
         tx.set(ref, next, { merge: true });
+        if(next.verificationStatus!=='verified')tx.set(masterReviewRef,{machineId:ref.id,source,status:'pending',submittedByUsername:who.username,reason:'Complete or verify the manufacturer, serial number, model and customer details.',createdAt:masterReview.get('createdAt')||stamp(),updatedAt:stamp()},{merge:true});
+        else if(masterReview.exists&&masterReview.get('status')!=='completed')tx.update(masterReviewRef,{status:'completed',reviewReason:clean(input.reason)||'Master details verified',reviewedByUsername:who.username,updatedAt:stamp()});
         if (identity) tx.set(identity, { machineId: ref.id, brand, serialKey: serial, updatedAt: stamp() });
         const timeline = ref.collection('timeline').doc();
         tx.create(timeline, { type: prior.exists ? 'machine_updated' : 'registered', source, sourceId, actorUsername: who.username, actorUid: who.uid, previousValue: before, updatedValue: incoming, remarks: clean(input.reason || input.remarks, 2000), createdAt: stamp() });

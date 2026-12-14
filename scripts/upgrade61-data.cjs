@@ -25,10 +25,11 @@ async function main(){
  fs.writeFileSync(path.join(output,'firestore.jsonl.gz'),bytes,{flag:'wx',mode:0o600});
  fs.writeFileSync(path.join(output,'manifest.json'),JSON.stringify({project:key.project_id,createdAt:new Date().toISOString(),documents:rows.length,collections:counts,sha256:digest(bytes),authentication:authManifest,complete:true},null,2),{flag:'wx',mode:0o600});
  const users=new Map(rows.filter(r=>/^users\/[^/]+$/.test(r.path)).map(r=>[r.path.split('/')[1],r.data]));
+ const archivedNames=new Map(rows.filter(r=>r.data.sourceCollection==='users'&&r.data.archivedData?.username).map(r=>[r.data.sourceId,r.data.archivedData.username]));
  const updates=[],identities=new Map(),conflicts=[];
  for(const row of rows){const parts=row.path.split('/'),data=row.data,changes={};
   if(parts[0]==='users'&&parts.length===2&&data.role==='employee'&&typeof data.webAccessEnabled!=='boolean')changes.webAccessEnabled=false;
-  const actor=data.userId||data.submittedByUid||data.actorUid;const person=users.get(actor);if(person?.username&&!data.username&&['attendance','attendanceArchives','locations','supportAlerts','leaveRequests','salaryRecords','payrollEntries','callEvents','locationAttemptEvents'].includes(parts[0]))changes.username=person.username;
+  const actor=data.userId||data.submittedByUid||data.actorUid;const person=users.get(actor);const assignedUsername=person?.originalUsername||archivedNames.get(actor)||person?.username;if(assignedUsername&&!data.username&&['attendance','attendanceArchives','locations','supportAlerts','leaveRequests','salaryRecords','payrollEntries','callEvents','locationAttemptEvents'].includes(parts[0]))changes.username=assignedUsername;
   if(parts[0]==='machines'&&parts.length===2){const brand=brandKey(data.brand||data.manufacturer),serial=serialKey(data.serialNumber);if(data.brand!==brand)changes.brand=brand;if(data.manufacturer!==brand)changes.manufacturer=brand;if(data.serialKey!==serial)changes.serialKey=serial;if(!data.verificationStatus)changes.verificationStatus=brand==='UNIDENTIFIED'||!serial||!data.model||!data.customerName?'incomplete':'pending_verification';if(data.needsReview===undefined)changes.needsReview=true;if(serial&&!data.isDeleted&&!data.mergedInto){const identity=digest([brand,serial]);const list=identities.get(identity)||[];list.push({id:parts[1],brand,serial});identities.set(identity,list);}}
   if(Object.keys(changes).length)updates.push({path:row.path,changes});
  }

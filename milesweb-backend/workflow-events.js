@@ -30,7 +30,7 @@ function createWorkflowEvents(c, { attendance, machines }) {
     const machine=(await c.db.doc('machines/'+row.machineId).get()).data()||{};
     const serial=machine.serialNumber||'Serial pending',warnings=row.warnings||[];
     const title=['resolved','completed'].includes(row.status)?'Machine review resolved':warnings.length?'Machine counter requires review':'Machine information requires review';
-    await administrators('machine_review',title,`${machine.brand||'Unidentified'} · ${serial} · ${machine.customerName||'Organization pending'}. ${warnings.join(', ')} ${row.reviewReason||row.reason||''}`,event.params.id+'_'+row.status,{}, {machineId:row.machineId,machineSerialNumber:serial,counterId:row.counterId||null},row.status==='pending');
+    await administrators('machine_review',title,`${machine.brand||'Unidentified'} · ${serial} · ${machine.customerName||'Organization pending'}. ${warnings.join(', ')} ${row.reviewReason||row.reason||''}`,event.params.id+'_'+row.status,{}, {machineId:row.machineId,machineSerialNumber:serial,counterId:row.counterId||null},row.status==='pending'&&!['bulk_import','legacy_migration'].includes(row.source));
   }
   async function leave(event){
     const row=event.data.after.data();if(!row||!row.userId||!['approved','rejected','held','on_hold','cancelled'].includes(row.status))return;

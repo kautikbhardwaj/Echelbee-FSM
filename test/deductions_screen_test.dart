@@ -17,7 +17,7 @@ void main() {
   );
   for (final entry in <String, Widget>{
     'Machine review queue': const MachineReviewQueuePage(),
-    'Counter templates': const CounterTemplatePage(),
+    'Machine usage': const MachineInsightsPage(),
   }.entries) {
     testWidgets(
       '${entry.key} handles an unavailable backend without a refresh crash',
