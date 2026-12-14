@@ -74,7 +74,18 @@ function openRelationalStore(filename){
         run('INSERT INTO payroll_records VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET attendance_id=excluded.attendance_id,status=excluded.status,net_pay=excluded.net_pay,payload=excluded.payload',id,uid(data.userId),data.period||'',approval,data.status||'',Number(data.netPay)||0,json);
       }else if(collection==='notifications')run('INSERT OR REPLACE INTO notification_history VALUES(?,?,?,?,?,?,?)',id,uid(data.userId||data.recipientUid),data.category||data.type||'',data.severity||'information',data.status||'',time(data.createdAt),json);
       sql.exec('COMMIT');return true;
-    }catch(error){sql.exec('ROLLBACK');throw error;}
+    }catch(error){
+      sql.exec('ROLLBACK');
+      if(!/UNIQUE constraint failed|NOT NULL constraint failed|CHECK constraint failed/.test(error.message))throw error;
+      // A malformed legacy row is preserved verbatim and quarantined for review.
+      // Never drop a historical record to make a migration appear successful.
+      sql.exec('BEGIN IMMEDIATE');
+      try{
+        run('INSERT INTO source_records VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET revision_hash=excluded.revision_hash,payload=excluded.payload,archived=excluded.archived,synchronized_at=excluded.synchronized_at',sourcePath,hash,json,removed?1:0,at);
+        run('INSERT OR IGNORE INTO source_revisions VALUES(?,?,?,?,?)',sourcePath,hash,json,removed?1:0,at);
+        run('INSERT OR REPLACE INTO integrity_conflicts VALUES(?,?,?,?,?,0)',digest(sourcePath),sourcePath,error.message.slice(0,300),json,at);sql.exec('COMMIT');return true;
+      }catch(failure){sql.exec('ROLLBACK');throw failure;}
+    }
   }
   function listMachines({brand='',serviceMode='',search='',incomplete=false,uid:reader=null,limit=100,offset=0}={}){
     const predicates=['m.archived=0','m.merged_into IS NULL'],args=[];
@@ -85,9 +96,16 @@ function openRelationalStore(filename){
     if(search){predicates.push('(m.organization LIKE ? ESCAPE \'\\\' OR m.serial_key LIKE ? ESCAPE \'\\\' OR m.location LIKE ? ESCAPE \'\\\' OR m.payload LIKE ? ESCAPE \'\\\')');const q='%'+search.replace(/[\\%_]/g,'\\$&')+'%';args.push(q,q,q,q);}
     const where=predicates.join(' AND '),total=get('SELECT COUNT(*) n FROM machines m WHERE '+where,...args).n;
     const rows=sql.prepare('SELECT m.id,m.payload FROM machines m WHERE '+where+' ORDER BY m.organization,m.id LIMIT ? OFFSET ?').all(...args,Math.min(500,Math.max(1,limit)),Math.max(0,offset));
-    return {total,rows:rows.map(r=>({...JSON.parse(r.payload),id:r.id})),offset,nextOffset:offset+rows.length<total?offset+rows.length:null};
+    const decode=(key,value)=>value?.__firestoreType==='timestamp'?new Date(value.seconds*1000+value.nanoseconds/1e6).toISOString():value;
+    return {total,rows:rows.map(r=>({...JSON.parse(r.payload,decode),id:r.id})),offset,nextOffset:offset+rows.length<total?offset+rows.length:null};
   }
-  return {sql,project,listMachines,integrity:()=>({foreignKeyErrors:sql.prepare('PRAGMA foreign_key_check').all(),check:sql.prepare('PRAGMA quick_check').get(),records:get('SELECT COUNT(*) n FROM source_records').n,conflicts:get('SELECT COUNT(*) n FROM integrity_conflicts WHERE resolved=0').n}),backup:target=>sqlite.backup(sql,target),close:()=>sql.close()};
+  function statistics(reader=null){
+    const scope=reader?' AND EXISTS(SELECT 1 FROM machine_readers r WHERE r.machine_id=m.id AND r.uid=?)':'',args=reader?[reader]:[],where='m.archived=0 AND m.merged_into IS NULL'+scope;
+    const counts={all:0,RICOH:0,SHARP:0,UNIDENTIFIED:0,incomplete:0,amc:0,on_call:0};
+    for(const row of sql.prepare('SELECT manufacturer_id,service_mode,needs_review,model_id,serial_key,organization FROM machines m WHERE '+where).all(...args)){counts.all++;counts[row.manufacturer_id]++;counts[row.service_mode==='amc'?'amc':'on_call']++;if(row.needs_review||!row.model_id||!row.serial_key||!row.organization)counts.incomplete++;}
+    return counts;
+  }
+  return {sql,project,listMachines,statistics,integrity:()=>({foreignKeyErrors:sql.prepare('PRAGMA foreign_key_check').all(),check:sql.prepare('PRAGMA quick_check').get(),records:get('SELECT COUNT(*) n FROM source_records').n,conflicts:get('SELECT COUNT(*) n FROM integrity_conflicts WHERE resolved=0').n}),backup:target=>sqlite.backup(sql,target),close:()=>sql.close()};
 }
 function createRelationalProjection({db,filename,log=console.error}){
   const store=openRelationalStore(filename),subscriptions=[],expected=new Set(),ready=new Set(),machineWatches=new Set();let lastError=null,backupDate=null,backupBusy=false,closed=false;

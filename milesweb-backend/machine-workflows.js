@@ -76,6 +76,10 @@ function createMachineWorkflows(c) {
   };
   actions.machineDirectory = async ({ auth, data }) => {
     const who = await actor(auth);
+    if (c.relational?.status().ready) {
+      const reader = who.role === 'admin' ? null : who.uid;
+      return { ...c.relational.listMachines({ brand: data.brand, serviceMode: data.serviceMode, search: clean(data.search), incomplete: data.incomplete === true, uid: reader, limit: Math.min(500, Number(data.pageSize) || 100), offset: Math.max(0, Number(data.offset) || 0) }), counts: c.relational.statistics(reader) };
+    }
     const query = who.role === 'admin' ? db.collection('machines') : db.collection('machines').where('historyReaderUids', 'array-contains', who.uid);
     const records = (await query.get()).docs.map(doc => ({ ...doc.data(), id: doc.id })).filter(m => !m.isDeleted && !m.mergedInto);
     const counts = { all: records.length, RICOH: 0, SHARP: 0, UNIDENTIFIED: 0, incomplete: 0, amc: 0, on_call: 0 };

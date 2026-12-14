@@ -10,11 +10,12 @@ const { createMonitoringService } = require("./monitoring");
 const { createWorkflowContext } = require('./workflow-common');
 const { createAttendanceWorkflows } = require('./attendance-workflows');
 const { createMachineWorkflows } = require('./machine-workflows');
+const { createRelationalProjection } = require('./relational-store');
 const { createWorkflowEvents } = require('./workflow-events');
 const { createWorkflowNotifications } = require('./workflow-notifications');
 const { createWorker } = require("./worker");
 
-function createHttpServer({ authApi, sessions, worker }) {
+function createHttpServer({ authApi, sessions, worker, relational }) {
   const buckets = new Map();
   const statuses = {
     "invalid-argument": 400,
@@ -70,7 +71,7 @@ function createHttpServer({ authApi, sessions, worker }) {
       .pop();
     if (req.method === "GET" && name === "health")
       return res.end(
-        JSON.stringify({ build: 61, version: "1.1.45", ...worker.status() }),
+        JSON.stringify({ build: 61, version: "1.1.45", ...worker.status(), relational: relational?.status() }),
       );
     if (req.method !== "POST" || !Object.hasOwn(sessions, name)) {
       res.writeHead(404);
@@ -166,6 +167,8 @@ async function main() {
   const db = getFirestore(app),
     authApi = getAuth(app);
   const context = createWorkflowContext({ db, authApi, config });
+  const relational = createRelationalProjection({ db, filename: path.join(path.dirname(configPath), 'fsm-relational.sqlite') });
+  context.relational = relational;
   const attendance = createAttendanceWorkflows(context);
   const machines = createMachineWorkflows(context);
   const notifications = createWorkflowNotifications(context);
@@ -178,14 +181,16 @@ async function main() {
     config,
   });
   const sessions = { ...createSessionService({ db, authApi }), ...attendance.actions, ...machines.actions, ...notifications.actions };
-  const server = createHttpServer({ authApi, sessions, worker });
+  const server = createHttpServer({ authApi, sessions, worker, relational });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>
     console.log("FSM backend build 61 listening on port " + port),
   );
+  relational.start();
   await worker.start();
   events.start();
   const stop = () => {
+    relational.stop();
     events.stop();
     worker.stop();
     server.close(() => process.exit(0));
