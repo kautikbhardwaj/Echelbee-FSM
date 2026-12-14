@@ -76,3 +76,5 @@ __pycache__/
 # Required relational schema is source; private OCR fixtures stay out of Git.
 !/milesweb-backend/db/schema.sql
 /android/app/src/androidTest/assets/qa-private/
+
+/android/.kotlin/

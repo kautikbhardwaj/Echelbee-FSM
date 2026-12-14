@@ -17,7 +17,8 @@ async function main() {
   const release = await get(base + 'releases/cloud.firestore');
   const ruleset = await get('https://firebaserules.googleapis.com/v1/' + release.rulesetName);
   const indexes = await get('https://firestore.googleapis.com/v1/projects/ech-el-bee-fsm/databases/(default)/collectionGroups/-/indexes');
-  const folder = path.join(process.env.FSM_PRIVATE_DIR, 'backup-before-build60');
+  const build=process.env.FSM_BACKUP_BUILD||'60';if(!/^\d+$/.test(build))throw Error('Invalid backup build');
+  const folder = path.join(process.env.FSM_PRIVATE_DIR, 'backup-before-build'+build);
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   for (const [name, data] of Object.entries({release, ruleset, indexes})) {
     const destination = path.join(folder, name + '.json');

@@ -12,12 +12,17 @@ initializeApp({credential:cert(key),projectId:key.project_id});const db=getFires
 function encode(v){if(v instanceof Timestamp)return {__type:'timestamp',seconds:v.seconds,nanoseconds:v.nanoseconds};if(v instanceof GeoPoint)return {__type:'geopoint',latitude:v.latitude,longitude:v.longitude};if(v?.path&&v?.firestore)return {__type:'reference',path:v.path};if(Buffer.isBuffer(v))return {__type:'bytes',base64:v.toString('base64')};if(Array.isArray(v))return v.map(encode);if(v&&typeof v==='object')return Object.fromEntries(Object.entries(v).map(([k,value])=>[k,encode(value)]));return v;}
 async function main(){
  fs.mkdirSync(folder,{recursive:true,mode:0o700});const output=path.join(folder,'backup-'+new Date().toISOString().replace(/[:.]/g,'-'));fs.mkdirSync(output,{mode:0o700});
+ const accounts=[];let nextPage;
+ do{const page=await getAuth().listUsers(1000,nextPage);accounts.push(...page.users.map(u=>u.toJSON()));nextPage=page.pageToken;}while(nextPage);
+ const authBytes=zlib.gzipSync(Buffer.from(JSON.stringify(accounts)));
+ fs.writeFileSync(path.join(output,'auth-users.json.gz'),authBytes,{flag:'wx',mode:0o600});
+ const authManifest={accounts:accounts.length,sha256:digest(authBytes),passwordHashesExported:accounts.filter(u=>!!u.passwordHash).length};
  const rows=[],counts={};
  async function walk(collection){let cursor=null;for(;;){let query=collection.orderBy(FieldPath.documentId()).limit(200);if(cursor)query=query.startAfter(cursor);const page=await query.get();for(const doc of page.docs){rows.push({path:doc.ref.path,data:encode(doc.data())});counts[collection.path]=(counts[collection.path]||0)+1;for(const child of await doc.ref.listCollections())await walk(child);}if(page.size<200)break;cursor=page.docs.at(-1);}}
  for(const collection of await db.listCollections())await walk(collection);
  const bytes=zlib.gzipSync(Buffer.from(rows.map(r=>JSON.stringify(r)).join('\n')+'\n'));
  fs.writeFileSync(path.join(output,'firestore.jsonl.gz'),bytes,{flag:'wx',mode:0o600});
- fs.writeFileSync(path.join(output,'manifest.json'),JSON.stringify({project:key.project_id,createdAt:new Date().toISOString(),documents:rows.length,collections:counts,sha256:digest(bytes),complete:true},null,2),{flag:'wx',mode:0o600});
+ fs.writeFileSync(path.join(output,'manifest.json'),JSON.stringify({project:key.project_id,createdAt:new Date().toISOString(),documents:rows.length,collections:counts,sha256:digest(bytes),authentication:authManifest,complete:true},null,2),{flag:'wx',mode:0o600});
  const users=new Map(rows.filter(r=>/^users\/[^/]+$/.test(r.path)).map(r=>[r.path.split('/')[1],r.data]));
  const updates=[],identities=new Map(),conflicts=[];
  for(const row of rows){const parts=row.path.split('/'),data=row.data,changes={};
