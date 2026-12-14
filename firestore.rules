@@ -1043,7 +1043,7 @@ service cloud.firestore {
       allow create: if false;
       allow update: if admin()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'historyReaderUids', 'isDeleted', 'deletedAt', 'deletedByUid',
+          'historyReaderUids', 'isDeleted', 'trashId', 'deletedAt', 'deletedByUid',
           'deletedByName', 'purgeAt', 'restoredAt', 'restoredByUid', 'updatedAt'
         ]);
       allow delete: if admin()
