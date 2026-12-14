@@ -2,7 +2,7 @@
 const { createHash } = require("node:crypto");
 const { FieldValue, Timestamp } = require("firebase-admin/firestore");
 
-function createWorker({ db, monitoring, log = console.error }) {
+function createWorker({ db, monitoring, attendance, machines, notifications, log = console.error }) {
   const timers = new Map(),
     unsubscribers = [],
     ready = new Set(),
@@ -13,7 +13,7 @@ function createWorker({ db, monitoring, log = console.error }) {
       .update(name + JSON.stringify(data))
       .digest("hex");
   async function schedule(handler, data, options = {}) {
-    if (!["expireLocationRequest", "deliverMonitoringMail"].includes(handler))
+    if (!["expireLocationRequest", "deliverMonitoringMail", "deliverWorkflowNotification"].includes(handler))
       throw Error("Unknown backend task");
     const ref = db.doc("backendTasks/" + hash(handler, data));
     const at = options.scheduleTime || new Date();
@@ -64,7 +64,8 @@ function createWorker({ db, monitoring, log = console.error }) {
     });
     if (!job) return;
     try {
-      await monitoring()[job.handler]({ data: job.data });
+      if (job.handler === 'deliverWorkflowNotification') await notifications.deliver({ data: job.data });
+      else await monitoring()[job.handler]({ data: job.data });
       await ref.update({
         state: "done",
         finishedAt: FieldValue.serverTimestamp(),
@@ -256,6 +257,7 @@ function createWorker({ db, monitoring, log = console.error }) {
       "pending",
       service.queueMonitoringMail,
     );
+    if (notifications) watchPending('notifications', 'deliveryStatus', 'pending', event => schedule('deliverWorkflowNotification', { id: event.params.id }));
     await Promise.all([
       watchEvents(
         "locationAttemptEvents",
@@ -268,7 +270,8 @@ function createWorker({ db, monitoring, log = console.error }) {
         "reportedAt",
         service.resetConnectivityFailures,
       ),
-      watchEvents("attendance", "createdAt", service.saveAttendanceLocation),
+      watchEvents('attendance', 'createdAt', async event => { await service.saveAttendanceLocation(event); if (attendance) await attendance.recordAttendanceEvent(event); }),
+      ...(machines ? [watchEvents('serviceCalls', 'updatedAt', machines.indexWorkOrder)] : []),
     ]);
   }
   function stop() {
@@ -281,7 +284,7 @@ function createWorker({ db, monitoring, log = console.error }) {
     schedule,
     start,
     stop,
-    status: () => ({ ready: ready.size === 8, streams: [...ready] }),
+    status: () => ({ ready: ready.size === 8 + (machines ? 1 : 0) + (notifications ? 1 : 0), streams: [...ready] }),
   };
 }
 module.exports = { createWorker };

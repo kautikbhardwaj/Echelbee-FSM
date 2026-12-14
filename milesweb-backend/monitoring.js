@@ -104,7 +104,12 @@ function createMonitoringService({ db, schedule, config }) {
     const ref = db.doc("supportAlerts/" + id);
     const row = (await ref.get()).data();
     if (!row || row.emailStatus === "sent") return;
+    const profile = (await db.doc('users/' + row.userId).get()).data() || {};
     const payload = JSON.stringify({
+      username: profile.username || '',
+      department: profile.department || '',
+      designation: profile.designation || '',
+      lastSuccessfulUpdate: row.lastSuccessAt ? new Date(millis(row.lastSuccessAt)).toISOString() : null,
       uid: row.userId,
       employeeName: row.employeeName,
       employeeId: row.employeeId,

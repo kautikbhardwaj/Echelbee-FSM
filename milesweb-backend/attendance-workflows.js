@@ -37,11 +37,11 @@ function createAttendanceWorkflows(c) {
       row.future = date > dayKey(Date.now());
       row.policy = p;
       if (leave && row.code !== 'WO' && row.code !== 'H') {
-        const portion = leave.leavePortion === 'half' || leave.dayPortion === 0.5 || leave.halfDay === true ? 0.5 : 1;
+        const portion = ['half', 'first_half', 'second_half'].includes(leave.leavePortion) || leave.dayPortion === 0.5 || leave.halfDay === true ? 0.5 : 1;
         const paid = leave.isPaid !== false && leave.leaveType !== 'Unpaid Leave' && leave.leaveType !== 'Leave Without Pay';
         row.leave = { id: leave.id, type: leave.leaveType || 'Leave', paid, portion };
         row.code = portion === 0.5 ? 'HD' : paid ? /sick/i.test(leave.leaveType) ? 'SL' : 'CL' : 'LOP';
-        row.portion = paid ? Math.max(row.portion, portion) : 0;
+        row.portion = paid ? Math.min(1, portion + (portion === 0.5 && pair.checkIn && pair.checkOut ? 0.5 : 0)) : (portion === 0.5 && pair.checkIn && pair.checkOut ? 0.5 : 0);
         row.needsReview = false;
       }
       const review = reviewByDate[date];
@@ -71,16 +71,9 @@ function createAttendanceWorkflows(c) {
     const pending = active.filter(r => (r.late || r.early || r.needsReview || ['A', 'MC', 'MO'].includes(r.code)) && !r.review);
     const pendingRequests = regularizations.filter(r => r.status === 'pending' && r.workDate?.startsWith(period));
     const approvedPenalties = penalties.filter(p => p.period === period);
-    const leaveBalanceSnapshot = ['Casual Leave', 'Sick Leave'].map(name => {
-      const joined = new Date(joining + 'T00:00:00Z');
-      const elapsed = Math.max(0, (Number(period.slice(0, 4)) - joined.getUTCFullYear()) * 12 + Number(period.slice(5)) - joined.getUTCMonth());
-      const accrued = elapsed * Number(policy.base.monthlyLeaveAccrual?.[name] ?? (name === 'Casual Leave' ? 13 / 12 : 7 / 12));
-      const taken = leaves.filter(l => l.status === 'approved' && l.leaveType === name && l.startDate <= days.at(-1)).reduce((sum, l) => sum + monthDays(l.startDate.slice(0, 7)).filter(d => d >= l.startDate && d <= l.endDate && d <= days.at(-1) && new Date(d + 'T12:00:00Z').getUTCDay() !== 0 && !holidaySet.has(d)).length * (l.leavePortion === 'half' ? 0.5 : 1), 0);
-      const penaltyDays = penalties.filter(p => p.period <= period && (p.leaveType || 'Casual Leave') === name).reduce((sum, p) => sum + Number(p.penaltyDays || 0), 0);
-      return { name, opening: 0, due: c.round(accrued), taken, adjustment: 0, latePenaltyDays: penaltyDays, latePenaltyUnpaidDays: Math.max(0, taken + penaltyDays - accrued), unpaid: 0, closing: c.round(accrued - taken - penaltyDays) };
-    });
+    const leaveBalanceSnapshot = c.leaveBalances({ joining, through: exit && exit < days.at(-1) ? exit : days.at(-1), period, leaves, penalties, holidays: holidaySet, settings: policy.base });
     const summary = { id: uid + '_' + period, userId: uid, username: employee.username, employeeName: employee.fullName, employeeId: employee.employeeId || '', department: employee.department || '', designation: employee.designation || '', period, calendarDays: days.length, activeCalendarDays: active.length, workingDays: working.length, activeWorkingDays: activeWorking.length, weeklyOffs: rows.filter(r => r.code === 'WO').length, holidays: active.filter(r => r.code === 'H').length, presentDays: active.filter(r => ['P', 'REG'].includes(r.code) && r.portion === 1).length, absentDays: active.filter(r => r.code === 'A').length, halfDays: active.filter(r => r.code === 'HD').length, approvedPaidLeaveDays: active.reduce((s, r) => s + (r.leave?.paid ? r.leave.portion : 0), 0), unpaidDays: unpaidBreakdown.reduce((sum, r) => sum + r.days, 0), lateArrivals: lateRows.length, earlyDepartures: active.filter(r => r.early).length, missingCheckIns: active.filter(r => r.code === 'MC').length, missingCheckouts: active.filter(r => r.code === 'MO').length, pendingRegularizations: pendingRequests.length, pendingMandatoryReviews: pending.length, proposedLeaveDays: Math.floor(lateRows.length / attendancePolicy(policy.base).latePenaltyEvery), approvedLeaveDeductionDays: approvedPenalties.reduce((s, p) => s + Number(p.penaltyDays || 0), 0), negativeLeaveBalance: Math.min(0, ...leaveBalanceSnapshot.map(l => l.closing)), payableDays: activeWorking.reduce((s, r) => s + r.portion, 0), unpaidBreakdown, leaveBalanceSnapshot, policy: attendancePolicy(policy.base), days: rows };
-    summary.inputHash = digest(wire({ punches: punches.filter(p => p.workDate?.startsWith(period)), holidays: [...holidaySet].sort(), leaves, decisions, penalties, policy, employee: { joining, exit, exemption: employee.attendanceExemption || null } }));
+    summary.inputHash = digest(wire({ punches: punches.filter(p => p.workDate?.startsWith(period)), holidays: [...holidaySet].sort(), leaves: leaves.filter(l => l.startDate <= days.at(-1) && l.endDate >= days[0]), decisions: decisions.filter(d => d.period === period), penalties: penalties.filter(p => p.period <= period), policy, employee: { joining, exit, exemption: employee.attendanceExemption || null } }));
     return summary;
   }
   actions.setEmployeeWebAccess = async ({ auth, data }) => {
@@ -190,6 +183,7 @@ function createAttendanceWorkflows(c) {
   };
   actions.reopenAttendanceMonth = async ({ auth, data }) => {
     const { who, employee } = await target(auth, data.userId);
+    monthDays(data.period);
     const key = employee.uid + '_' + data.period, why = reason(data.reason);
     await db.runTransaction(async tx => {
       const [month, payroll] = await tx.getAll(db.doc('monthlyAttendance/' + key), db.doc('payrollEntries/' + key));
@@ -207,6 +201,7 @@ function createAttendanceWorkflows(c) {
     const why = reason(data.reason), key = id(data.idempotencyKey || digest([employee.uid, data.period, data.category, data.reference]));
     const days = Number(data.days || 0), amount = Number(data.amount || 0);
     if (!Number.isFinite(days) || days < 0 || days > 31 || !Number.isFinite(amount) || amount < 0 || amount > 10000000) fail('invalid-argument', 'Invalid adjustment units.');
+    monthDays(data.period);
     const ref = db.doc('payrollDeductionApprovals/' + key);
     await db.runTransaction(async tx => {
       const [prior, month, payroll] = await tx.getAll(ref, db.doc('monthlyAttendance/' + employee.uid + '_' + data.period), db.doc('payrollEntries/' + employee.uid + '_' + data.period));

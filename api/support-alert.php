@@ -147,9 +147,24 @@ foreach ($failedAttemptsInput as $attempt) {
     );
 }
 $attemptDetails = $attemptLines ? implode("\n", $attemptLines) : 'No individual device attempt details were available.';
-$body = "FSM monitoring alert\n\nEmployee: $name\nEmployee ID: $employeeId\nUser ID: $uid\nType: $type\nAttempt count: $count / $failureThreshold\nTimestamp: $occurredAt\nFailed attempts:\n$attemptDetails\nAlert ID: $alertId\nDetails: $message\n\nPrecise location coordinates are intentionally excluded from email.";
-if (!wp_mail('support@echelbee.in', 'Ech El Bee FSM monitoring alert', $body)) {
-    reply(503, false);
+require_once __DIR__ . '/corporate-mail.php';
+$issues = ['location_permission_denied'=>'Location permission unavailable', 'calls_permission_denied'=>'Call permission unavailable', 'location_services_off'=>'Device location switched off', 'location_not_updated'=>'Location update unavailable', 'mobile_data_off'=>'Connectivity update unavailable'];
+$issue = $issues[$type] ?? 'Monitoring update unavailable';
+$attemptRows = [];
+foreach ($failedAttemptsInput as $i => $attempt) {
+    if (!is_array($attempt)) continue;
+    $reason = (string)($attempt['failureReason'] ?? 'No response; the device state could not be confirmed');
+    $attemptRows['Attempt '.($i+1)] = fsm_mail_ist($attempt['eventAt'] ?? '').' — '.$reason;
 }
+$body = fsm_corporate_mail([
+    'title'=>$issue, 'employeeName'=>$name, 'employeeId'=>$employeeId,
+    'username'=>sanitize_text_field((string)($input['username'] ?? 'Not recorded')),
+    'department'=>sanitize_text_field((string)($input['department'] ?? '')),
+    'designation'=>sanitize_text_field((string)($input['designation'] ?? '')),
+    'occurredAt'=>$occurredAt, 'category'=>$type, 'severity'=>'warning',
+    'message'=>$message.' Device GPS or connectivity state is confirmed only when reported by the device. A missing update alone does not establish that the employee switched a service off.',
+    'link'=>'https://echelbee.in/fsm-portal/?incident='.rawurlencode($alertId),
+], ['Consecutive failed attempts'=>"$count / $failureThreshold", 'Last successful update'=>empty($input['lastSuccessfulUpdate']) ? 'No confirmed update recorded' : fsm_mail_ist($input['lastSuccessfulUpdate'])] + $attemptRows);
+if (!wp_mail('support@echelbee.in', mb_substr("Ech El Bee | $name | $issue",0,200), $body, ['Content-Type: text/html; charset=UTF-8'])) reply(503, false);
 add_option($key, time(), '', false);
 reply(200, true);

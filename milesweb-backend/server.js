@@ -7,6 +7,10 @@ const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
 const { createSessionService, ApiError } = require("./sessions");
 const { createMonitoringService } = require("./monitoring");
+const { createWorkflowContext } = require('./workflow-common');
+const { createAttendanceWorkflows } = require('./attendance-workflows');
+const { createMachineWorkflows } = require('./machine-workflows');
+const { createWorkflowNotifications } = require('./workflow-notifications');
 const { createWorker } = require("./worker");
 
 function createHttpServer({ authApi, sessions, worker }) {
@@ -19,6 +23,8 @@ function createHttpServer({ authApi, sessions, worker }) {
     "already-exists": 409,
     "resource-exhausted": 429,
     unavailable: 503,
+    "failed-precondition": 412,
+    aborted: 409,
   };
   return http.createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -63,7 +69,7 @@ function createHttpServer({ authApi, sessions, worker }) {
       .pop();
     if (req.method === "GET" && name === "health")
       return res.end(
-        JSON.stringify({ build: 60, version: "1.1.44", ...worker.status() }),
+        JSON.stringify({ build: 61, version: "1.1.45", ...worker.status() }),
       );
     if (req.method !== "POST" || !Object.hasOwn(sessions, name)) {
       res.writeHead(404);
@@ -95,7 +101,7 @@ function createHttpServer({ authApi, sessions, worker }) {
       let body = "";
       for await (const chunk of req) {
         body += chunk;
-        if (Buffer.byteLength(body) > 16384)
+        if (Buffer.byteLength(body) > (name === 'machineAttachmentUpload' ? 11300000 : 262144))
           throw new ApiError("invalid-argument", "Request is too large.");
       }
       let data;
@@ -158,18 +164,22 @@ async function main() {
   });
   const db = getFirestore(app),
     authApi = getAuth(app);
+  const context = createWorkflowContext({ db, authApi, config });
+  const attendance = createAttendanceWorkflows(context);
+  const machines = createMachineWorkflows(context);
+  const notifications = createWorkflowNotifications(context);
   let monitoring;
-  const worker = createWorker({ db, monitoring: () => monitoring });
+  const worker = createWorker({ db, monitoring: () => monitoring, attendance, machines, notifications });
   monitoring = createMonitoringService({
     db,
     schedule: worker.schedule,
     config,
   });
-  const sessions = createSessionService({ db, authApi });
+  const sessions = { ...createSessionService({ db, authApi }), ...attendance.actions, ...machines.actions, ...notifications.actions };
   const server = createHttpServer({ authApi, sessions, worker });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>
-    console.log("FSM backend build 60 listening on port " + port),
+    console.log("FSM backend build 61 listening on port " + port),
   );
   await worker.start();
   const stop = () => {
