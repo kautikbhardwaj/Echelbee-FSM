@@ -1202,7 +1202,7 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
                     (item) => DropdownMenuItem(
                       value: item.employee.id,
                       child: Text(
-                        '${_employeeName(item.employee)} · ${item.employee.data()['employeeId'] ?? item.employee.id}',
+                        '${_employeeName(item.employee)} · ${item.employee.data()['employeeId'] ?? item.employee.data()['username'] ?? 'Not recorded'}',
                       ),
                     ),
                   ),
@@ -1324,7 +1324,9 @@ class EmployeePayslipsPage extends StatelessWidget {
                     _parseDate('${data['period']}-01') ?? DateTime.now(),
                   ),
                 ),
-                subtitle: Text('${data['status']} · ₹${_money(data['netPay'])}'),
+                subtitle: Text(
+                  '${data['status']} · ₹${_money(data['netPay'])}',
+                ),
                 trailing: PopupMenuButton<String>(
                   onSelected: (format) =>
                       downloadPayslip(context, data, asPdf: format == 'pdf'),
@@ -1429,6 +1431,7 @@ class EmployeeExitPortal extends StatelessWidget {
             stream: _firestore
                 .collection('payrollEntries')
                 .where('userId', isEqualTo: userId)
+                .where('status', whereIn: ['processed', 'paid'])
                 .snapshots(),
             builder: (context, snapshot) {
               if (snapshot.hasError)
@@ -1490,7 +1493,9 @@ class EmployeeExitPortal extends StatelessWidget {
                                 DateTime.now(),
                           ),
                         ),
-                        subtitle: Text('${data['status']} · ₹${_money(data['netPay'])}'),
+                        subtitle: Text(
+                          '${data['status']} · ₹${_money(data['netPay'])}',
+                        ),
                         trailing: PopupMenuButton<String>(
                           onSelected: (format) => downloadPayslip(
                             context,
@@ -1804,7 +1809,7 @@ class _PayrollEmployeeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = item.entry?['status'] as String? ?? 'not processed';
-    final amount = ['processed','paid'].contains(item.entry?['status'])
+    final amount = ['processed', 'paid'].contains(item.entry?['status'])
         ? (item.entry?['netPay'] as num? ?? item.netPay).toDouble()
         : item.netPay;
     return Card(
@@ -2474,7 +2479,9 @@ Future<_MonthlyPayrollData> _calculateMonth(
         unpaidDays: unpaidDays,
         adjustment: adjustmentAmount,
         remarks: remarks,
-        netPay: entry != null && ['processed','paid'].contains(entry['status']) ? (entry['netPay'] as num).toDouble() : proration.netPay,
+        netPay: entry != null && ['processed', 'paid'].contains(entry['status'])
+            ? (entry['netPay'] as num).toDouble()
+            : proration.netPay,
         earningsBreakdown: earningsBreakdown,
         deductionsBreakdown: deductionsBreakdown,
         leaveBalanceSnapshot: leaveBalanceSnapshot

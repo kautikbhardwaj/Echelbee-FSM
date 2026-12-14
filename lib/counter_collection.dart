@@ -92,13 +92,9 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
         );
         if (file != null) files.add(await file.readAsBytes());
       } else {
-        final result = await FilePicker.pickFiles(
-          type: FileType.image,
-          allowMultiple: true,
-          withData: true,
-        );
-        for (final file in result?.files ?? <PlatformFile>[]) {
-          if (file.bytes != null) files.add(file.bytes!);
+        final result = await FilePicker.pickFiles(type: FileType.image);
+        for (final file in result) {
+          files.add(await file.readAsBytes());
         }
       }
       for (final bytes in files.take(10 - _photos.length)) {

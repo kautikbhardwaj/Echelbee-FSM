@@ -1238,7 +1238,7 @@ class _AdminAttendanceClearPageState extends State<AdminAttendanceClearPage> {
                     (doc) => DropdownMenuItem(
                       value: doc.id,
                       child: Text(
-                        '${doc.data()['fullName'] ?? 'Employee'} · ${doc.data()['employeeId'] ?? doc.id}',
+                        '${doc.data()['fullName'] ?? 'Employee'} · ${doc.data()['employeeId'] ?? doc.data()['username'] ?? 'Not recorded'}',
                       ),
                     ),
                   )
@@ -6981,7 +6981,7 @@ class _AdminCallMonitoringPageState extends State<AdminCallMonitoringPage> {
                       (employee) => DropdownMenuItem(
                         value: employee.id,
                         child: Text(
-                          '${employee.data()['fullName'] ?? 'Employee'} · ${employee.data()['employeeId'] ?? employee.id}',
+                          '${employee.data()['fullName'] ?? 'Employee'} · ${employee.data()['employeeId'] ?? employee.data()['username'] ?? 'Not recorded'}',
                         ),
                       ),
                     ),
