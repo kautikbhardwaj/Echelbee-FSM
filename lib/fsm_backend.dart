@@ -24,6 +24,7 @@ Future<Map<String, dynamic>> callFsmBackend(
     'reopenAttendanceMonth',
     'decidePayrollDeduction',
     'finalizeApprovedPayroll',
+    'previewApprovedPayroll',
     'employeeDeductions',
     'raisePayrollQuery',
     'reviewPayrollQuery',

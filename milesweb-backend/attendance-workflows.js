@@ -243,6 +243,17 @@ function createAttendanceWorkflows(c) {
     await notification({ recipientUid: employee.uid, employee, category: 'payroll_finalized', title: 'Payslip and deduction statement ready', message: `${data.period} payroll has been finalized. Review your payslip and approved deductions. Salary payment is recorded separately.`, eventId: key, action: { kind: 'deductions', period: data.period } });
     return { finalized: true, payroll: wire((await payRef.get()).data()) };
   };
+  actions.previewApprovedPayroll = async ({auth,data})=>{
+    const {employee}=await target(auth,data.userId);monthDays(data.period);
+    const approval=await db.doc('monthlyAttendance/'+employee.uid+'_'+data.period).get();
+    if(!approval.get('locked'))fail('failed-precondition','Approve and lock monthly attendance before calculating salary.');
+    const current=await monthly(employee.uid,data.period);
+    if(current.inputHash!==approval.get('inputHash'))fail('failed-precondition','Attendance changed after approval. Reopen and review the month again.');
+    const salaries=(await getByUser('salaryRecords',employee.uid)).filter(s=>s.effectiveFrom<=monthDays(data.period).at(-1)).sort((a,b)=>b.effectiveFrom.localeCompare(a.effectiveFrom));
+    if(!salaries.length)fail('failed-precondition','Configure an effective salary first.');
+    const adjustments=(await getByUser('payrollDeductionApprovals',employee.uid)).filter(a=>a.period===data.period&&a.status==='approved');
+    return wire({calculation:c.payrollCalculation({salary:salaries[0],snapshot:approval.get('snapshot'),adjustments}),attendanceRevision:approval.get('revision')});
+  };
   actions.employeeDeductions = async ({ auth, data }) => {
     const who = await actor(auth, { allowExitGrace: true }); const uid = data.userId || who.uid; c.own(who, uid);
     const entries = (await getByUser('payrollEntries', uid)).filter(p => ['processed', 'paid'].includes(p.status));

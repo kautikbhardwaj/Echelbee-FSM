@@ -1218,7 +1218,7 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
                       )
                     : const Icon(Icons.calculate_outlined),
                 label: Text(
-                  _processing ? 'Processing…' : 'Approve and process payroll',
+                  _processing ? 'Processing…' : 'Finalize approved payroll',
                 ),
               ),
               const SizedBox(height: 8),
@@ -1883,14 +1883,17 @@ class _PayrollEmployeeCard extends StatelessWidget {
                 Expanded(
                   child: _PayrollMetric(
                     label: 'Unpaid leave',
-                    value:
-                        '${item.entry?['unpaidLeaveDays'] ?? item.unpaidDays} day(s)',
+                    value: item.attendanceApproved
+                        ? '${item.entry?['unpaidLeaveDays'] ?? item.unpaidDays} day(s)'
+                        : 'Review pending',
                   ),
                 ),
                 Expanded(
                   child: _PayrollMetric(
                     label: 'Net pay',
-                    value: '₹${_money(amount)}',
+                    value: item.attendanceApproved
+                        ? '₹${_money(amount)}'
+                        : 'Approval pending',
                   ),
                 ),
               ],
@@ -2012,6 +2015,7 @@ class _EmployeePayroll {
     required this.deductionsBreakdown,
     required this.leaveBalanceSnapshot,
     this.punchVersions = const {},
+    this.attendanceApproved = false,
     required this.presentDays,
     required this.latePenaltyDays,
     required this.latePenaltyDates,
@@ -2034,6 +2038,7 @@ class _EmployeePayroll {
   final List<Map<String, dynamic>> deductionsBreakdown;
   final List<Map<String, Object>> leaveBalanceSnapshot;
   final Map<String, String> punchVersions;
+  final bool attendanceApproved;
   final int presentDays;
   final double latePenaltyDays;
   final List<String> latePenaltyDates;
@@ -2118,469 +2123,137 @@ Future<_MonthlyPayrollData> _calculateMonth(
   DateTime month, {
   String? exitedEmployeeUid,
 }) async {
-  final period = _dateKey(DateTime(month.year, month.month, 1)).substring(0, 7);
-  final start = DateTime(month.year, month.month, 1);
-  final end = DateTime(month.year, month.month + 1, 0);
+  final period = payrollPeriodKey(month),
+      start = DateTime(month.year, month.month, 1),
+      end = DateTime(month.year, month.month + 1, 0);
   final values = await Future.wait([
     _firestore.collection('users').where('role', isEqualTo: 'employee').get(),
     _firestore.collection('salaryRecords').get(),
-    _firestore.collection('holidays').get(),
-    _firestore
-        .collection('leaveRequests')
-        .where('status', isEqualTo: 'approved')
-        .get(),
     _firestore
         .collection('payrollEntries')
         .where('period', isEqualTo: period)
         .get(),
     _firestore
-        .collection('attendance')
-        .where('workDate', isGreaterThanOrEqualTo: _dateKey(start))
-        .where('workDate', isLessThanOrEqualTo: _dateKey(end))
-        .get(),
-    _firestore.collection('appSettings').doc('organization').get(),
-    _firestore
-        .collection('payrollAdjustments')
+        .collection('monthlyAttendance')
         .where('period', isEqualTo: period)
         .get(),
-    _firestore
-        .collection('lateArrivalPenaltyLedger')
-        .where('period', isLessThanOrEqualTo: period)
-        .get(),
+    _firestore.collection('holidays').get(),
   ]);
-  final users = (values[0] as QuerySnapshot<Map<String, dynamic>>).docs;
-  final salaries = (values[1] as QuerySnapshot<Map<String, dynamic>>).docs;
-  final holidays = (values[2] as QuerySnapshot<Map<String, dynamic>>).docs
-      .where((doc) => doc.data()['isDeleted'] != true)
-      .map((doc) => doc.data()['date'])
-      .whereType<String>()
-      .toSet();
-  final leaves = (values[3] as QuerySnapshot<Map<String, dynamic>>).docs;
-  final entries = (values[4] as QuerySnapshot<Map<String, dynamic>>).docs;
-  final attendance = (values[5] as QuerySnapshot<Map<String, dynamic>>).docs;
-  final settings =
-      (values[6] as DocumentSnapshot<Map<String, dynamic>>).data() ??
-      const <String, dynamic>{};
-  final latePenaltyExcessPolicy =
-      settings['latePenaltyExcessPayrollPolicy'] == 'manual_review'
-      ? 'manual_review'
-      : 'automatic_lop';
-  final latestSalary = <String, Map<String, dynamic>>{};
-  for (final doc in salaries) {
-    final row = doc.data();
-    final uid = row['userId'] as String?;
-    if (uid == null) continue;
-    final effective = row['effectiveFrom'] as String? ?? '';
-    if (effective.compareTo(_dateKey(end)) > 0) continue;
-    final previous = latestSalary[uid];
-    if (previous == null ||
-        effective.compareTo(previous['effectiveFrom'] as String? ?? '') > 0) {
-      latestSalary[uid] = row;
-    }
-  }
-  final entryByUser = <String, Map<String, dynamic>>{};
-  for (final doc in entries) {
-    final row = doc.data();
-    final uid = row['userId'] as String?;
-    if (uid != null) entryByUser[uid] = {...row, '_docId': doc.id};
-  }
-  final versionsByEmployee = <String, Map<String, String>>{};
-  for (final punch in attendance) {
-    final uid = punch.data()['userId'];
-    if (uid is String)
-      (versionsByEmployee[uid] ??= {})[punch.id] = _punchVersion(punch.data());
-  }
-  final checkIns = <String, Set<String>>{};
-  for (final doc in attendance) {
-    final row = doc.data();
-    if (row['eventType'] != 'checkIn' || row['voided'] == true) continue;
-    final uid = row['userId'] as String?;
-    final day = row['workDate'] as String?;
-    if (uid != null && day != null) (checkIns[uid] ??= <String>{}).add(day);
-  }
-  final leaveByUser = <String, List<Map<String, dynamic>>>{};
-  for (final doc in leaves) {
-    final row = doc.data();
-    final uid = row['userId'] as String?;
-    if (uid != null) (leaveByUser[uid] ??= []).add(row);
-  }
-  final adjustments = {
-    for (final doc in (values[7] as QuerySnapshot<Map<String, dynamic>>).docs)
-      doc.data()['userId']: doc.data(),
-  };
-  const basis = 'scheduled_workdays';
-  final monthBasisDays = _basisDays(start, end, holidays, basis);
-  final accrualValues = settings['monthlyLeaveAccrual'] is Map
-      ? Map<String, dynamic>.from(settings['monthlyLeaveAccrual'] as Map)
-      : const <String, dynamic>{};
-  final annualValues = settings['annualLeaveEntitlements'] is Map
-      ? Map<String, dynamic>.from(settings['annualLeaveEntitlements'] as Map)
-      : const <String, dynamic>{};
-  final carryValues = settings['leaveCarryForwardCaps'] is Map
-      ? Map<String, dynamic>.from(settings['leaveCarryForwardCaps'] as Map)
-      : const <String, dynamic>{};
-  final leaveAccrual = <String, double>{
-    'Casual Leave': 13 / 12,
-    'Sick Leave': 7 / 12,
-    for (final entry in accrualValues.entries)
-      entry.key: (entry.value as num?)?.toDouble() ?? 0,
-  };
-  final annualEntitlements = <String, double>{
-    for (final entry in annualValues.entries)
-      entry.key: (entry.value as num?)?.toDouble() ?? 0,
-  };
-  final carryForwardCaps = <String, double>{
-    for (final entry in carryValues.entries)
-      if (entry.value is num) entry.key: (entry.value as num).toDouble(),
-  };
-  final penaltiesByUser = <String, List<Map<String, dynamic>>>{};
-  for (final doc in (values[8] as QuerySnapshot<Map<String, dynamic>>).docs) {
-    final row = doc.data();
-    final uid = row['userId'] as String?;
-    if (uid != null) (penaltiesByUser[uid] ??= []).add(row);
-  }
-  final calculations = <_EmployeePayroll>[];
+  final users = values[0].docs,
+      salaries = values[1].docs,
+      entries = {
+        for (final d in values[2].docs)
+          '${d.data()['userId']}': {...d.data(), '_docId': d.id},
+      },
+      approvals = {
+        for (final d in values[3].docs) '${d.data()['userId']}': d.data(),
+      };
+  final result = <_EmployeePayroll>[];
   for (final employee in users) {
     final profile = employee.data();
     if (profile['isDeleted'] == true ||
         (exitedEmployeeUid != null && employee.id != exitedEmployeeUid) ||
         (exitedEmployeeUid == null && !currentEmployee(profile)))
       continue;
-    final adjustment = adjustments[employee.id] ?? const <String, dynamic>{};
-    final adjustmentAmount = (adjustment['amount'] as num?)?.toDouble() ?? 0;
-    final remarks = adjustment['remarks'] as String? ?? '';
-    final joiningDate = employeeJoiningDate(profile) ?? start;
-    final endDate = employeeExitDate(profile);
-    if (joiningDate.isAfter(end) ||
-        (endDate != null && endDate.isBefore(start)))
+    final joining = employeeJoiningDate(profile) ?? start,
+        exit = employeeExitDate(profile);
+    if (joining.isAfter(end) || (exit != null && exit.isBefore(start)))
       continue;
-    final salary = latestSalary[employee.id];
-    final entry = entryByUser[employee.id];
-    if (salary == null && entry == null) {
-      calculations.add(
-        _EmployeePayroll(
-          employee: employee,
-          entry: null,
-          salary: null,
-          base: 0,
-          monthlyGross: 0,
-          monthlyDeductions: 0,
-          basisDays: monthBasisDays,
-          activeDays: 0,
-          unpaidDays: 0,
-          netPay: 0,
-          earningsBreakdown: const [],
-          deductionsBreakdown: const [],
-          leaveBalanceSnapshot: const [],
-          punchVersions: versionsByEmployee[employee.id] ?? const {},
-          presentDays: (checkIns[employee.id] ?? {}).length,
-          latePenaltyDays: 0,
-          latePenaltyDates: const [],
-          latePenaltyUnpaidDays: 0,
-          latePenaltyExcessPolicy: latePenaltyExcessPolicy,
-        ),
+    final candidates =
+        salaries
+            .map((d) => d.data())
+            .where(
+              (d) =>
+                  d['userId'] == employee.id &&
+                  '${d['effectiveFrom'] ?? ''}'.compareTo(_dateKey(end)) <= 0,
+            )
+            .toList()
+          ..sort(
+            (a, b) => '${b['effectiveFrom'] ?? ''}'.compareTo(
+              '${a['effectiveFrom'] ?? ''}',
+            ),
+          );
+    final salary = candidates.firstOrNull, saved = entries[employee.id];
+    final finalized =
+        saved != null && ['processed', 'paid'].contains(saved['status']);
+    final approved = finalized || approvals[employee.id]?['locked'] == true;
+    Map<String, dynamic> calculation = {};
+    if (finalized) {
+      calculation = saved;
+    } else if (approved && salary != null) {
+      calculation = workflowMap(
+        (await callFsmBackend('previewApprovedPayroll', {
+          'userId': employee.id,
+          'period': period,
+        }))['calculation'],
       );
-      continue;
     }
+    final slabs = workflowRows(salary?['salarySlabs']);
     final base =
-        (salary?['baseMonthlySalary'] as num? ??
-                entry?['baseMonthlySalary'] as num? ??
+        (calculation['baseMonthlySalary'] as num? ??
+                salary?['baseMonthlySalary'] as num? ??
                 0)
             .toDouble();
-    var additions = 0.0;
-    final rawSlabs = salary?['salarySlabs'] ?? entry?['salarySlabs'];
-    final itemized = rawSlabs is List && rawSlabs.isNotEmpty;
-    var monthlyDeductions = itemized
-        ? 0.0
-        : (salary?['monthlyDeduction'] as num? ?? 0).toDouble();
-    final earningsBreakdown = <Map<String, dynamic>>[
-      {'label': 'Basic', 'amount': base, 'kind': 'earning'},
-    ];
-    final deductionsBreakdown = <Map<String, dynamic>>[];
-    if (monthlyDeductions > 0) {
-      deductionsBreakdown.add({
-        'label': 'Other deductions',
-        'amount': monthlyDeductions,
-        'kind': 'deduction',
-      });
-    }
-    if (rawSlabs is List) {
-      for (final item in rawSlabs.whereType<Map>()) {
-        final amount = (item['amount'] as num? ?? 0).toDouble();
-        final slab = Map<String, dynamic>.from(item);
-        if (item['kind'] == 'deduction') {
-          monthlyDeductions += amount;
-          deductionsBreakdown.add(slab);
-        } else {
-          additions += amount;
-          earningsBreakdown.add(slab);
-        }
-      }
-    }
-    final fixedAllowance = itemized
-        ? 0.0
-        : (salary?['fixedAllowance'] as num? ?? 0).toDouble();
-    if (fixedAllowance > 0 &&
-        !earningsBreakdown.any((row) => row['label'] == 'Fixed allowance')) {
-      additions += fixedAllowance;
-      earningsBreakdown.add({
-        'label': 'Fixed allowance',
-        'amount': fixedAllowance,
-        'kind': 'earning',
-      });
-    }
-    if (salary == null && entry != null) {
-      final savedEarnings = entry['earningsBreakdown'];
-      if (savedEarnings is List) {
-        earningsBreakdown
-          ..clear()
-          ..addAll(
-            savedEarnings.whereType<Map>().map(
-              (row) => Map<String, dynamic>.from(row),
-            ),
-          );
-      }
-      final savedDeductions = entry['deductionsBreakdown'];
-      if (savedDeductions is List) {
-        deductionsBreakdown
-          ..clear()
-          ..addAll(
-            savedDeductions.whereType<Map>().map(
-              (row) => Map<String, dynamic>.from(row),
-            ),
-          );
-      }
-      if (entry['monthlyGrossEarnings'] is num) {
-        additions = (entry['monthlyGrossEarnings'] as num).toDouble() - base;
-      }
-      if (entry['monthlyDeductions'] is num) {
-        monthlyDeductions = (entry['monthlyDeductions'] as num).toDouble();
-      }
-    }
-    final monthlyGross = (base + additions)
-        .clamp(0, double.infinity)
-        .toDouble();
-    if (salary == null &&
-        entry != null &&
-        entry['monthlyDeductions'] is! num &&
-        entry['monthlyGross'] is num) {
-      final listed = deductionsBreakdown.fold<double>(
-        0,
-        (sum, row) => sum + ((row['amount'] as num?)?.toDouble() ?? 0),
-      );
-      final inferred = monthlyGross - (entry['monthlyGross'] as num).toDouble();
-      if (inferred > monthlyDeductions) monthlyDeductions = inferred;
-      if (monthlyDeductions > listed) {
-        deductionsBreakdown.add({
-          'label': 'Other deductions',
-          'amount': monthlyDeductions - listed,
-          'kind': 'deduction',
-        });
-      }
-    }
-    if (salary == null && entry != null) {
-      final savedGross = entry['monthlyGrossEarnings'];
-      if (savedGross is num && savedGross.toDouble() > monthlyGross) {
-        earningsBreakdown.add({
-          'label': 'Other earnings',
-          'amount': savedGross.toDouble() - monthlyGross,
-          'kind': 'earning',
-        });
-      }
-      final listedDeductionTotal = deductionsBreakdown.fold<double>(
-        0,
-        (sum, row) => sum + ((row['amount'] as num?)?.toDouble() ?? 0),
-      );
-      if (monthlyDeductions > listedDeductionTotal) {
-        deductionsBreakdown.add({
-          'label': 'Other deductions',
-          'amount': monthlyDeductions - listedDeductionTotal,
-          'kind': 'deduction',
-        });
-      }
-    }
-    var activeStart = joiningDate;
-    if (activeStart.isBefore(start)) activeStart = start;
-    var activeEnd = endDate ?? end;
-    if (activeEnd.isAfter(end)) activeEnd = end;
-    if (activeEnd.isBefore(activeStart)) {
-      activeEnd = activeStart.subtract(const Duration(days: 1));
-    }
-    final activeDays = _basisDays(activeStart, activeEnd, holidays, basis);
-    final leaveBalanceSnapshot = buildLeaveBalanceSnapshot(
-      joiningDate: joiningDate,
-      periodStart: start,
-      periodEnd: end,
-      exitDate: endDate,
-      monthlyAccrual: leaveAccrual,
-      annualEntitlements: annualEntitlements,
-      approvedLeaves: (leaveByUser[employee.id] ?? const [])
-          .map((row) => Map<String, Object?>.from(row))
-          .toList(),
-      holidays: holidays,
-      carryForwardCaps: carryForwardCaps,
-      approvedLatePenalties: (penaltiesByUser[employee.id] ?? const [])
-          .map<Map<String, Object?>>(
-            (row) => {
-              'period': row['period'] ?? '',
-              'penaltyDays': row['penaltyDays'] ?? 0,
-            },
-          )
-          .toList(),
-    );
-    final latePenaltyRows = (penaltiesByUser[employee.id] ?? const [])
-        .where((row) => row['period'] == period)
-        .toList();
-    final latePenaltyDays = latePenaltyRows.fold<double>(
-      0,
-      (total, row) => total + ((row['penaltyDays'] as num?)?.toDouble() ?? 0),
-    );
-    final latePenaltyDates =
-        latePenaltyRows
-            .expand((row) => (row['lateDates'] as List? ?? const []))
-            .whereType<String>()
-            .toSet()
-            .toList()
-          ..sort();
-    final totalUnpaidDays = leaveBalanceSnapshot.fold<double>(
-      0,
-      (days, row) => days + row.unpaid,
-    );
-    final latePenaltyUnpaidDays = leaveBalanceSnapshot.fold<double>(
-      0,
-      (days, row) => days + row.latePenaltyUnpaidDays,
-    );
-    final unpaidDays = payrollUnpaidDayCount(
-      totalUnpaidLeaveDays: totalUnpaidDays,
-      latePenaltyUnpaidDays: latePenaltyUnpaidDays,
-      latePenaltyPolicy: latePenaltyExcessPolicy,
-    ).clamp(0, activeDays).toDouble();
-    final proration = calculatePayrollProration(
-      monthlyGross: monthlyGross,
-      monthlyDeductions: monthlyDeductions,
-      basisDays: monthBasisDays,
-      activeDays: activeDays,
-      unpaidLeaveDays: unpaidDays,
-      adjustment: adjustmentAmount,
-    );
-    final finalEntry =
-        entry != null && ['processed', 'paid'].contains(entry['status']);
-    calculations.add(
+    result.add(
       _EmployeePayroll(
         employee: employee,
-        entry: entry,
+        entry: finalized ? saved : null,
         salary: salary,
-        base: finalEntry
-            ? (entry['baseMonthlySalary'] as num?)?.toDouble() ?? base
-            : base,
-        monthlyGross: finalEntry
-            ? (entry['monthlyGrossEarnings'] as num?)?.toDouble() ??
-                  monthlyGross
-            : monthlyGross,
-        monthlyDeductions: finalEntry
-            ? (entry['monthlyDeductions'] as num?)?.toDouble() ??
-                  monthlyDeductions
-            : monthlyDeductions,
-        basisDays: finalEntry
-            ? (entry['monthBasisDays'] as num?)?.toInt() ?? monthBasisDays
-            : monthBasisDays,
-        activeDays: finalEntry
-            ? (entry['activeDays'] as num?)?.toInt() ?? activeDays
-            : activeDays,
-        unpaidDays: finalEntry
-            ? (entry['unpaidLeaveDays'] as num?)?.toDouble() ?? unpaidDays
-            : unpaidDays,
-        adjustment: finalEntry
-            ? (entry['payrollAdjustment'] as num?)?.toDouble() ??
-                  adjustmentAmount
-            : adjustmentAmount,
-        remarks: remarks,
-        netPay: entry != null && ['processed', 'paid'].contains(entry['status'])
-            ? (entry['netPay'] as num).toDouble()
-            : proration.netPay,
-        earningsBreakdown: earningsBreakdown,
-        deductionsBreakdown: deductionsBreakdown,
-        leaveBalanceSnapshot: leaveBalanceSnapshot
-            .map((row) => row.toMap())
+        attendanceApproved: approved,
+        base: base,
+        monthlyGross:
+            (calculation['monthlyGrossEarnings'] as num? ??
+                    base +
+                        slabs
+                            .where((s) => s['kind'] != 'deduction')
+                            .fold<num>(
+                              0,
+                              (n, s) => n + (s['amount'] as num? ?? 0),
+                            ))
+                .toDouble(),
+        monthlyDeductions: (calculation['monthlyDeductions'] as num? ?? 0)
+            .toDouble(),
+        basisDays: (calculation['monthBasisDays'] as num? ?? 0).toInt(),
+        activeDays: (calculation['activeDays'] as num? ?? 0).toInt(),
+        unpaidDays: (calculation['unpaidLeaveDays'] as num? ?? 0).toDouble(),
+        adjustment: (calculation['payrollAdjustment'] as num? ?? 0).toDouble(),
+        remarks: '${calculation['payrollRemarks'] ?? ''}',
+        netPay: (calculation['netPay'] as num? ?? 0).toDouble(),
+        earningsBreakdown: workflowRows(calculation['earningsBreakdown']),
+        deductionsBreakdown: workflowRows(calculation['deductionsBreakdown']),
+        leaveBalanceSnapshot: workflowRows(calculation['leaveBalanceSnapshot'])
+            .map((r) => Map<String, Object>.from(r))
             .toList(),
-        punchVersions: versionsByEmployee[employee.id] ?? const {},
-        presentDays: finalEntry
-            ? (entry['presentDays'] as num?)?.toInt() ??
-                  (checkIns[employee.id] ?? {}).length
-            : (checkIns[employee.id] ?? {}).length,
-        latePenaltyDays: latePenaltyDays,
-        latePenaltyDates: latePenaltyDates,
-        latePenaltyUnpaidDays: latePenaltyUnpaidDays,
-        latePenaltyExcessPolicy: latePenaltyExcessPolicy,
+        presentDays: (calculation['presentDays'] as num? ?? 0).toInt(),
+        latePenaltyDays: (calculation['approvedLatePenaltyDays'] as num? ?? 0)
+            .toDouble(),
+        latePenaltyDates:
+            (calculation['approvedLatePenaltyDates'] as List? ?? [])
+                .whereType<String>()
+                .toList(),
+        latePenaltyUnpaidDays: 0,
+        latePenaltyExcessPolicy: 'manual_review',
       ),
     );
   }
-  calculations.sort(
-    (a, b) =>
-        _employeeName(a.employee)
-            .toLowerCase()
-            .compareTo(_employeeName(b.employee).toLowerCase()),
-  );
   return _MonthlyPayrollData(
-    employees: calculations,
-    holidays: holidays.length,
-    salaryBasis: basis,
+    employees: result,
+    holidays: values[4].docs
+        .where(
+          (d) =>
+              d.data()['isDeleted'] != true &&
+              '${d.data()['date']}'.startsWith(period),
+        )
+        .length,
+    salaryBasis: 'working_days',
   );
 }
 
-String payrollPeriodKey(DateTime month) =>
-    _dateKey(DateTime(month.year, month.month, 1)).substring(0, 7);
-
-/// Reconcile the previous month's drafts and today's approval reminder.
+/// Automatic reminders are produced by the backend; this read never calculates unapproved payroll.
 Future<void> prepareMonthlyPayroll(String administratorUid) async {
   final now = indiaBusinessTime(DateTime.now());
-  final month = DateTime(now.year, now.month - 1);
-  final period = payrollPeriodKey(month);
-  final day = employeeDateKey(now);
-  final run = _firestore.collection('payrollPreparation').doc(period);
-  final reminder = _firestore
-      .collection('notifications')
-      .doc('payroll_${day}_$administratorUid');
-
-  final data = await _calculateMonth(month);
-  for (final row in data.employees) {
-    if (row.salary == null ||
-        row.activeDays == 0 ||
-        (row.entry != null && row.entry?['status'] != 'draft'))
-      continue;
-    final entry = _firestore
-        .collection('payrollEntries')
-        .doc('${row.employee.id}_$period');
-    await _firestore.runTransaction((transaction) async {
-      final saved = await transaction.get(entry);
-      if (saved.exists && saved.data()?['status'] != 'draft') return;
-      transaction.set(
-        entry,
-        _payrollEntry(row, month, administratorUid, approved: false),
-      );
-    });
-  }
-  final pending = data.employees
-      .where(
-        (row) =>
-            row.entry?['status'] != 'processed' &&
-            row.entry?['status'] != 'paid',
-      )
-      .length;
-  await _firestore.runTransaction((transaction) async {
-    final existing = await transaction.get(reminder);
-    transaction.set(run, {'lastPreparedDay': day}, SetOptions(merge: true));
-    if (now.day <= 5 && pending > 0 && !existing.exists) {
-      transaction.set(reminder, {
-        'userId': administratorUid,
-        'type': 'payroll_approval',
-        'title': 'Payroll approval due',
-        'message':
-            '${_monthLabel(month)}: $pending employee(s) still need payroll review.',
-        'read': false,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-    }
+  await callFsmBackend('attendanceDashboard', {
+    'period': payrollPeriodKey(DateTime(now.year, now.month - 1)),
   });
 }
 

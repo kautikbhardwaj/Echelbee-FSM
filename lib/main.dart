@@ -951,9 +951,7 @@ class _AdminShellState extends State<AdminShell> {
         .snapshots()
         .listen(_indexMachines, onError: (Object _) {});
     _purgeTrash();
-    _preparePayroll();
     _monthlyPayrollTimer = Timer.periodic(const Duration(minutes: 15), (_) {
-      _preparePayroll();
       _reconcileExitedEmployees();
     });
     _trashPurgeTimer = Timer.periodic(
@@ -1008,14 +1006,6 @@ class _AdminShellState extends State<AdminShell> {
       await TrashArchiveService.purgeExpired();
     } on FirebaseException {
       // Expired records remain in Trash if cleanup is temporarily unavailable.
-    }
-  }
-
-  Future<void> _preparePayroll() async {
-    try {
-      await prepareMonthlyPayroll(widget.user.uid);
-    } on FirebaseException {
-      // A later pass can retry without duplicating drafts or reminders.
     }
   }
 
