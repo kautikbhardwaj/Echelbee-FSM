@@ -154,17 +154,17 @@ $attemptRows = [];
 foreach ($failedAttemptsInput as $i => $attempt) {
     if (!is_array($attempt)) continue;
     $reason = (string)($attempt['failureReason'] ?? 'No response; the device state could not be confirmed');
-    $attemptRows['Attempt '.($i+1)] = fsm_mail_ist($attempt['eventAt'] ?? '').' — '.$reason;
+    $attemptRows['Attempt '.($i+1)] = fsm_mail_ist($attempt['eventAt'] ?? '').' â€” '.$reason;
 }
 $body = fsm_corporate_mail([
     'title'=>$issue, 'employeeName'=>$name, 'employeeId'=>$employeeId,
     'username'=>sanitize_text_field((string)($input['username'] ?? 'Not recorded')),
     'department'=>sanitize_text_field((string)($input['department'] ?? '')),
     'designation'=>sanitize_text_field((string)($input['designation'] ?? '')),
-    'occurredAt'=>$occurredAt, 'category'=>$type, 'severity'=>'warning',
+    'occurredAt'=>$occurredAt, 'category'=>$type, 'severity'=>'critical',
     'message'=>$message.' Device GPS or connectivity state is confirmed only when reported by the device. A missing update alone does not establish that the employee switched a service off.',
     'link'=>'https://echelbee.in/fsm-portal/?incident='.rawurlencode($alertId),
 ], ['Consecutive failed attempts'=>"$count / $failureThreshold", 'Last successful update'=>empty($input['lastSuccessfulUpdate']) ? 'No confirmed update recorded' : fsm_mail_ist($input['lastSuccessfulUpdate'])] + $attemptRows);
-if (!wp_mail('support@echelbee.in', mb_substr("Ech El Bee | $name | $issue",0,200), $body, ['Content-Type: text/html; charset=UTF-8'])) reply(503, false);
+if (!wp_mail('support@echelbee.in', mb_substr("Ech El Bee | $name | $issue",0,200), $body, ['Content-Type: text/html; charset=UTF-8', 'From: Ech El Bee Pixel 2 Paper <support@echelbee.in>', 'Reply-To: support@echelbee.in'])) reply(503, false);
 add_option($key, time(), '', false);
 reply(200, true);

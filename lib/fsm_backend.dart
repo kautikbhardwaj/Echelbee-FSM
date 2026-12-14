@@ -36,6 +36,11 @@ Future<Map<String, dynamic>> callFsmBackend(
     'counterReview',
     'machineAttachmentUpload',
     'machineAttachmentDownload',
+    'machineLifecycleEvent',
+    'machineReviewQueue',
+    'reviewMachineConflict',
+    'machineMerge',
+    'machineCounterAnalytics',
     'registerNotificationDevice',
     'acknowledgeNotification',
   };
