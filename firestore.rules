@@ -47,11 +47,11 @@ service cloud.firestore {
     }
     function employeeSessionActive() {
       let sessionPath = /databases/$(database)/documents/activeEmployeeSessions/$(request.auth.uid);
-      return employeeWebSessionActive() || (signedIn()
+      return (signedIn()
         && exists(sessionPath)
         && get(sessionPath).data.uid == request.auth.uid
         && get(sessionPath).data.status == 'active'
-        && request.auth.token.get('fsmSession', '') == get(sessionPath).data.sessionId);
+        && request.auth.token.get('fsmSession', '') == get(sessionPath).data.sessionId) || employeeWebSessionActive();
     }
     function locationSessionMatches(authSessionId) {
       let sessionPath = /databases/$(database)/documents/activeEmployeeSessions/$(request.auth.uid);

@@ -226,6 +226,7 @@ function createMonitoringService({ db, schedule, config }) {
           denialCount: count,
           failureThreshold: threshold,
           failedAttempts: attempts,
+          lastSuccessAt: state.lastSuccessAt || null,
           failureReason: attempt.failureReason || "unknown",
           message:
             "The monitoring signal was unavailable for " +

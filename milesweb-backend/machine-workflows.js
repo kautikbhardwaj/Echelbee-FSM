@@ -31,6 +31,7 @@ function createMachineWorkflows(c) {
     }
     const serial = serialKey(input.serialNumber), brand = brandKey(input.brand || input.manufacturer);
     const matchingId = await identityMatch(brand, serial);
+    if (matchingId && who.role !== 'admin') await canRead(who, matchingId);
     if (input.id && matchingId && input.id !== matchingId) fail('already-exists', 'This manufacturer and serial number already belongs to another machine.');
     const ref = db.doc('machines/' + (input.id ? id(input.id) : matchingId || db.collection('machines').doc().id));
     if (input.id) await canRead(who, input.id);
@@ -182,13 +183,14 @@ function createMachineWorkflows(c) {
     const work = event.data.after.data();
     if (!work || work.isDeleted) return;
     work.reportData ||= {};
-    const values = work.reportData.templateValues || {}, reporter = work.reportData.submittedBy || work.updatedBy || work.createdBy;
-    const username = work.reportData.engineerName || work.engineerName || 'system';
+    const values = work.reportData.templateValues || {}, reporter = work.reportSubmittedByUid || work.reportData.submittedBy || work.updatedBy || work.createdBy;
+    const engineer = typeof reporter === 'string' ? (await db.doc('users/' + id(reporter)).get()).data() : null;
+    const username = engineer?.username || work.engineerUsername || 'system';
     const owner = { uid: typeof reporter === 'string' ? reporter : 'system', username, role: 'admin' };
     const serialNumber = work.machineSerialNumber || values.MachineSerialNumber || values.SerialNumber || values.machineSerialNumber || values.serialNumber || values.serial || values['Machine Serial Number'] || '';
     const model = work.machineModel || values.MachineModel || values.Model || values.machineModel || values.model || values['Machine Model'] || '';
     if (!serialNumber && !model && !work.machineId) return;
-    const marker = digest([event.params.id, work.reportData]);
+    const marker = digest([event.params.id, work.reportData, work.status, work.assignedEngineerUids || [], serialNumber, model]);
     const prior = await db.doc('machineSourceEvents/' + marker).get(); if (prior.exists) return;
     const machineId = await upsert(owner, { id: work.machineId || null, serialNumber, model, brand: work.machineBrand || values.brand || model, customerName: work.customerName || work.organizationName || '', customerId: work.customerId || '', siteAddress: work.address || work.organizationAddress || '', contactPhone: work.phone || work.contactPhone || '', location: work.location || '', remarks: 'Imported from ' + (work.type || 'service') + ' report' }, { source: work.type || 'service_call', sourceId: event.params.id });
     const machine = db.doc('machines/' + machineId);
