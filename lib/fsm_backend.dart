@@ -13,6 +13,30 @@ Future<Map<String, dynamic>> callFsmBackend(
     'claimEmployeeDevice',
     'endEmployeeDevices',
     'adminSetEmployeePassword',
+    'setEmployeeWebAccess',
+    'claimEmployeeWeb',
+    'saveAttendancePolicy',
+    'attendanceMonth',
+    'attendanceDashboard',
+    'reviewAttendanceViolation',
+    'approveAttendanceMonth',
+    'reopenAttendanceMonth',
+    'decidePayrollDeduction',
+    'finalizeApprovedPayroll',
+    'employeeDeductions',
+    'raisePayrollQuery',
+    'reviewPayrollQuery',
+    'machineUpsert',
+    'machineDirectory',
+    'machineDetails',
+    'counterExtract',
+    'counterSubmit',
+    'counterReview',
+    'machineAttachmentUpload',
+    'machineAttachmentDownload',
+    'registerNotificationDevice',
+    'acknowledgeNotification',
+
   };
   if (!actions.contains(action)) {
     throw ArgumentError.value(action, 'action', 'Unknown backend action');
@@ -44,7 +68,7 @@ Future<Map<String, dynamic>> callFsmBackend(
           },
           body: jsonEncode(data),
         )
-        .timeout(const Duration(seconds: 30));
+        .timeout(Duration(seconds: action == 'machineAttachmentUpload' ? 90 : 60));
   } catch (_) {
     throw FirebaseException(
       plugin: 'fsm-backend',
