@@ -1994,9 +1994,8 @@ class _AdminEmployeeAttendancePageState
                   children: [
                     Text(
                       'Employees & attendance',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                      style: Theme.of(context).textTheme.titleLarge
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                     Text(
                       'Employee records, daily punches, and attendance corrections',
@@ -2111,15 +2110,14 @@ class _AttendanceRegularizationPageState
                         spacing: 6,
                         runSpacing: 4,
                         children: (pending.toList()..sort())
-                          .map(
-                            (date) => InputChip(
-                              label: Text(date),
-                              onDeleted: () => setDialogState(
-                                () => pending.remove(date),
+                            .map(
+                              (date) => InputChip(
+                                label: Text(date),
+                                onDeleted: () =>
+                                    setDialogState(() => pending.remove(date)),
                               ),
-                            ),
-                          )
-                          .toList(),
+                            )
+                            .toList(),
                       ),
                     ),
                   ),
@@ -2156,7 +2154,9 @@ class _AttendanceRegularizationPageState
     if (uid == null || dates.isEmpty || reason.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Select an employee, at least one date, and add a reason.'),
+          content: Text(
+            'Select an employee, at least one date, and add a reason.',
+          ),
         ),
       );
       return;
@@ -2199,13 +2199,19 @@ class _AttendanceRegularizationPageState
     } on FirebaseException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(firestoreActionError(error, 'Regularizing attendance'))),
+          SnackBar(
+            content: Text(
+              firestoreActionError(error, 'Regularizing attendance'),
+            ),
+          ),
         );
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not regularize attendance. Try again.')),
+          const SnackBar(
+            content: Text('Could not regularize attendance. Try again.'),
+          ),
         );
       }
     } finally {
@@ -2214,9 +2220,9 @@ class _AttendanceRegularizationPageState
   }
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<
-    QuerySnapshot<Map<String, dynamic>>
-  >(
+  Widget build(
+    BuildContext context,
+  ) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
     stream: FirebaseFirestore.instance.collection('users').snapshots(),
     builder: (context, snapshot) {
       if (snapshot.hasError) {
@@ -2225,18 +2231,19 @@ class _AttendanceRegularizationPageState
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
-      final employees = snapshot.data!.docs.where((doc) {
-        final data = doc.data();
-        return doc.id != widget.currentUid &&
-            data['role'] == 'employee' &&
-            data['accountStatus'] == 'active' &&
-            data['isDeleted'] != true &&
-            currentEmployee(data);
-      }).toList()
-        ..sort((a, b) =>
-            ('${a.data()['fullName'] ?? ''}').toLowerCase().compareTo(
+      final employees =
+          snapshot.data!.docs.where((doc) {
+            final data = doc.data();
+            return doc.id != widget.currentUid &&
+                data['role'] == 'employee' &&
+                data['accountStatus'] == 'active' &&
+                data['isDeleted'] != true &&
+                currentEmployee(data);
+          }).toList()..sort(
+            (a, b) => ('${a.data()['fullName'] ?? ''}').toLowerCase().compareTo(
               ('${b.data()['fullName'] ?? ''}').toLowerCase(),
-            ));
+            ),
+          );
       if (employees.isEmpty) {
         return const Center(child: Text('No active employees are available.'));
       }
@@ -2255,9 +2262,8 @@ class _AttendanceRegularizationPageState
                 children: [
                   Text(
                     'Regularize attendance',
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
+                    style: Theme.of(context).textTheme.titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 6),
                   const Text(
