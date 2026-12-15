@@ -730,9 +730,11 @@ class MainActivity : FlutterFragmentActivity() {
         val power = getSystemService(POWER_SERVICE) as? PowerManager ?: return
         if (power.isIgnoringBatteryOptimizations(packageName)) return
         val preferences = getSharedPreferences("work_permission_prompts", MODE_PRIVATE)
-        val key = "$uid:battery_optimization"
-        if (preferences.getBoolean(key, false)) return
-        preferences.edit().putBoolean(key, true).apply()
+        val key = "$uid:battery_optimization_prompted_at"
+        val now = System.currentTimeMillis()
+        val lastPromptAt = preferences.getLong(key, 0L)
+        if (lastPromptAt > 0L && now - lastPromptAt < 24L * 60L * 60L * 1000L) return
+        preferences.edit().putLong(key, now).apply()
         runOnUiThread {
             AlertDialog.Builder(this)
                 .setTitle("Allow location uploads with screen off?")
