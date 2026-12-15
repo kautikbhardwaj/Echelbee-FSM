@@ -77,7 +77,7 @@ async function main(){
   const adminProfile=await db.doc('users/'+admin.uid).get();assert.equal(adminProfile.get('role'),'admin');assert.equal(adminProfile.get('accountStatus'),'active');
   const adminToken=(await login('signInWithCustomToken',{token:await auth.createCustomToken(admin.uid)})).idToken;
   let password=hex();await auth.createUser({uid,email,password,displayName:'Build 62 Synthetic Verification'});created=true;
-  await db.doc('users/'+uid).set({fullName:'Build 62 Synthetic Verification (not a real employee)',username:uid,employeeId:'BUILD61-TEST',role:'employee',accountStatus:'active',createdAt:FieldValue.serverTimestamp()});
+  await db.doc('users/'+uid).set({fullName:'Build 62 Synthetic Verification (not a real employee)',username:uid,employeeId:'BUILD62-TEST',role:'employee',accountStatus:'active',createdAt:FieldValue.serverTimestamp()});
   const device={deviceId:hex(),hardwareDeviceId:hex(),proof:hex(),platform:'android',deviceLabel:'Synthetic deployment verification',appVersion:'61'};
   let initial=(await login('signInWithPassword',{email,password})).idToken;
   let session,token;
