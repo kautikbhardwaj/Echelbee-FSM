@@ -33,7 +33,11 @@ String workflowMinute(Object? value) {
   return '${(n ~/ 60).toString().padLeft(2, '0')}:${(n % 60).toString().padLeft(2, '0')}';
 }
 
-Uint8List _setXlsxWorksheetExtent(Uint8List bytes, int rowCount, int columnCount) {
+Uint8List _setXlsxWorksheetExtent(
+  Uint8List bytes,
+  int rowCount,
+  int columnCount,
+) {
   String columnName(int value) {
     var current = value;
     var name = '';
@@ -48,7 +52,8 @@ Uint8List _setXlsxWorksheetExtent(Uint8List bytes, int rowCount, int columnCount
   final bundle = archive.ZipDecoder().decodeBytes(bytes);
   const worksheetPath = 'xl/worksheets/sheet1.xml';
   final worksheet = bundle.findFile(worksheetPath);
-  if (worksheet == null) throw StateError('The spreadsheet worksheet is missing.');
+  if (worksheet == null)
+    throw StateError('The spreadsheet worksheet is missing.');
   final xml = utf8.decode(worksheet.content as List<int>);
   final dimension = RegExp(r'<dimension ref="[^"]+"\s*/>');
   if (!dimension.hasMatch(xml)) {
@@ -66,7 +71,8 @@ Uint8List _setXlsxWorksheetExtent(Uint8List bytes, int rowCount, int columnCount
       ..mode = worksheet.mode,
   );
   final encoded = archive.ZipEncoder().encode(bundle);
-  if (encoded == null) throw StateError('The spreadsheet could not be encoded.');
+  if (encoded == null)
+    throw StateError('The spreadsheet could not be encoded.');
   return Uint8List.fromList(encoded);
 }
 
