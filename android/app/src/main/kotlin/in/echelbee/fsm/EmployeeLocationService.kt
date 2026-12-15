@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyManager
@@ -1199,6 +1200,28 @@ class EmployeeLocationService : Service() {
             onComplete?.invoke(false)
             return
         }
+        val wakeLock = try {
+            (getSystemService(POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$TAG:location-upload")
+                .apply {
+                    setReferenceCounted(false)
+                    acquire(60_000L)
+                }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not hold the CPU awake for this location upload", error)
+            null
+        }
+        var uploadFinished = false
+        fun finishUpload(success: Boolean) {
+            if (uploadFinished) return
+            uploadFinished = true
+            try {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Could not release the location upload wake lock", error)
+            }
+            onComplete?.invoke(success)
+        }
         val history = db.collection("locations").document(captureId)
         val syncedValues = values + mapOf(
             "syncStatus" to "synced",
@@ -1209,7 +1232,7 @@ class EmployeeLocationService : Service() {
             updateCurrentLocationFromQueue(uid, syncedValues - "deviceModel") { currentConfirmed ->
                 if (!currentConfirmed) {
                     Log.w(TAG, "Location retained locally because current-location sync was not confirmed")
-                    onComplete?.invoke(false)
+                    finishUpload(false)
                     return@updateCurrentLocationFromQueue
                 }
                 queueFile?.let { if (it.exists() && !it.delete()) Log.w(TAG, "Synced encrypted location record remains on disk") }
@@ -1217,7 +1240,7 @@ class EmployeeLocationService : Service() {
                     .putLong("last_location_synced_at_$uid", System.currentTimeMillis()).apply()
                 clearFailure(uid, "location_not_updated")
                 if (!requestId.isNullOrBlank()) fulfillQueuedAdminRequest(uid, requestId, values)
-                onComplete?.invoke(true)
+                finishUpload(true)
             }
         }
         db.runTransaction { tx ->
@@ -1230,7 +1253,7 @@ class EmployeeLocationService : Service() {
                 Log.w(TAG,"Could not save location history; encrypted queue entry retained",error)
                 recordTimedFailure(uid,"location_not_updated",System.currentTimeMillis(),
                     if((error as? com.google.firebase.firestore.FirebaseFirestoreException)?.code==com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED)"location_upload_permission_denied" else "location_upload_unavailable")
-                onComplete?.invoke(false)
+                finishUpload(false)
             }
 
     }
