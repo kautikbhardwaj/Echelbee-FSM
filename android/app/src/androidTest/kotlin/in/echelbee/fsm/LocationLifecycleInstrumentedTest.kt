@@ -76,7 +76,11 @@ class LocationLifecycleInstrumentedTest {
             shell("input keyevent 223") // KEYCODE_SLEEP, never toggles the display on.
             val power=context.getSystemService(PowerManager::class.java)
             until("Emulator screen did not switch off",10){!power.isInteractive}
-            val asleepAt=System.currentTimeMillis()
+            val latest=Tasks.await(db.document("currentLocations/$uid").get(com.google.firebase.firestore.Source.SERVER),15,TimeUnit.SECONDS)
+            val rejectedId="${uid}_qa67_rejected_old_capture"
+            val rejected=latest.data!! + mapOf("workDate" to "2000-01-01", "attendanceSessionId" to "${uid}_2000-01-01", "eventId" to rejectedId)
+            val rejectedFile=LocationOutbox.persist(context,uid,rejectedId,rejected)
+            assertNotNull("Failed to prepare synthetic rejected outbox entry",rejectedFile)
             val asleepRequest="qa67_screen_off_"+System.nanoTime().toString(16)
             val requestTime=Date()
             write("locationRequestEvents/$asleepRequest",mapOf("userId" to uid,"requestId" to asleepRequest,"requestedByUid" to "qa61_admin","attemptNumber" to 1,"attemptDate" to day,"timeoutSeconds" to 45,"status" to "pending","requestedAt" to requestTime,"createdAt" to requestTime))
@@ -92,6 +96,8 @@ class LocationLifecycleInstrumentedTest {
                     text(read("currentLocations/$uid"),"source")=="automatic"
             }
             assertFalse("Automatic sync unexpectedly required the display on",power.isInteractive)
+            assertTrue("Rejected history must remain available for retry",rejectedFile!!.exists())
+            rejectedFile.delete()
             shell("input keyevent 224")
             val firstSync=settings.getLong("last_location_synced_at_$uid",0)
             shell("cmd location set-location-enabled false")
