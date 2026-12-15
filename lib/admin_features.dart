@@ -6152,7 +6152,7 @@ class AdminLocationPage extends StatelessWidget {
 
   Future<void> _requestLocation(BuildContext context, String uid) async {
     try {
-      final receipt = await requestEmployeeLocationFix(
+      await requestEmployeeLocationFix(
         firestore: FirebaseFirestore.instance,
         employeeUid: uid,
         administratorUid: administratorUid,

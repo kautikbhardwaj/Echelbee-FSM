@@ -55,10 +55,9 @@ function createMonitoringService({ db, schedule, config }) {
             start < millis(checkOut.get("eventAt")) &&
             expiry > now &&
             expiry <= start + 86400000));
-      const count = Math.min(
-        10,
-        (row.consecutiveFailureCount || 0) + (eligible ? 1 : 0),
-      );
+      const threshold = Math.max(1, Math.min(10, Number(row.failureThreshold) || 3));
+      const count = eligible ? Math.min(threshold, (row.consecutiveFailureCount || 0) + 1)
+        : row.consecutiveFailureCount || 0;
       const result = {
         status: eligible ? "timed_out" : "outside_window",
         responseRequestId: requestId,
