@@ -21,7 +21,7 @@ async function main(){
   const url='https://echelbee.in/fsm-portal/app-updates/EchElBeeFSM_build_63.apk';
   const response=await fetch(url,{method:'HEAD',signal:AbortSignal.timeout(30000)});assert.equal(response.status,200);
   assert.equal(Number(response.headers.get('content-length')),manifest.sizeBytes);
-  assert.match(response.headers.get('content-type')||'',/android-package-archive|application\/octet-stream/);
+  assert.match(response.headers.get('content-type')||'',/vnd\.android-package-archive|android-package-archive|application\/octet-stream/);
   assert(response.headers.get('etag'),'Public APK upload must have a stable host ETag');
   const localApk=path.join(root,'outputs/android-release/milesweb-build63/EchElBeeFSM_build_63.apk');
   const localHash=require('node:crypto').createHash('sha256').update(fs.readFileSync(localApk)).digest('hex');
