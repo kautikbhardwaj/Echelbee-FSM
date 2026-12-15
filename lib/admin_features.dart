@@ -38,6 +38,7 @@ class AdminOverviewPage extends StatefulWidget {
     super.key,
     required this.administratorName,
     required this.onOpenTab,
+    required this.onOpenAttendance,
     required this.onOpenFieldOperations,
     required this.onOpenSalesCenter,
     required this.onOpenNotifications,
@@ -45,6 +46,7 @@ class AdminOverviewPage extends StatefulWidget {
 
   final String administratorName;
   final AdminTabCallback onOpenTab;
+  final VoidCallback onOpenAttendance;
   final ValueChanged<String> onOpenFieldOperations;
   final VoidCallback onOpenSalesCenter;
   final VoidCallback onOpenNotifications;
@@ -195,6 +197,7 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                   final hrm = _AdminHrmSummary(
                     data: data,
                     onOpenTab: widget.onOpenTab,
+                    onOpenAttendance: widget.onOpenAttendance,
                     onOpenNotifications: widget.onOpenNotifications,
                   );
                   final fieldWork = _AdminFieldWorkSummary(
@@ -260,11 +263,13 @@ class _AdminHrmSummary extends StatelessWidget {
   const _AdminHrmSummary({
     required this.data,
     required this.onOpenTab,
+    required this.onOpenAttendance,
     required this.onOpenNotifications,
   });
 
   final _AdminDashboardData data;
   final AdminTabCallback onOpenTab;
+  final VoidCallback onOpenAttendance;
   final VoidCallback onOpenNotifications;
 
   @override
@@ -281,13 +286,13 @@ class _AdminHrmSummary extends StatelessWidget {
         'Punched in today',
         '${data.checkedIn}',
         Icons.login,
-        () => onOpenTab(1),
+        onOpenAttendance,
       ),
       (
         'Still punched in',
         '${data.stillCheckedIn}',
         Icons.timelapse,
-        () => onOpenTab(1),
+        onOpenAttendance,
       ),
       (
         'Leave to review',

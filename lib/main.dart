@@ -943,6 +943,8 @@ class AdminShell extends StatefulWidget {
 
 class _AdminShellState extends State<AdminShell> {
   int _index = 0;
+  final _employeeAttendanceKey =
+      GlobalKey<_AdminEmployeeAttendancePageState>();
   Timer? _trashPurgeTimer;
   Timer? _monthlyPayrollTimer;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
@@ -1150,6 +1152,10 @@ class _AdminShellState extends State<AdminShell> {
       AdminOverviewPage(
         administratorName: widget.profile['fullName'] as String? ?? 'Admin',
         onOpenTab: (index) => setState(() => _index = index),
+        onOpenAttendance: () {
+          _employeeAttendanceKey.currentState?.selectTab(1);
+          setState(() => _index = 1);
+        },
         onOpenNotifications: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) =>
@@ -1166,7 +1172,10 @@ class _AdminShellState extends State<AdminShell> {
         ),
         onOpenSalesCenter: () => setState(() => _index = 4),
       ),
-      AdminEmployeeAttendancePage(currentUid: widget.user.uid),
+      AdminEmployeeAttendancePage(
+        key: _employeeAttendanceKey,
+        currentUid: widget.user.uid,
+      ),
       LeaveApprovalsPage(administratorUid: widget.user.uid),
       AdminFieldOperationsPage(administratorUid: widget.user.uid),
       AdminSalesCenterPage(
@@ -1975,14 +1984,24 @@ class AdminEmployeeAttendancePage extends StatefulWidget {
       _AdminEmployeeAttendancePageState();
 }
 
-class _AdminEmployeeAttendancePageState
-    extends State<AdminEmployeeAttendancePage> {
+class _AdminEmployeeAttendancePageState extends State<AdminEmployeeAttendancePage>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController = TabController(
+    length: 3,
+    vsync: this,
+  );
   int _attendanceRevision = 0;
 
+  void selectTab(int index) => _tabController.animateTo(index.clamp(0, 2));
+
   @override
-  Widget build(BuildContext context) => DefaultTabController(
-    length: 3,
-    child: Column(
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
@@ -2009,7 +2028,8 @@ class _AdminEmployeeAttendancePageState
             ],
           ),
         ),
-        const TabBar(
+        TabBar(
+          controller: _tabController,
           isScrollable: true,
           tabs: [
             Tab(icon: Icon(Icons.people_outline), text: 'Employees'),
@@ -2019,6 +2039,7 @@ class _AdminEmployeeAttendancePageState
         ),
         Expanded(
           child: TabBarView(
+            controller: _tabController,
             children: [
               AdminUsersPage(currentUid: widget.currentUid),
               AdminAttendancePage(
@@ -2033,8 +2054,7 @@ class _AdminEmployeeAttendancePageState
           ),
         ),
       ],
-    ),
-  );
+    );
 }
 
 class _AttendanceRegularizationPage extends StatefulWidget {
