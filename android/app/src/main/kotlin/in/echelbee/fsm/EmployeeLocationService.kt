@@ -60,6 +60,7 @@ class EmployeeLocationService : Service() {
     private var pendingRequestId: String? = null
     private var requestWriteInFlight = false
     private var encryptedQueueDrainInFlight = false
+    private var encryptedQueueDrainRequested = false
     private var scheduledFixInFlight = false
     private var lastScheduledAttemptAt = 0L
     private var scheduledFixCancellation: CancellationTokenSource? = null
@@ -1175,7 +1176,13 @@ class EmployeeLocationService : Service() {
             }
             return
         }
-        uploadLocationCapture(uid, captureId, values, encryptedQueueFile, requestId)
+        if (encryptedQueueFile != null) {
+            flushEncryptedLocationQueue(uid)
+        } else {
+            // Keep a best-effort online path if Android Keystore storage is
+            // unavailable; normal captures always use the durable outbox.
+            uploadLocationCapture(uid, captureId, values, null, requestId)
+        }
     }
 
     /** A queue item is removed only after history and latest-location state are acknowledged. */
@@ -1243,23 +1250,52 @@ class EmployeeLocationService : Service() {
                 finishUpload(true)
             }
         }
-        db.runTransaction { tx ->
-            val existing=tx.get(history)
-            if(existing.exists()) {
-                check(existing.getString("userId")==uid && existing.getString("eventId")==captureId) { "Location event identity collision" }
-            } else tx.set(history,syncedValues)
-        }.addOnSuccessListener { confirmCurrentLocation() }
+        history.set(syncedValues)
+            .addOnSuccessListener { confirmCurrentLocation() }
             .addOnFailureListener { error ->
-                Log.w(TAG,"Could not save location history; encrypted queue entry retained",error)
-                recordTimedFailure(uid,"location_not_updated",System.currentTimeMillis(),
-                    if((error as? com.google.firebase.firestore.FirebaseFirestoreException)?.code==com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED)"location_upload_permission_denied" else "location_upload_unavailable")
-                finishUpload(false)
+                // A retry may encounter a history record already accepted by
+                // Firestore. Confirm that exact event, or complete an older
+                // pending acknowledgement, without a network-only transaction.
+                history.get(Source.SERVER)
+                    .addOnSuccessListener { existing ->
+                        if (!existing.exists() || existing.getString("userId") != uid ||
+                            existing.getString("eventId") != captureId
+                        ) {
+                            Log.w(TAG, "Could not confirm location history; encrypted queue entry retained", error)
+                            recordTimedFailure(uid, "location_not_updated", System.currentTimeMillis(), "location_upload_unavailable")
+                            finishUpload(false)
+                        } else if (existing.getString("syncStatus") == "synced") {
+                            confirmCurrentLocation()
+                        } else if (existing.getString("syncStatus") == "pending") {
+                            history.update(mapOf(
+                                "syncStatus" to "synced",
+                                "serverSyncedAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )).addOnSuccessListener { confirmCurrentLocation() }
+                                .addOnFailureListener { updateError ->
+                                    Log.w(TAG, "Could not acknowledge pending location history; queue retained", updateError)
+                                    finishUpload(false)
+                                }
+                        } else {
+                            Log.w(TAG, "Location history has an unexpected sync state; queue retained")
+                            finishUpload(false)
+                        }
+                    }
+                    .addOnFailureListener { readError ->
+                        Log.w(TAG, "Could not confirm location history; encrypted queue entry retained", readError)
+                        recordTimedFailure(uid, "location_not_updated", System.currentTimeMillis(), "location_upload_unavailable")
+                        finishUpload(false)
+                    }
             }
 
     }
 
     private fun flushEncryptedLocationQueue(uid: String) {
-        if (encryptedQueueDrainInFlight || !isNetworkAvailable()) return
+        if (encryptedQueueDrainInFlight) {
+            encryptedQueueDrainRequested = true
+            return
+        }
+        if (!isNetworkAvailable()) return
         val directory = java.io.File(filesDir, "encrypted-location-queue/$uid")
         val records = directory.listFiles { file -> file.isFile && file.extension == "loc" }
             ?.sortedBy { it.name }
@@ -1269,6 +1305,10 @@ class EmployeeLocationService : Service() {
 
         fun finishDrain() {
             encryptedQueueDrainInFlight = false
+            if (encryptedQueueDrainRequested) {
+                encryptedQueueDrainRequested = false
+                if (isNetworkAvailable()) handler.post { flushEncryptedLocationQueue(uid) }
+            }
         }
 
         fun uploadAt(index: Int) {
@@ -1325,14 +1365,28 @@ class EmployeeLocationService : Service() {
     ) {
         val capturedAt = values["capturedAt"] as? Timestamp ?: return onComplete(false)
         val reference = db.collection("currentLocations").document(uid)
-        db.runTransaction { tx ->
-            val current=tx.get(reference)
-            val previousAt=current.getTimestamp("capturedAt")
-            if(previousAt==null || capturedAt>previousAt)tx.set(reference,(values-"deviceModel")+mapOf("syncStatus" to "synced","serverSyncedAt" to FieldValue.serverTimestamp(),"updatedAt" to FieldValue.serverTimestamp()))
-        }.addOnSuccessListener { onComplete(true) }
+        val currentValues = (values - "deviceModel") + mapOf(
+            "syncStatus" to "synced",
+            "serverSyncedAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        reference.set(currentValues)
+            .addOnSuccessListener { onComplete(true) }
             .addOnFailureListener { error ->
-                Log.w(TAG,"Could not confirm current location; encrypted queue retained",error)
-                onComplete(false)
+                // A later capture may have reached the server first. In that
+                // case this event remains in history, while the current card
+                // already reflects an equal or newer location.
+                reference.get(Source.SERVER)
+                    .addOnSuccessListener { current ->
+                        val latestAt = current.getTimestamp("capturedAt")
+                        val confirmed = current.exists() && latestAt != null && latestAt >= capturedAt
+                        if (!confirmed) Log.w(TAG, "Current location is not acknowledged yet; encrypted queue retained", error)
+                        onComplete(confirmed)
+                    }
+                    .addOnFailureListener { readError ->
+                        Log.w(TAG, "Could not confirm current location; encrypted queue retained", readError)
+                        onComplete(false)
+                    }
             }
 
     }
