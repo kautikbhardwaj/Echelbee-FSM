@@ -101,6 +101,58 @@ function createAttendanceWorkflows(c) {
     summary.inputHash = digest(wire({ calculationVersion:'attendance-61.1', leaveSettings:{monthlyLeaveAccrual:policy.base.monthlyLeaveAccrual||null,annualLeaveEntitlements:policy.base.annualLeaveEntitlements||null,leaveCarryForwardCaps:policy.base.leaveCarryForwardCaps||null}, qualifyingLateCandidates:lateCandidates, leaveSettlements:settlements.filter(s=>s.period<period), punches: punches.filter(p => p.workDate?.startsWith(period)), holidays: [...holidaySet].sort(), leaves: leaves.filter(l => l.startDate <= days.at(-1) && l.endDate >= days[0]), decisions: decisions.filter(d => d.period === period), penalties: penalties.filter(p => p.period <= period), policy: { versions: policy.versions.filter(p => p.effectiveDate <= days.at(-1)), base: policy.versions.some(p => p.effectiveDate <= days[0]) ? null : policy.base }, employee: { joining, exit, exemption: employee.attendanceExemption || null } }));
     return summary;
   }
+  async function resolveNotification(recipientUid, category, eventId, why) {
+    const ref = db.doc('notifications/' + digest([recipientUid, category, eventId]));
+    const prior = await ref.get();
+    if (!prior.exists || prior.get('status') === 'resolved') return;
+    const update = {
+      read: true,
+      readAt: stamp(),
+      status: 'resolved',
+      resolvedAt: stamp(),
+      resolution: why,
+      updatedAt: stamp(),
+    };
+    if (prior.get('deliveryStatus') !== 'sent' && !prior.get('emailSentAt')) {
+      update.deliveryStatus = 'suppressed';
+      update.emailTo = null;
+    }
+    await ref.set(update, { merge: true });
+  }
+  async function resolveLateAttendanceNotification(employee, date) {
+    const punchRef = db.doc('attendance/' + employee.uid + '_' + date + '_in');
+    const punch = await punchRef.get();
+    if (punch.exists) {
+      const eventId = digest([
+        punchRef.id,
+        punch.get('createdAt')?.toMillis?.(),
+        'late',
+      ]);
+      const admins = await db.collection('users').where('role', '==', 'admin')
+        .where('accountStatus', '==', 'active').get();
+      const recipients = [employee.uid, ...admins.docs
+        .filter(doc => !doc.get('isDeleted')).map(doc => doc.id)];
+      for (const recipientUid of new Set(recipients)) {
+        await resolveNotification(
+          recipientUid,
+          'attendance_late',
+          eventId,
+          'Attendance was regularized by an administrator.',
+        );
+      }
+    }
+    const violationRef = db.doc('attendanceViolations/' + employee.uid + '_' + date + '_late');
+    const violation = await violationRef.get();
+    if (violation.exists && violation.get('active') !== false) {
+      await violationRef.set({
+        active: false,
+        status: 'resolved',
+        resolvedAt: stamp(),
+        resolution: 'Attendance regularized by an administrator.',
+        updatedAt: stamp(),
+      }, { merge: true });
+    }
+  }
   actions.reviewLeaveRequest = async ({auth,data}) => {
     const who=await actor(auth), ref=db.doc('leaveRequests/'+id(data.id));
     if(!['approved','rejected','held','cancelled'].includes(data.status))fail('invalid-argument','Choose a valid leave status.');
@@ -218,6 +270,11 @@ function createAttendanceWorkflows(c) {
       for (const [index, ledger] of affectedLedgers.entries()) if (!reverseDocs[index].exists) tx.create(reverseDocs[index].ref, { userId: employee.uid, username: employee.username, ledgerId: ledger.id, period:ledger.period, reason: why, attendanceDate: data.date, reversedByUsername: who.username, createdAt: stamp() });
       audit(tx, who, 'attendance_violation_reviewed', prior.ref.path, prior.data() || null, { decision: data.decision, employeeUsername: employee.username }, why, period);
     });
+    if (['regularize', 'approve_present'].includes(data.decision)) {
+      const summary = await monthly(employee.uid, period);
+      await reconcileLateProposals(employee, summary);
+      await resolveLateAttendanceNotification(employee, data.date);
+    }
     await notification({ recipientUid: employee.uid, employee, category: 'attendance_review', title: 'Attendance decision recorded', message: `${data.date}: ${data.decision.replaceAll('_', ' ')}. ${why}`, eventId: digest(data), action: { kind: 'attendance', period } });
     return { saved: true };
   };
@@ -387,7 +444,14 @@ function createAttendanceWorkflows(c) {
       if(created)await c.employeeAndAdminNotification(employee,'late_leave_proposal','Leave deduction requires approval',`${every} qualifying late arrivals (${dates.join(', ')}) propose one leave deduction for ${summary.period}. No salary deduction is applied without approval.`,ref.id,{period:summary.period,proposalId:ref.id},true);
     }
     const existing=await getByUser('lateArrivalPenaltyRequests',employee.uid);
-    for(const request of existing.filter(r=>r.period===summary.period&&r.status==='pending'&&!activeRequests.has(r.id)))await db.doc('lateArrivalPenaltyRequests/'+request.id).update({status:'superseded',supersededReason:'Qualifying attendance or exemption changed',updatedAt:stamp()});
+    for(const request of existing.filter(r=>r.period===summary.period&&r.status==='pending'&&!activeRequests.has(r.id))){
+      await db.doc('lateArrivalPenaltyRequests/'+request.id).update({status:'superseded',supersededReason:'Qualifying attendance or exemption changed',updatedAt:stamp()});
+      await resolveNotification(employee.uid,'late_leave_proposal',request.id,'Late-arrival proposal was superseded after attendance changed.');
+      const admins=await db.collection('users').where('role','==','admin').where('accountStatus','==','active').get();
+      for(const admin of admins.docs.filter(doc=>!doc.get('isDeleted'))){
+        await resolveNotification(admin.id,'late_leave_proposal',request.id,'Late-arrival proposal was superseded after attendance changed.');
+      }
+    }
   }
   actions.reviewLateDeduction = async ({ auth, data }) => {
     const who = await actor(auth, { administrator: true });

@@ -24,7 +24,7 @@ function createWorkflowNotifications(c) {
   };
   async function deliver({ data: { id } }) {
     const ref = c.db.doc('notifications/' + id), doc = await ref.get(), row = doc.data();
-    if (!row || row.deliveryStatus === 'sent') return;
+    if (!row || row.deliveryStatus === 'sent' || row.deliveryStatus === 'suppressed' || row.status === 'resolved') return;
     if (row.emailTo && !row.emailSentAt) {
       const payload = JSON.stringify({ notificationId: id, to: row.emailTo,machineSerialNumber:row.payload?.machineSerialNumber||null, title: row.title, message: row.message, employeeName: row.employeeName, username: row.employeeUsername, employeeId: row.employeeId, department: row.department, designation: row.designation, severity: row.severity, category: row.category, occurredAt: new Date(c.millis(row.createdAt)).toISOString(), link: 'https://echelbee.in/fsm-portal/?notification=' + encodeURIComponent(id) });
       const when = String(Math.floor(Date.now() / 1000)), signature = createHmac('sha256', c.config.mailSecret).update(when + '.' + payload).digest('hex');
