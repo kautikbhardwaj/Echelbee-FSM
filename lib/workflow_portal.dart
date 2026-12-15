@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart' as archive;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:excel/excel.dart';
 import 'package:file_saver/file_saver.dart';
@@ -30,6 +31,43 @@ String workflowTime(Object? value) {
 String workflowMinute(Object? value) {
   final n = value is num ? value.toInt() : 0;
   return '${(n ~/ 60).toString().padLeft(2, '0')}:${(n % 60).toString().padLeft(2, '0')}';
+}
+
+Uint8List _setXlsxWorksheetExtent(Uint8List bytes, int rowCount, int columnCount) {
+  String columnName(int value) {
+    var current = value;
+    var name = '';
+    while (current > 0) {
+      current--;
+      name = String.fromCharCode(65 + current % 26) + name;
+      current ~/= 26;
+    }
+    return name;
+  }
+
+  final bundle = archive.ZipDecoder().decodeBytes(bytes);
+  const worksheetPath = 'xl/worksheets/sheet1.xml';
+  final worksheet = bundle.findFile(worksheetPath);
+  if (worksheet == null) throw StateError('The spreadsheet worksheet is missing.');
+  final xml = utf8.decode(worksheet.content as List<int>);
+  final dimension = RegExp(r'<dimension ref="[^"]+"\s*/>');
+  if (!dimension.hasMatch(xml)) {
+    throw StateError('The spreadsheet dimensions could not be repaired.');
+  }
+  final lastCell = '${columnName(columnCount)}$rowCount';
+  final repaired = xml.replaceFirst(
+    dimension,
+    '<dimension ref="A1:$lastCell"/>',
+  );
+  final content = Uint8List.fromList(utf8.encode(repaired));
+  bundle.addFile(
+    archive.ArchiveFile(worksheetPath, content.length, content)
+      ..lastModTime = worksheet.lastModTime
+      ..mode = worksheet.mode,
+  );
+  final encoded = archive.ZipEncoder().encode(bundle);
+  if (encoded == null) throw StateError('The spreadsheet could not be encoded.');
+  return Uint8List.fromList(encoded);
 }
 
 class WorkflowMachineSummary extends StatefulWidget {
@@ -482,7 +520,11 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
         for (final row in table) {
           sheet.appendRow(row.map((v) => TextCellValue(v)).toList());
         }
-        bytes = Uint8List.fromList(book.encode()!);
+        bytes = _setXlsxWorksheetExtent(
+          Uint8List.fromList(book.encode()!),
+          table.length,
+          table.first.length,
+        );
       } else {
         bytes = Uint8List.fromList(
           utf8.encode(
