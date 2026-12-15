@@ -48,7 +48,8 @@ async function restRead(relative,token,expected){
   assert.equal(r.status,expected,relative+' access');return r;
 }
 async function punch(kind,token,sessionId){
-  const captured=new Date(Date.now()-5).toISOString();
+  // Synthetic captures are two seconds old so subsecond client/server clock skew cannot create a future test timestamp.
+  const captured=new Date(Date.now()-2000).toISOString();
   const values={userId:uid,eventType:kind,workDate,authSessionId:sessionId,locationStatus:'captured',devicePlatform:'android',networkStatus:'online'};
   const fields=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,{stringValue:v}]));
   Object.assign(fields,{capturedAt:{timestampValue:captured},locationCapturedAt:{timestampValue:captured},latitude:{doubleValue:0},longitude:{doubleValue:0},accuracyMeters:{doubleValue:10}});
