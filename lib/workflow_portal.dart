@@ -450,6 +450,7 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
       Uint8List bytes;
       if (format == 'xlsx') {
         final book = Excel.createExcel();
+        book.rename('Sheet1', 'Machines');
         final sheet = book['Machines'];
         for (final row in table) {
           sheet.appendRow(row.map((v) => TextCellValue(v)).toList());

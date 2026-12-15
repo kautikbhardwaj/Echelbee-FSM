@@ -670,53 +670,62 @@ class _PortalSidebar extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          for (var index = 0; index < destinations.length; index++)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              child: Material(
-                color: index == selectedIndex
-                    ? palette.sidebarSelected
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => onSelect(index),
-                  child: Padding(
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                for (var index = 0; index < destinations.length; index++)
+                  Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 11,
+                      horizontal: 8,
+                      vertical: 2,
                     ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          index == selectedIndex
-                              ? destinations[index].selectedIcon ??
-                                    destinations[index].icon
-                              : destinations[index].icon,
-                          size: 19,
-                          color: index == selectedIndex
-                              ? palette.sidebarSelectedText
-                              : palette.sidebarText,
-                        ),
-                        const SizedBox(width: 12),
-                        Text(
-                          destinations[index].label,
-                          style: TextStyle(
-                            color: index == selectedIndex
-                                ? palette.sidebarSelectedText
-                                : palette.sidebarText,
-                            fontWeight: index == selectedIndex
-                                ? FontWeight.w700
-                                : FontWeight.w500,
+                    child: Material(
+                      color: index == selectedIndex
+                          ? palette.sidebarSelected
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => onSelect(index),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 11,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                index == selectedIndex
+                                    ? destinations[index].selectedIcon ??
+                                          destinations[index].icon
+                                    : destinations[index].icon,
+                                size: 19,
+                                color: index == selectedIndex
+                                    ? palette.sidebarSelectedText
+                                    : palette.sidebarText,
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                destinations[index].label,
+                                style: TextStyle(
+                                  color: index == selectedIndex
+                                      ? palette.sidebarSelectedText
+                                      : palette.sidebarText,
+                                  fontWeight: index == selectedIndex
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ),
+              ],
             ),
-          const Spacer(),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
             child: Text(

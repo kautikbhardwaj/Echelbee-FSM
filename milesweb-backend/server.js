@@ -73,7 +73,7 @@ function createHttpServer({ authApi, sessions, worker, relational, allowedOrigin
       .pop();
     if (req.method === "GET" && name === "health")
       return res.end(
-        JSON.stringify({ build: 61, version: "1.1.45", ...worker.status(), relational: relational?.status() }),
+        JSON.stringify({ build: 62, version: "1.1.46", ...worker.status(), relational: relational?.status() }),
       );
     if (req.method !== "POST" || !Object.hasOwn(sessions, name)) {
       res.writeHead(404);
@@ -187,7 +187,7 @@ async function main() {
   const server = createHttpServer({ authApi, sessions, worker, relational });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>
-    console.log("FSM backend build 61 listening on port " + port),
+    console.log("FSM backend build 62 listening on port " + port),
   );
   relational.start();
   await worker.start();
