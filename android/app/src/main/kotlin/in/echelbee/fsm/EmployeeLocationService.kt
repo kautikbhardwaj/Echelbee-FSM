@@ -35,6 +35,7 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.Timestamp
@@ -258,7 +259,7 @@ class EmployeeLocationService : Service() {
 
     private fun listenForSession(uid: String, sessionId: String) {
         sessionListener = db.collection("activeEmployeeSessions").document(uid)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) {
                     if (error is com.google.firebase.firestore.FirebaseFirestoreException &&
                         error.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED
@@ -274,6 +275,15 @@ class EmployeeLocationService : Service() {
                 val active = snapshot?.exists() == true &&
                     snapshot.getString("sessionId") == sessionId &&
                     snapshot.getString("status") == "active"
+                // A newly claimed login can first receive the previous session
+                // from disk. Pause until the server confirms it instead of
+                // shutting down the service on that stale initial snapshot.
+                if (!active && snapshot?.metadata?.isFromCache == true) {
+                    sessionDataReady = false
+                    employeeSessionActive = false
+                    refreshSchedule()
+                    return@addSnapshotListener
+                }
                 sessionDataReady = true
                 employeeSessionActive = active
                 employeeDeviceId = snapshot?.getString("hardwareDeviceId").orEmpty()
@@ -770,7 +780,7 @@ class EmployeeLocationService : Service() {
                 refreshSchedule()
             }
         attendanceListener = db.collection("attendance").document("${uid}_${today}_out")
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) {
                     checkOutDataReady = false
                     Log.e(TAG, "Could not check today's checkout", error)
@@ -781,7 +791,10 @@ class EmployeeLocationService : Service() {
                 checkedOutAtMillis = if (checkedOutToday) {
                     snapshot?.getTimestamp("eventAt")?.toDate()?.time
                 } else null
-                checkOutDataReady = true
+                // An old cached checkout may have been voided/regularized on
+                // the server. Do not terminate the service before reconciling.
+                checkOutDataReady = !checkedOutToday || snapshot?.metadata?.isFromCache != true ||
+                    snapshot.metadata.hasPendingWrites()
                 refreshSchedule()
             }
     }
