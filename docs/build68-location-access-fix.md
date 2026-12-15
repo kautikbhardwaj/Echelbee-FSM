@@ -31,3 +31,7 @@ The backend-only patch is outputs/milesweb-monitoring-build68.zip. Back up the c
 ## Packaged APK
 
 Version 1.1.52 / build 68; 156092305 bytes. SHA-256: `f0b5ec54ed027b1d483073992d6d30b9df3b7d5baf25bd532543df21bde2a913`. Verified signing continuity with build 67 and inspected release DEX markers for background-access diagnostics, battery checks and native provider fallback. Release notes are blank. A copy is in Downloads/EchElBeeFSM_build_68.apk. The release is prepared locally, not uploaded or published.
+
+## Portal package
+
+The release web build passed (166 seconds). Updated static version metadata and the bootstrap cache key to 68 after compilation. The existing service worker unregisters itself and has no asset hash table. Public Flutter assets are packaged in outputs/deploy/Echelbee_build68_portal_only.zip; existing hosting API files, runtime data, private configuration and APK storage are excluded. The package is local only.
