@@ -14,6 +14,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.location.Location
 import android.location.LocationManager
+import android.location.LocationListener
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -73,6 +74,9 @@ class EmployeeLocationService : Service() {
     private var saturdayEndMinute: Int = SATURDAY_CUTOFF_MINUTES
     private var locationCallback: LocationCallback? = null
     private var adminFixCallback: LocationCallback? = null
+    private var nativeFixListener: LocationListener? = null
+    private var adminNativeFixListener: LocationListener? = null
+    private var adminRequestStartedElapsedNanos = 0L
     private var adminRequestTimeout: Runnable? = null
     private var adminResponseHandled: AtomicBoolean? = null
     private var shiftWakeLock: PowerManager.WakeLock? = null
@@ -467,6 +471,7 @@ class EmployeeLocationService : Service() {
         }
         processedRequestId = requestId
         val responseHandled = AtomicBoolean(false)
+        adminRequestStartedElapsedNanos = SystemClock.elapsedRealtimeNanos()
         adminResponseHandled = responseHandled
         val timeout = Runnable {
             finishAdminRequestFailure(
@@ -526,6 +531,11 @@ class EmployeeLocationService : Service() {
             }
         }
         adminFixCallback = callback
+        startNativeFixUpdates(uid, forAdmin = true) { fix ->
+            if (!responseHandled.get() && fix.elapsedRealtimeNanos >= adminRequestStartedElapsedNanos && isAcceptableAdminFix(fix)) {
+                completeAdminLocationRequest(uid, requestId, fix, responseHandled, timeout)
+            }
+        }
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3_000L)
             .setMinUpdateIntervalMillis(1_000L)
             .setMaxUpdateDelayMillis(0L)
@@ -596,6 +606,8 @@ class EmployeeLocationService : Service() {
     }
 
     private fun stopAdminFixUpdates() {
+        adminNativeFixListener?.let { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(it) }
+        adminNativeFixListener = null
         val callback = adminFixCallback ?: return
         LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(callback)
         adminFixCallback = null
@@ -1048,6 +1060,38 @@ class EmployeeLocationService : Service() {
         }
     }
 
+    /** Android providers provide an independent path on devices where the
+     * Google fused provider stalls in background. Every callback still uses
+     * the same session/window/accuracy validation and durable online outbox.
+     */
+    private fun startNativeFixUpdates(uid: String, forAdmin: Boolean, onFix: (Location) -> Unit) {
+        if ((!forAdmin && nativeFixListener != null) || (forAdmin && adminNativeFixListener != null)) return
+        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                if (employeeUid == uid && isLocationTrackingTime()) onFix(location)
+            }
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+            @Deprecated("Legacy Android callback")
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+        }
+        var registered = false
+        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            try {
+                if (manager.isProviderEnabled(provider)) {
+                    manager.requestLocationUpdates(provider, if (forAdmin) 1_000L else updateIntervalMs, 0f, listener, Looper.getMainLooper())
+                    registered = true
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Android location provider unavailable: $provider", error)
+            }
+        }
+        if (registered) {
+            if (forAdmin) adminNativeFixListener = listener else nativeFixListener = listener
+        }
+    }
+
     private fun startLocationUpdates(uid: String) {
         if (locationUpdatesActive || locationStartPending) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
@@ -1056,6 +1100,7 @@ class EmployeeLocationService : Service() {
             Log.w(TAG, "Scheduled location skipped: location permission is missing")
             return
         }
+        startNativeFixUpdates(uid, forAdmin = false) { fix -> saveLocation(uid, fix) }
         val client = LocationServices.getFusedLocationProviderClient(this)
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, updateIntervalMs)
             .setMinUpdateIntervalMillis(updateIntervalMs)
@@ -1096,6 +1141,8 @@ class EmployeeLocationService : Service() {
     }
 
     private fun stopLocationUpdates() {
+        nativeFixListener?.let { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(it) }
+        nativeFixListener = null
         scheduledFixCancellation?.cancel()
         scheduledFixCancellation = null
         scheduledFixInFlight = false
