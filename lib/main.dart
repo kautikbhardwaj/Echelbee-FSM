@@ -2120,6 +2120,7 @@ class _AttendanceRegularizationPageState
                             ),
                           )
                           .toList(),
+                      ),
                     ),
                   ),
                 ],
