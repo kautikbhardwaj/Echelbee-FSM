@@ -3474,6 +3474,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _startScheduledWorkMonitoring() async {
     if (kIsWeb || widget.profile['role'] != 'employee' || _monitoringStartRunning) return;
     _monitoringStartRunning = true;
+    var refreshAfterSetup = false;
     try {
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
@@ -3509,7 +3510,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
       if (!_backgroundSetupShown && mounted && defaultTargetPlatform == TargetPlatform.android) {
         _backgroundSetupShown = true;
-        await showBackgroundAccessSetup(context, onlyIfIncomplete: true);
+        refreshAfterSetup = await showBackgroundAccessSetup(context, onlyIfIncomplete: true);
       }
 
       if (state?['started'] != true) {
@@ -3532,6 +3533,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // Sign-in remains available if a permission or network request fails.
     } finally {
       _monitoringStartRunning = false;
+      if (refreshAfterSetup && mounted) unawaited(_startScheduledWorkMonitoring());
     }
   }
 
