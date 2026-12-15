@@ -1,0 +1,22 @@
+# Build 67 — background location delivery
+
+Date: 2026-12-15 (IST)
+
+## Changes
+
+- Active permitted tracking holds a bounded partial CPU wake lock with renewal while the attendance/session policy allows collection. Checkout, revoked sessions and service teardown release it. The screen is never held on.
+- Automatic fused location requests use high accuracy, reject cached first results, and disable batching. Existing configured sampling intervals still apply.
+- Every accepted new fix is encrypted for crash recovery and immediately submitted to Firestore if connected. A prior failed capture no longer gates a fresh admin or automatic fix.
+- Each upload attempt has a 45-second acknowledgement deadline. The record is retained when unconfirmed, and outbox draining continues past failed items, with newer records first.
+- Network capability recovery triggers a queue retry and requests a fresh fix during an active permitted session.
+- A previously dismissed background permission setup message no longer suppresses setup forever: it can be shown at most once daily while access is still only “while using”. Android settings remain controlled by the device user.
+- No Firestore rules, backend schema or collection permissions were relaxed.
+
+## Verification
+
+- Native debug compilation and six LocationQueuePolicy unit tests passed.
+- Dart analysis: no errors; 24 existing warning/info findings in main.dart.
+- Extended the isolated native lifecycle test to request location with the display off, await a server-confirmed automatic fix without waking the screen, and retain an intentionally rejected old queue item without blocking fresh captures. The test uses synthetic accounts and loopback Firebase only.
+- Physical device/OEM testing is still required. Android force-stop, revoked permissions, GPS disabled and unavailable network cannot be overridden by application code. Doze network availability requires the device user's appropriate background/battery settings.
+
+Release APK and instrumented test results are recorded after packaging. Publication is separate from preparation; this fix request does not publish another update.
