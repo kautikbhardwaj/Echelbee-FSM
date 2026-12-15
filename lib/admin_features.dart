@@ -755,7 +755,10 @@ class _AdminAttendancePageState extends State<AdminAttendancePage> {
       db.collection('users').get(),
       db.collection('attendance').where('workDate', isEqualTo: _date).get(),
       db.collection('attendanceDays').where('workDate', isEqualTo: _date).get(),
-      db.collection('attendanceViolationReviews').where('date', isEqualTo: _date).get(),
+      db
+          .collection('attendanceViolationReviews')
+          .where('date', isEqualTo: _date)
+          .get(),
     ]);
     final users = results[0];
     final events = results[1];
@@ -6037,8 +6040,7 @@ class _LocationTrackingSettingsTabState
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: 'Maximum accepted GPS accuracy (metres)',
-                    helperText:
-                        '0 disables the accuracy filter · default 1,000 m; measured accuracy remains visible',
+                    helperText: '0 disables the accuracy filter · default 1,000 m; measured accuracy remains visible',
                   ),
                 ),
                 const SizedBox(height: 8),
