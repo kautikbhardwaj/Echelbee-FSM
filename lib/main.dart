@@ -39,7 +39,7 @@ part 'password_sign_in.dart';
 const _supportEmail = 'support@echelbee.in';
 const _secureStorage = FlutterSecureStorage();
 const _employeeSessionLease = Duration(hours: 24);
-const _employeeAppVersion = '1.1.48+64';
+const _employeeAppVersion = '1.1.49+65';
 
 String _createSessionId() {
   final random = math.Random.secure();
