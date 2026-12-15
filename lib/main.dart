@@ -1992,7 +1992,7 @@ class _AdminEmployeeAttendancePageState
   );
   int _attendanceRevision = 0;
 
-  void selectTab(int index) => _tabController.animateTo(index.clamp(0, 2));
+  void selectTab(int index) => _tabController.animateTo(index.clamp(0, 2).toInt());
 
   @override
   void dispose() {
