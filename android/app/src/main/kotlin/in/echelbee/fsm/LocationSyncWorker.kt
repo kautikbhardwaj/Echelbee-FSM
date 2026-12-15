@@ -24,8 +24,10 @@ class LocationSyncWorker(context: Context, params: WorkerParameters) : Worker(co
             val session = Tasks.await(db.collection("activeEmployeeSessions").document(uid).get(Source.SERVER), 20, TimeUnit.SECONDS)
             if (session.getString("sessionId") != sessionId || session.getString("status") != "active") return Result.success()
             val directory = java.io.File(applicationContext.filesDir, "encrypted-location-queue/$uid")
-            val files = directory.listFiles { f -> f.isFile && f.extension == "loc" }?.sortedBy { it.name }.orEmpty()
+            val files = directory.listFiles { f -> f.isFile && f.extension == "loc" }?.sortedByDescending { it.name }.orEmpty()
+            var retryNeeded = false
             for (file in files) {
+                try {
                 if (isStopped) return Result.retry()
                 val record = try { LocationOutbox.decrypt(file.readBytes()) }
                 catch (error: Exception) {
@@ -67,8 +69,14 @@ class LocationSyncWorker(context: Context, params: WorkerParameters) : Worker(co
                 applicationContext.getSharedPreferences("echelbee_location_tracking", Context.MODE_PRIVATE).edit()
                     .putLong("last_location_synced_at_$uid", System.currentTimeMillis()).apply()
                 if (!file.delete()) Log.w(TAG, "Uploaded location retained for idempotent retry")
+                } catch (error: Exception) {
+                    // A single rejected historical record must not block
+                    // delivery of the remaining original-session captures.
+                    retryNeeded = true
+                    Log.w(TAG, "Retaining failed capture while continuing other uploads", error)
+                }
             }
-            Result.success()
+            if (retryNeeded) Result.retry() else Result.success()
         } catch (error: Exception) {
             Log.w(TAG, "Retaining encrypted location events until synchronization succeeds", error)
             Result.retry()
