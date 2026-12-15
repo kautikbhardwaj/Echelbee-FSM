@@ -3,6 +3,7 @@ package `in`.echelbee.fsm
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.gms.tasks.Tasks
@@ -70,6 +71,28 @@ class LocationLifecycleInstrumentedTest {
             val began=System.currentTimeMillis();start()
             until("A fresh GPS fix did not reach the online database",60){settings.getLong("last_location_synced_at_$uid",0)>began}
             until("Tracking notice must be present during the active shift",15){notifications.activeNotifications.any{it.id==4207}}
+            // Exercise the native service without a visible Flutter activity.
+            shell("dumpsys deviceidle whitelist +in.echelbee.fsm")
+            shell("input keyevent 223") // KEYCODE_SLEEP, never toggles the display on.
+            val power=context.getSystemService(PowerManager::class.java)
+            until("Emulator screen did not switch off",10){!power.isInteractive}
+            val asleepAt=System.currentTimeMillis()
+            val asleepRequest="qa67_screen_off_"+System.nanoTime().toString(16)
+            val requestTime=Date()
+            write("locationRequestEvents/$asleepRequest",mapOf("userId" to uid,"requestId" to asleepRequest,"requestedByUid" to "qa61_admin","attemptNumber" to 1,"attemptDate" to day,"timeoutSeconds" to 45,"status" to "pending","requestedAt" to requestTime,"createdAt" to requestTime))
+            write("locationRequests/$uid",mapOf("userId" to uid,"requestId" to asleepRequest,"requestedByUid" to "qa61_admin","attemptCount" to 1,"attemptDate" to day,"timeoutSeconds" to 45,"status" to "pending","requestedAt" to requestTime,"consecutiveFailureCount" to 0,"failureThreshold" to 3,"failureSequence" to "qa67_$day"))
+            until("Screen-off admin fetch was not acknowledged on the server",60){
+                val row=read("locationRequests/$uid")
+                text(row,"requestId")==asleepRequest && text(row,"status")=="fulfilled"
+            }
+            assertFalse("Admin fetch unexpectedly required the display on",power.isInteractive)
+            val manualSyncedAt=settings.getLong("last_location_synced_at_$uid",0)
+            until("Automatic fix did not sync while the display stayed off",90){
+                settings.getLong("last_location_synced_at_$uid",0)>manualSyncedAt &&
+                    text(read("currentLocations/$uid"),"source")=="automatic"
+            }
+            assertFalse("Automatic sync unexpectedly required the display on",power.isInteractive)
+            shell("input keyevent 224")
             val firstSync=settings.getLong("last_location_synced_at_$uid",0)
             shell("cmd location set-location-enabled false")
             Thread.sleep(700)
@@ -92,6 +115,6 @@ class LocationLifecycleInstrumentedTest {
             val stopped=settings.getLong("last_location_at_$uid",0);Thread.sleep(3500)
             assertEquals("No new location may be captured after checkout",stopped,settings.getLong("last_location_at_$uid",0))
             assertTrue("Tracking notice returned after checkout",notifications.activeNotifications.none{it.id==4207})
-        }finally{shell("cmd location set-location-enabled true");context.stopService(Intent(context,EmployeeLocationService::class.java));instrumentation.uiAutomation.dropShellPermissionIdentity();auth.signOut()}
+        }finally{shell("input keyevent 224");shell("cmd location set-location-enabled true");context.stopService(Intent(context,EmployeeLocationService::class.java));instrumentation.uiAutomation.dropShellPermissionIdentity();auth.signOut()}
     }
 }
