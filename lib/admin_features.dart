@@ -139,7 +139,7 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
               onRefresh: _refresh,
             ),
             const SizedBox(height: 14),
-            WorkflowMachineSummary(onOpen: () => widget.onOpenTab(9)),
+            WorkflowMachineSummary(onOpen: () => widget.onOpenTab(8)),
             ListTile(
               leading: const Icon(Icons.approval_outlined),
               title: const Text('Monthly attendance approval'),
@@ -147,7 +147,7 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                 'Review, resolve and lock attendance before payroll',
               ),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => widget.onOpenTab(10),
+              onTap: () => widget.onOpenTab(9),
             ),
             if (snapshot.hasError) ...[
               _AdminNotice(
@@ -185,7 +185,7 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                         'No leave or payroll deduction is applied until you approve.',
                       ),
                       trailing: const Icon(Icons.arrow_forward),
-                      onTap: () => widget.onOpenTab(3),
+                      onTap: () => widget.onOpenTab(2),
                     ),
                   );
                 },
@@ -281,25 +281,25 @@ class _AdminHrmSummary extends StatelessWidget {
         'Punched in today',
         '${data.checkedIn}',
         Icons.login,
-        () => onOpenTab(2),
+        () => onOpenTab(1),
       ),
       (
         'Still punched in',
         '${data.stillCheckedIn}',
         Icons.timelapse,
-        () => onOpenTab(2),
+        () => onOpenTab(1),
       ),
       (
         'Leave to review',
         '${data.pendingLeave}',
         Icons.event_note_outlined,
-        () => onOpenTab(3),
+        () => onOpenTab(2),
       ),
       (
         'Late penalties to review',
         '${data.pendingLatePenalties}',
         Icons.rule_folder_outlined,
-        () => onOpenTab(3),
+        () => onOpenTab(2),
       ),
       (
         'Support alerts',

@@ -143,7 +143,6 @@ const _portalPalettes = <_PortalTheme, _PortalThemePalette>{
 const _adminNavigation = <_PortalNavItem>[
   _PortalNavItem('Dashboard', Icons.dashboard_outlined),
   _PortalNavItem('Employees', Icons.people_outline),
-  _PortalNavItem('Attendance', Icons.fact_check_outlined),
   _PortalNavItem('Leave', Icons.event_note_outlined),
   _PortalNavItem('Field Work', Icons.handyman_outlined),
   _PortalNavItem('Sales', Icons.auto_graph_rounded),
@@ -157,7 +156,6 @@ const _adminNavigation = <_PortalNavItem>[
 const _adminMobileNavigation = <_PortalNavItem>[
   _PortalNavItem('Dashboard', Icons.dashboard_outlined),
   _PortalNavItem('Employees', Icons.people_outline),
-  _PortalNavItem('Attendance', Icons.fact_check_outlined),
   _PortalNavItem('Leave', Icons.event_note_outlined),
   _PortalNavItem('Location', Icons.location_searching_outlined),
   _PortalNavItem('More', Icons.grid_view_rounded),
@@ -1166,10 +1164,9 @@ class _AdminShellState extends State<AdminShell> {
             ),
           ),
         ),
-        onOpenSalesCenter: () => setState(() => _index = 5),
+        onOpenSalesCenter: () => setState(() => _index = 4),
       ),
-      AdminUsersPage(currentUid: widget.user.uid),
-      AdminAttendancePage(administratorUid: widget.user.uid),
+      AdminEmployeeAttendancePage(currentUid: widget.user.uid),
       LeaveApprovalsPage(administratorUid: widget.user.uid),
       AdminFieldOperationsPage(administratorUid: widget.user.uid),
       AdminSalesCenterPage(
@@ -1180,8 +1177,8 @@ class _AdminShellState extends State<AdminShell> {
       AdminLocationTrackingPage(administratorUid: widget.user.uid),
       AdminMorePage(
         administratorUid: widget.user.uid,
-        onOpenSalesCenter: () => setState(() => _index = 5),
-        onOpenCommunications: () => setState(() => _index = 6),
+        onOpenSalesCenter: () => setState(() => _index = 4),
+        onOpenCommunications: () => setState(() => _index = 5),
         onOpenFieldOperations: (filter) => Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => AdminFieldOperationsPage(
@@ -1242,13 +1239,13 @@ class _AdminShellState extends State<AdminShell> {
                       ),
                       if (!wide)
                         NavigationBar(
-                          selectedIndex: _index >= 4
-                              ? (_index == 7 ? 4 : 5)
+                          selectedIndex: _index >= 3
+                              ? (_index == 6 ? 3 : 4)
                               : _index,
                           onDestinationSelected: (value) => setState(
                             () => _index = switch (value) {
+                              3 => 6,
                               4 => 7,
-                              5 => 8,
                               _ => value,
                             },
                           ),
