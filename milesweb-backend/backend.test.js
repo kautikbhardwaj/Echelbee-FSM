@@ -328,3 +328,45 @@ test("legacy device IDs migrate only for a matching installation and future exit
     device.deviceId,
   );
 });
+
+
+test("any successful location breaks the failure streak, including delayed delivery", async () => {
+  const uid = "counter68-employee";
+  await db.doc("users/" + uid).set({fullName:"Synthetic Counter QA",employeeId:"QA68",accountStatus:"active"});
+  await db.doc("appSettings/organization").set({locationFailureThreshold:3},{merge:true});
+  const state = db.doc("locationFailureStates/" + uid + "_location_not_updated");
+  const coordinator = db.doc("locationRequests/" + uid);
+  const base = Date.now() - 60000;
+  const at = n => Timestamp.fromMillis(base + n * 1000);
+  async function fail(id, n) {
+    const ref = db.doc("locationAttemptEvents/" + uid + "_" + id);
+    await ref.set({userId:uid,failureType:"location_not_updated",eventAt:at(n),createdAt:at(n),failureReason:"request_timeout"});
+    const event = {params:{id:ref.id},data:await ref.get()};
+    await backend.recordMonitoringFailure.run(event);
+    return event;
+  }
+  await fail("one",1); await fail("two",2);
+  assert.equal((await state.get()).get("count"),2);
+  await db.doc("currentLocations/" + uid).set({userId:uid,capturedAt:at(3)});
+  // The success handler deliberately has not run when this failure arrives.
+  await fail("after_success",4);
+  assert.equal((await state.get()).get("count"),1);
+  assert.equal((await db.collection("supportAlerts").where("userId","==",uid).get()).size,0);
+  await backend.resetLocationFailures.run({data:{data:()=>({userId:uid,capturedAt:at(3)})}});
+  assert.equal((await state.get()).get("count"),1);
+  await fail("new_two",5); const third = await fail("new_three",6);
+  await backend.recordMonitoringFailure.run(third);
+  let incidents = await db.collection("supportAlerts").where("userId","==",uid).get();
+  assert.equal(incidents.size,1);
+  await coordinator.set({userId:uid,status:"timed_out",consecutiveFailureCount:3,requestedAt:at(5),respondedAt:at(6)});
+  await db.doc("currentLocations/" + uid).set({userId:uid,capturedAt:at(7)});
+  await backend.resetLocationFailures.run({data:{data:()=>({userId:uid,capturedAt:at(7)})}});
+  assert.equal((await state.get()).get("count"),0);
+  assert.equal((await coordinator.get()).get("consecutiveFailureCount"),0);
+  assert.equal((await db.doc("supportAlerts/"+incidents.docs[0].id).get()).get("status"),"resolved");
+  await fail("late_old_failure",2);
+  assert.equal((await state.get()).get("count"),0);
+  await fail("cycle_two_one",8); await fail("cycle_two_two",9); await fail("cycle_two_three",10);
+  incidents = await db.collection("supportAlerts").where("userId","==",uid).get();
+  assert.equal(incidents.size,2);
+});
