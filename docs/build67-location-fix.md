@@ -10,6 +10,7 @@ Date: 2026-12-15 (IST)
 - Each upload attempt has a 45-second acknowledgement deadline. The record is retained when unconfirmed, and outbox draining continues past failed items, with newer records first.
 - Network capability recovery triggers a queue retry and requests a fresh fix during an active permitted session.
 - A previously dismissed background permission setup message no longer suppresses setup forever: it can be shown at most once daily while access is still only “while using”. Android settings remain controlled by the device user.
+- Startup waits for server confirmation before treating a cached prior login or checkout as a stop signal. Session and checkout listeners include metadata changes so the confirmed server state is processed even when values are unchanged.
 - No Firestore rules, backend schema or collection permissions were relaxed.
 
 ## Verification

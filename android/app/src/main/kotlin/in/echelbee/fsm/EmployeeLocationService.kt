@@ -794,7 +794,7 @@ class EmployeeLocationService : Service() {
                 // An old cached checkout may have been voided/regularized on
                 // the server. Do not terminate the service before reconciling.
                 checkOutDataReady = !checkedOutToday || snapshot?.metadata?.isFromCache != true ||
-                    snapshot.metadata.hasPendingWrites()
+                    snapshot?.metadata?.hasPendingWrites() == true
                 refreshSchedule()
             }
     }
