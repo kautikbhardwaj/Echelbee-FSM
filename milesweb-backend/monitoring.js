@@ -181,13 +181,23 @@ function createMonitoringService({ db, schedule, config }) {
     );
     const employee = await db.doc("users/" + uid).get();
     await db.runTransaction(async (tx) => {
-      const [stored, stateDoc] = await tx.getAll(event.data.ref, stateRef);
+      const refs = [event.data.ref, stateRef];
+      if (type === "location_not_updated") refs.push(db.doc("currentLocations/" + uid));
+      const [stored, stateDoc, latestFix] = await tx.getAll(...refs);
       if (stored.get("failureCountedAt")) return;
-      const state = stateDoc.data() || {};
+      let state = stateDoc.data() || {};
+      const latestSuccess = latestFix?.get("capturedAt");
+      if (millis(latestSuccess) > millis(state.lastSuccessAt)) {
+        const remaining = (state.attempts || []).filter(a => Date.parse(a.eventAt) > millis(latestSuccess));
+        state = {...state, count: remaining.length, attempts: remaining,
+          lastSuccessAt: latestSuccess, sequence: remaining.length ? state.sequence : null,
+          alertId: remaining.length >= threshold ? state.alertId : null};
+        tx.set(stateRef, state);
+      }
       const at = millis(attempt.eventAt) || millis(attempt.createdAt);
       tx.update(event.data.ref, { failureCountedAt: stamp() });
       if (at <= millis(state.lastSuccessAt)) return;
-      const count = Math.min(10, (state.count || 0) + 1);
+      const count = Math.min(threshold, (state.count || 0) + 1);
       const sequence =
         state.sequence ||
         indiaDay(at) +
@@ -252,19 +262,22 @@ function createMonitoringService({ db, schedule, config }) {
       const requestRef = db.doc("locationRequests/" + uid);
       const pending = await tx.get(requestRef);
       const at = millis(location.capturedAt);
-      if (at < millis(state.lastFailureAt) || at <= millis(state.lastSuccessAt))
-        return;
+      if (at <= millis(state.lastSuccessAt)) return;
+      // Arrival order is not capture order. An offline success clears failures
+      // before that success, while preserving actual failures that came later.
+      const remaining = (state.attempts || []).filter(a => Date.parse(a.eventAt) > at);
       tx.set(ref, {
-        count: 0,
-        sequence: null,
-        attempts: [],
+        count: remaining.length,
+        sequence: remaining.length ? state.sequence : null,
+        attempts: remaining,
         lastSuccessAt: location.capturedAt,
-        lastFailureAt: null,
+        lastFailureAt: remaining.length ? state.lastFailureAt : null,
+        alertId: remaining.length ? state.alertId || null : null,
       });
-      if (pending.exists && at >= millis(pending.get("requestedAt"))) {
-        tx.update(requestRef, { consecutiveFailureCount: 0 });
+      if (pending.exists && (millis(pending.get("respondedAt")) <= at || pending.get("status") === "pending")) {
+        tx.update(requestRef, { consecutiveFailureCount: remaining.length, lastSuccessAt: location.capturedAt });
       }
-      if (state.alertId) {
+      if (state.alertId && !remaining.length) {
         tx.update(db.doc("supportAlerts/" + state.alertId), {
           status: "resolved",
           resolvedAt: stamp(),

@@ -67,7 +67,10 @@ class LocationSyncWorker(context: Context, params: WorkerParameters) : Worker(co
                     Tasks.await(current.set(values - "deviceModel"), 20, TimeUnit.SECONDS)
                 }
                 applicationContext.getSharedPreferences("echelbee_location_tracking", Context.MODE_PRIVATE).edit()
-                    .putLong("last_location_synced_at_$uid", System.currentTimeMillis()).apply()
+                    .putLong("last_location_synced_at_$uid", System.currentTimeMillis())
+                    .remove("failure_count_${uid}_location_not_updated")
+                    .remove("first_failure_${uid}_location_not_updated")
+                    .remove("failure_events_${uid}_location_not_updated").apply()
                 if (!file.delete()) Log.w(TAG, "Uploaded location retained for idempotent retry")
                 } catch (error: Exception) {
                     // A single rejected historical record must not block

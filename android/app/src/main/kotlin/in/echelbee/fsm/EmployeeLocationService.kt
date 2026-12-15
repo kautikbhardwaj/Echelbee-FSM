@@ -157,6 +157,10 @@ class EmployeeLocationService : Service() {
                 if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) syncAfterNetworkRecovery()
             }
 
+            override fun onBlockedStatusChanged(network: android.net.Network, blocked: Boolean) {
+                if (!blocked) syncAfterNetworkRecovery()
+            }
+
             override fun onAvailable(network: android.net.Network) {
                 syncAfterNetworkRecovery()
             }
@@ -1458,6 +1462,7 @@ class EmployeeLocationService : Service() {
                     request,
                     mapOf(
                         "status" to "fulfilled",
+                        "failureReason" to FieldValue.delete(),
                         "responseRequestId" to requestId,
                         "respondedAt" to FieldValue.serverTimestamp(),
                         "latitude" to latitude.toDouble(),
@@ -1754,7 +1759,7 @@ class EmployeeLocationService : Service() {
         private const val WEEKDAY_END_MINUTES = 17 * 60 + 45
         private const val SATURDAY_CUTOFF_MINUTES = 14 * 60 + 30
         private const val DEFAULT_UPDATE_INTERVAL_MS = DEFAULT_INTERVAL_MINUTES * 60_000L
-        private const val SCHEDULE_CHECK_MS = 60L * 1000L
+        private const val SCHEDULE_CHECK_MS = 15L * 1000L
         private const val PREFERENCES = "echelbee_location_tracking"
         private const val TAG = "EchElBeeLocation"
     }

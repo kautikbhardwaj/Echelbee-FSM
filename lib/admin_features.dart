@@ -6739,6 +6739,9 @@ class _LocationFetchFailureLine extends StatelessWidget {
           final failures =
               (data?['consecutiveFailureCount'] as num?)?.toInt() ?? 0;
           final status = data?['status'];
+          if (failures == 0 && data?['lastSuccessAt'] != null && status != 'pending') {
+            return Text('Location received ${_historyDateTime(data?['lastSuccessAt'])} · consecutive failures 0/$threshold');
+          }
           if (failures >= threshold) {
             return Text(
               'Location fetch failed $failures times · Review Location Inactivity for the incident',
