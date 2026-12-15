@@ -8,10 +8,10 @@ run(['install','-r','build/app/outputs/apk/debug/app-debug.apk']);run(['install'
 for(const permission of ['ACCESS_COARSE_LOCATION','ACCESS_FINE_LOCATION','ACCESS_BACKGROUND_LOCATION','POST_NOTIFICATIONS'])run(['shell','pm','grant','in.echelbee.fsm','android.permission.'+permission]);
 run(['emu','geo','fix','75.80','26.85']);
 (async()=>{
- const args=['-s','emulator-5554','shell','am','instrument','-w','-r','-e','qaPassword',account.password,'in.echelbee.fsm.test/androidx.test.runner.AndroidJUnitRunner'];
+ const args=['-s','emulator-5554','shell','am','instrument','-w','-r','-e','qaPassword',account.password,...(process.env.FSM_QA_TEST_CLASS ? ['-e','class',process.env.FSM_QA_TEST_CLASS] : []),'in.echelbee.fsm.test/androidx.test.runner.AndroidJUnitRunner'];
  const child=spawn(adb,args,{stdio:['ignore','pipe','pipe']});let evidence='';child.stdout.on('data',b=>evidence+=b.toString());child.stderr.on('data',b=>evidence+=b.toString());
  // The emulator has no physical GPS radio: inject fresh fixes continuously.
  const feed=setInterval(()=>run(['emu','geo','fix','75.80','26.85']),1000);
  try{await new Promise((resolve,reject)=>{child.on('exit',resolve);child.on('error',reject);});}finally{clearInterval(feed);}
- fs.writeFileSync(path.join(folder,'native-lifecycle-results.txt'),evidence,{mode:0o600});const passed=/OK \(3 tests\)/.test(evidence);console.log(JSON.stringify({passed,results:path.join(folder,'native-lifecycle-results.txt')}));if(!passed)process.exitCode=1;
+ fs.writeFileSync(path.join(folder,'native-lifecycle-results.txt'),evidence,{mode:0o600});const passed=(process.env.FSM_QA_TEST_CLASS ? /OK \(1 test\)/ : /OK \(3 tests\)/).test(evidence);console.log(JSON.stringify({passed,results:path.join(folder,'native-lifecycle-results.txt')}));if(!passed)process.exitCode=1;
 })().catch(e=>{console.error(e.message);process.exitCode=1;});
