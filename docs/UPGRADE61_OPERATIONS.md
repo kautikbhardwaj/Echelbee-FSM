@@ -43,4 +43,8 @@ Do not restore a production database by blindly replacing collections. Stop writ
 
 ## Known verification limits
 
-The working requirement register is `BUILD61_UPGRADE_STATUS.md`. A passed isolated GPS test is not a physical-phone/OEM battery test. A local mock mail receipt is not live SMTP delivery. The release remains a candidate until coordinated deployment and post-deployment evidence are recorded there.
+The working requirement register is `BUILD61_UPGRADE_STATUS.md`. A passed isolated GPS test is not a physical-phone/OEM battery test. A local mock mail receipt is not live SMTP delivery. The portal, rules and backend were deployed on 15 December 2026. Consult the publication receipt for the final APK distribution state.
+
+## Requirement precedence
+
+The supplementary approval-first specification controls the financial workflow: negative-leave decisions are recorded in units before locking; money preview follows the attendance lock. The earlier request for a pre-lock monetary preview conflicts with this ordering and is not silently treated as satisfied.
