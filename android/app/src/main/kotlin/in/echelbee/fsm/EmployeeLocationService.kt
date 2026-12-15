@@ -379,6 +379,7 @@ class EmployeeLocationService : Service() {
                 val data = snapshot?.data ?: return@addSnapshotListener
                 val requestId = data["requestId"] as? String ?: return@addSnapshotListener
                 if (data["status"] == "pending" && requestId != processedRequestId) {
+                    Log.i(TAG, "Received pending Admin location request $requestId")
                     pendingRequestId = requestId
                     processAdminRequest(uid, requestId)
                 }
@@ -475,21 +476,10 @@ class EmployeeLocationService : Service() {
         }
         adminRequestTimeout = timeout
         handler.postDelayed(timeout, locationRequestTimeoutMs)
-        LocationServices.getFusedLocationProviderClient(this)
-            .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token)
-            .addOnSuccessListener { location ->
-                if (responseHandled.get()) return@addOnSuccessListener
-                if (location != null && isAcceptableAdminFix(location)) {
-                    completeAdminLocationRequest(uid, requestId, location, responseHandled, timeout)
-                } else {
-                    Log.i(TAG, "Cached/current fix was empty, stale, or inaccurate; requesting a fresh GPS update")
-                    startAdminFixUpdates(uid, requestId, responseHandled, timeout)
-                }
-            }
-            .addOnFailureListener { failure ->
-                Log.e(TAG, "Admin location fetch failed", failure)
-                if (!responseHandled.get()) startAdminFixUpdates(uid, requestId, responseHandled, timeout)
-            }
+        // Start the live provider immediately. getCurrentLocation can wait for
+        // an inactive background cache until the request has already expired.
+        Log.i(TAG, "Starting live provider for Admin request $requestId")
+        startAdminFixUpdates(uid, requestId, responseHandled, timeout)
     }
 
     private fun isAcceptableAdminFix(location: Location): Boolean =
@@ -534,8 +524,9 @@ class EmployeeLocationService : Service() {
         adminFixCallback = callback
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3_000L)
             .setMinUpdateIntervalMillis(1_000L)
+            .setMaxUpdateDelayMillis(0L)
             .setMaxUpdateAgeMillis(0L)
-            .setWaitForAccurateLocation(true)
+            .setWaitForAccurateLocation(false)
             .build()
         try {
             LocationServices.getFusedLocationProviderClient(this)
