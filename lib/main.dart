@@ -3479,6 +3479,45 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           permission = await Geolocator.requestPermission();
         }
       }
+      if (defaultTargetPlatform == TargetPlatform.android &&
+          permission == LocationPermission.whileInUse &&
+          await _secureStorage.read(
+                key: 'background_location_settings_prompted_${widget.user.uid}',
+              ) !=
+              'true') {
+        await _secureStorage.write(
+          key: 'background_location_settings_prompted_${widget.user.uid}',
+          value: 'true',
+        );
+        if (!mounted) return;
+        final openSettings = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Allow location during an active shift'),
+            content: const Text(
+              'For reliable updates when the screen is locked, set Ech El Bee FSM location access to “Allow all the time” in Android settings. Location is collected only during the permitted work window: after check-in until check-out, or a valid admin-approved exception.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Continue'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Open app settings'),
+              ),
+            ],
+          ),
+        );
+        if (openSettings == true) {
+          try {
+            await Geolocator.openAppSettings();
+            permission = await Geolocator.checkPermission();
+          } catch (_) {
+            // Continue with the foreground-service permission already granted.
+          }
+        }
+      }
       final locationGranted =
           permission == LocationPermission.whileInUse ||
           permission == LocationPermission.always;

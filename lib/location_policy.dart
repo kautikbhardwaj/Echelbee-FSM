@@ -8,7 +8,7 @@ class LocationPolicySettings {
     this.requestTimeoutSeconds = 45,
     this.failureThreshold = 3,
     this.maximumFixAgeSeconds = 120,
-    this.maximumAccuracyMeters = 300,
+    this.maximumAccuracyMeters = 1000,
     this.minimumMovementMeters = 25,
   });
 
@@ -31,7 +31,7 @@ class LocationPolicySettings {
           values['locationRequestTimeoutSeconds'],
           45,
           5,
-          300,
+          1000,
         ),
         failureThreshold: _boundedInt(
           values['locationFailureThreshold'],

@@ -5812,7 +5812,7 @@ class _LocationTrackingSettingsTabState
   final _interval = TextEditingController(text: '7');
   final _timeoutSeconds = TextEditingController(text: '45');
   final _maximumFixAgeSeconds = TextEditingController(text: '120');
-  final _accuracyMeters = TextEditingController(text: '300');
+  final _accuracyMeters = TextEditingController(text: '1000');
   final _movementThresholdMeters = TextEditingController(text: '25');
   final _failureThreshold = TextEditingController(text: '3');
   int _reviewDays = 0;
@@ -6019,7 +6019,7 @@ class _LocationTrackingSettingsTabState
                   decoration: const InputDecoration(
                     labelText: 'Maximum accepted GPS accuracy (metres)',
                     helperText:
-                        '0 disables the accuracy filter · default 300 m',
+                        '0 disables the accuracy filter · default 1,000 m; measured accuracy remains visible',
                   ),
                 ),
                 const SizedBox(height: 8),

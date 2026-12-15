@@ -1699,7 +1699,7 @@ class EmployeeLocationService : Service() {
         private const val DEFAULT_FAILURE_THRESHOLD = 3
         private const val DEFAULT_LOCATION_REQUEST_TIMEOUT_MS = 45_000L
         private const val DEFAULT_MAX_LOCATION_FIX_AGE_MS = 120_000L
-        private const val DEFAULT_MIN_LOCATION_ACCURACY_METERS = 300.0
+        private const val DEFAULT_MIN_LOCATION_ACCURACY_METERS = 1000.0
         private const val DEFAULT_MOVEMENT_THRESHOLD_METERS = 25f
         private const val MAX_INTERVAL_MINUTES = 1440L
         private const val MAX_LOCATION_EXCEPTION_MS = 24L * 60L * 60L * 1000L
