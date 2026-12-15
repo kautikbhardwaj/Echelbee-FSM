@@ -41,16 +41,29 @@ class LocationSyncWorker(context: Context, params: WorkerParameters) : Worker(co
                 )
                 val history = db.collection("locations").document(id)
                 val current = db.collection("currentLocations").document(uid)
-                Tasks.await(db.runTransaction { tx ->
-                    val prior = tx.get(history)
-                    val latest = tx.get(current)
-                    if (prior.exists()) {
-                        check(prior.getString("userId") == uid && prior.getString("eventId") == id) { "History identity mismatch" }
-                    } else tx.set(history, values)
-                    val at = values["capturedAt"] as Timestamp
-                    val previous = latest.getTimestamp("capturedAt")
-                    if (previous == null || at > previous) tx.set(current, values - "deviceModel")
-                }, 30, TimeUnit.SECONDS)
+                val prior = Tasks.await(history.get(Source.SERVER), 20, TimeUnit.SECONDS)
+                if (prior.exists()) {
+                    check(prior.getString("userId") == uid && prior.getString("eventId") == id) {
+                        "History identity mismatch"
+                    }
+                    when (prior.getString("syncStatus")) {
+                        "synced" -> Unit
+                        "pending" -> Tasks.await(history.update(mapOf(
+                            "syncStatus" to "synced",
+                            "serverSyncedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )), 20, TimeUnit.SECONDS)
+                        else -> error("Unexpected location history sync state")
+                    }
+                } else {
+                    Tasks.await(history.set(values), 20, TimeUnit.SECONDS)
+                }
+                val at = values["capturedAt"] as Timestamp
+                val latest = Tasks.await(current.get(Source.SERVER), 20, TimeUnit.SECONDS)
+                val previous = latest.getTimestamp("capturedAt")
+                if (previous == null || at > previous) {
+                    Tasks.await(current.set(values - "deviceModel"), 20, TimeUnit.SECONDS)
+                }
                 applicationContext.getSharedPreferences("echelbee_location_tracking", Context.MODE_PRIVATE).edit()
                     .putLong("last_location_synced_at_$uid", System.currentTimeMillis()).apply()
                 if (!file.delete()) Log.w(TAG, "Uploaded location retained for idempotent retry")
