@@ -22,7 +22,7 @@ async function main(){
   const response=await fetch(url,{method:'HEAD',signal:AbortSignal.timeout(30000)});assert.equal(response.status,200);
   assert.equal(Number(response.headers.get('content-length')),manifest.sizeBytes);
   const contentType=(response.headers.get('content-type')||'').toLowerCase();
-  assert(contentType.includes('android-package-archive')||contentType.includes('application/octet-stream'),'Public URL must serve an APK content type');
+  assert(contentType.includes('android.package-archive')||contentType.includes('application/octet-stream'),'Public URL must serve an APK content type');
   assert(response.headers.get('etag'),'Public APK upload must have a stable host ETag');
   const localApk=path.join(root,'outputs/android-release/milesweb-build63/EchElBeeFSM_build_63.apk');
   const localHash=require('node:crypto').createHash('sha256').update(fs.readFileSync(localApk)).digest('hex');
