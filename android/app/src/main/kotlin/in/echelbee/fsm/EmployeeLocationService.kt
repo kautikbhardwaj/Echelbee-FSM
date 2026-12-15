@@ -74,6 +74,8 @@ class EmployeeLocationService : Service() {
     private var adminFixCallback: LocationCallback? = null
     private var adminRequestTimeout: Runnable? = null
     private var adminResponseHandled: AtomicBoolean? = null
+    private var shiftWakeLock: PowerManager.WakeLock? = null
+    private var shiftWakeLockRenewAt = 0L
     private var locationUpdatesActive = false
     private var locationStartPending = false
     private var requestListener: ListenerRegistration? = null
@@ -150,12 +152,24 @@ class EmployeeLocationService : Service() {
     private fun registerNetworkCallback() {
         val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: android.net.Network, capabilities: NetworkCapabilities) {
+                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) syncAfterNetworkRecovery()
+            }
+
             override fun onAvailable(network: android.net.Network) {
+                syncAfterNetworkRecovery()
+            }
+
+            private fun syncAfterNetworkRecovery() {
                 handler.post {
                     val uid = employeeUid ?: return@post
                     Log.i(TAG, "Network became available; syncing queued location captures")
                     flushEncryptedLocationQueue(uid)
                     reconcilePendingLocationSync(uid)
+                    if (isLocationTrackingTime()) {
+                        maintainShiftWakeLock(true)
+                        checkLocationFailure(uid, force = true)
+                    }
                 }
             }
         }
@@ -809,6 +823,7 @@ class EmployeeLocationService : Service() {
             stopSelf()
             return
         }
+        maintainShiftWakeLock(locationNow)
         updateMonitoringNotification(locationNow)
         if (locationNow) {
             checkLocationFailure(uid)
@@ -1003,6 +1018,28 @@ class EmployeeLocationService : Service() {
         }
     }
 
+    /** Keep the active, visible work session runnable when the display sleeps.
+     * Each lease is bounded, renewed only while the attendance policy permits
+     * collection, and explicitly released on checkout, revocation or teardown.
+     * Doze network access still requires the user's battery exemption.
+     */
+    private fun maintainShiftWakeLock(tracking: Boolean) {
+        if (!tracking) {
+            shiftWakeLock?.let { if (it.isHeld) it.release() }
+            shiftWakeLock = null
+            shiftWakeLockRenewAt = 0L
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val lock = shiftWakeLock ?: (getSystemService(POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$TAG:active-shift")
+            .apply { setReferenceCounted(false); shiftWakeLock = this }
+        if (!lock.isHeld || now >= shiftWakeLockRenewAt) {
+            lock.acquire(10L * 60_000L)
+            shiftWakeLockRenewAt = now + 5L * 60_000L
+        }
+    }
+
     private fun startLocationUpdates(uid: String) {
         if (locationUpdatesActive || locationStartPending) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
@@ -1012,9 +1049,10 @@ class EmployeeLocationService : Service() {
             return
         }
         val client = LocationServices.getFusedLocationProviderClient(this)
-        val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, updateIntervalMs)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, updateIntervalMs)
             .setMinUpdateIntervalMillis(updateIntervalMs)
             .setMaxUpdateDelayMillis(0L)
+            .setMaxUpdateAgeMillis(0L)
             .setWaitForAccurateLocation(false)
             .build()
         val callback = object : LocationCallback() {
@@ -1041,7 +1079,7 @@ class EmployeeLocationService : Service() {
                 locationCallback = null
                 Log.e(TAG, "Could not start location updates", error)
             }
-        client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, CancellationTokenSource().token)
+        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token)
             .addOnSuccessListener { location ->
                 if (location != null && isLocationTrackingTime()) saveLocation(uid, location)
                 else Log.w(TAG, "Initial scheduled fix was empty or outside work hours")
@@ -1138,7 +1176,6 @@ class EmployeeLocationService : Service() {
         } else {
             "${uid}_auto_${capturedAt.toDate().time}"
         }
-        val historyRef = db.collection("locations").document(captureId)
         val values = mutableMapOf<String, Any?>(
             "userId" to uid,
             "authSessionId" to employeeSessionId.orEmpty(),
@@ -1165,8 +1202,6 @@ class EmployeeLocationService : Service() {
             "requestId" to requestId,
             "eventId" to captureId,
         ).also { it.putAll(movement) }
-        val currentValues = values - "deviceModel"
-        val currentLocationRef = db.collection("currentLocations").document(uid)
         val encryptedQueueFile = LocationOutbox.persist(this, uid, captureId, values)
         LocationSyncWorker.schedule(this, uid)
         if (!isNetworkAvailable()) {
@@ -1177,13 +1212,10 @@ class EmployeeLocationService : Service() {
             }
             return
         }
-        if (encryptedQueueFile != null) {
-            flushEncryptedLocationQueue(uid)
-        } else {
-            // Keep a best-effort online path if Android Keystore storage is
-            // unavailable; normal captures always use the durable outbox.
-            uploadLocationCapture(uid, captureId, values, null, requestId)
-        }
+        // Submit a fresh capture immediately, independently of older retries.
+        // Persist first for crash safety; delete only after server acknowledgement.
+        uploadLocationCapture(uid, captureId, values, encryptedQueueFile, requestId)
+
     }
 
     /** A queue item is removed only after history and latest-location state are acknowledged. */
@@ -1220,9 +1252,11 @@ class EmployeeLocationService : Service() {
             null
         }
         var uploadFinished = false
+        var uploadDeadline: Runnable? = null
         fun finishUpload(success: Boolean) {
             if (uploadFinished) return
             uploadFinished = true
+            uploadDeadline?.let(handler::removeCallbacks)
             try {
                 if (wakeLock?.isHeld == true) wakeLock.release()
             } catch (error: RuntimeException) {
@@ -1230,6 +1264,12 @@ class EmployeeLocationService : Service() {
             }
             onComplete?.invoke(success)
         }
+        // Firebase can wait indefinitely for connectivity. Bound this attempt
+        // so a stalled old item cannot hold the outbox drain forever.
+        uploadDeadline = Runnable {
+            Log.w(TAG, "Location upload acknowledgement timed out; retaining capture for retry")
+            finishUpload(false)
+        }.also { handler.postDelayed(it, 45_000L) }
         val history = db.collection("locations").document(captureId)
         val syncedValues = values + mapOf(
             "syncStatus" to "synced",
@@ -1299,7 +1339,7 @@ class EmployeeLocationService : Service() {
         if (!isNetworkAvailable()) return
         val directory = java.io.File(filesDir, "encrypted-location-queue/$uid")
         val records = directory.listFiles { file -> file.isFile && file.extension == "loc" }
-            ?.sortedBy { it.name }
+            ?.sortedByDescending { it.name }
             .orEmpty()
         if (records.isEmpty()) return
         encryptedQueueDrainInFlight = true
@@ -1352,7 +1392,8 @@ class EmployeeLocationService : Service() {
                 requestId = if (record.isNull("requestId")) null else record.optString("requestId"),
                 queueSessionId = queuedSessionId,
                 onComplete = { stored ->
-                    if (stored) uploadAt(index + 1) else finishDrain()
+                    // Retain a rejected item, but do not starve newer/other captures.
+                    uploadAt(index + 1)
                 },
             )
         }
@@ -1613,6 +1654,8 @@ class EmployeeLocationService : Service() {
     }
 
     private fun clearSubscriptions() {
+        maintainShiftWakeLock(false)
+        stopLocationUpdates()
         adminRequestTimeout?.let(handler::removeCallbacks)
         adminRequestTimeout = null
         adminResponseHandled?.set(true)
