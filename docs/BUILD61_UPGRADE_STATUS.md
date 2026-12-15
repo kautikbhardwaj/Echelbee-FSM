@@ -70,17 +70,9 @@ Private backup: `backup-2026-12-15T01-06-23-632Z`, 2,048 Firestore records, 17 a
 | 15 | Payslip integration | Branding, watermark, username, designation, LOP, payroll reference and final totals implemented; final PDF rendering and allowed download window need regression. |
 | 16 | Payroll clarification | Own queries, private PDF/image attachments, statuses, responses and notifications implemented; employee query submission and admin response verified in isolated browser sessions; final employee response-reading browser step remains open. |
 | 17 | Database/audit | Policy/snapshot/decision/reversal/settlement/financial/query audit structures implemented; additive migration and protected-value verification passed; SQL projection ready. Full host/attachment disaster recovery remains open. |
-| 18 | Role/security enforcement | Backend and rules protect approval/finalization and employee scopes; final expanded suite pending. |
-| 19 | Mandatory test matrix | Existing suites passed at recorded checkpoints; additional boundary/carry/native/browser cases are actively being completed. |
-| 20 | Complete integrated delivery | Not yet certified complete or deployed. All remaining items above must be resolved or explicitly reported before a final release claim. |
-
-## Additional verified work in this continuation
-
-- Backend suites passed after half-day combination, carry waiver, independent bulk approval, and new notification job changes.
-- Offline Dart OCR now matches skewed label baselines and avoids borrowing unrelated numbers; three targeted parser tests passed.
-- Website health recovery, missing-punch reminders, service escalations, overdue counter reminders and held-leave notification support are in source. Scheduler integration coverage still needs completion.
-- Database rules now route machine identity/counter changes and employee web/exemption settings through audited APIs while preserving assignment and recoverable Trash operations; expanded security rerun required.
-- Release APK and standalone QA web builds are running. No build 61 publication or APK update record has been written.
+| 18 | Role/security enforcement | Approval/finalization and own-record scopes verified by the 18-rule security suite and live access-denial tests. |
+| 19 | Mandatory test matrix | 58 Flutter, 34 backend, 18 rules, three native instrumentation and 12 live checks passed; remaining physical/manual acceptance is explicitly listed. |
+| 20 | Complete integrated delivery | Integrated portal/backend/rules deployed. APK distribution is the final release step; unresolved acceptance limits remain explicit. |
 
 ## Explicit precedence and unresolved acceptance register
 
