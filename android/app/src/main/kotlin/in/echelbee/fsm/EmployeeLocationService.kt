@@ -16,6 +16,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -114,6 +115,7 @@ class EmployeeLocationService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val db by lazy { FirebaseFirestore.getInstance() }
     private var providerReceiverRegistered = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastProviderEnabled: Boolean? = null
     private val providerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -140,6 +142,30 @@ class EmployeeLocationService : Service() {
                 addAction(LocationManager.MODE_CHANGED_ACTION)
             }, ContextCompat.RECEIVER_NOT_EXPORTED)
         providerReceiverRegistered = true
+        registerNetworkCallback()
+    }
+
+    private fun registerNetworkCallback() {
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                handler.post {
+                    val uid = employeeUid ?: return@post
+                    Log.i(TAG, "Network became available; syncing queued location captures")
+                    flushEncryptedLocationQueue(uid)
+                    reconcilePendingLocationSync(uid)
+                }
+            }
+        }
+        try {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            manager.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not register the immediate location-sync network callback", error)
+        }
     }
 
     private val scheduleRefresh = object : Runnable {
@@ -1567,6 +1593,15 @@ class EmployeeLocationService : Service() {
 
     override fun onDestroy() {
         stopTracking()
+        networkCallback?.let { callback ->
+            try {
+                (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
+                    .unregisterNetworkCallback(callback)
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not unregister the location-sync network callback", error)
+            }
+            networkCallback = null
+        }
         if (providerReceiverRegistered) {
             unregisterReceiver(providerReceiver)
             providerReceiverRegistered = false

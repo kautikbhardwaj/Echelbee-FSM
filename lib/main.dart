@@ -3442,7 +3442,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Future<void> _startScheduledWorkMonitoring() async {
     if (kIsWeb || widget.profile['role'] != 'employee') return;
-    LocationPermission? locationPermission;
     try {
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
@@ -3452,7 +3451,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           permission = await Geolocator.requestPermission();
         }
       }
-      locationPermission = permission;
       final locationGranted =
           permission == LocationPermission.whileInUse ||
           permission == LocationPermission.always;
@@ -3496,13 +3494,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } catch (_) {
       // Sign-in remains available if a permission or network request fails.
     }
-    if (locationPermission == LocationPermission.whileInUse) {
-      try {
-        await _offerBackgroundLocationOnce();
-      } catch (_) {
-        // A settings prompt must not block the employee's sign-in.
-      }
-    }
   }
 
   Future<void> _checkLocationInactivity() async {
@@ -3531,9 +3522,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final permission = await Geolocator.checkPermission();
       final hasForegroundPermission =
           permission == LocationPermission.whileInUse ||
-          permission == LocationPermission.always;
-      final hasBackgroundPermission =
-          defaultTargetPlatform != TargetPlatform.android ||
           permission == LocationPermission.always;
       final monitoringPreference = await FirebaseFirestore.instance
           .collection('monitoringPreferences')
@@ -3573,25 +3561,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final promptKey = 'location_inactivity_prompts_${widget.user.uid}_$day';
       final lastPromptKey =
           'location_inactivity_last_prompt_${widget.user.uid}_$day';
-      if (locationEnabled &&
-          hasForegroundPermission &&
-          hasBackgroundPermission &&
-          serviceStarted &&
-          hasFreshFix) {
-        await _secureStorage.delete(key: promptKey);
-        await _secureStorage.delete(key: lastPromptKey);
-        await _resolveEmployeeSupportAlert(
-          widget.user.uid,
-          'location_not_updated',
-          day,
-        );
+      if (locationEnabled && hasForegroundPermission && serviceStarted) {
+        if (hasFreshFix) {
+          await _secureStorage.delete(key: promptKey);
+          await _secureStorage.delete(key: lastPromptKey);
+          await _resolveEmployeeSupportAlert(
+            widget.user.uid,
+            'location_not_updated',
+            day,
+          );
+        }
+        // A delayed server update is a sync/coverage issue, not a reason to
+        // ask for permission that the employee has already granted. The
+        // foreground service reports repeated capture or upload failures.
         return;
       }
-      if (withinInitialFixGrace &&
-          locationEnabled &&
-          hasForegroundPermission &&
-          hasBackgroundPermission &&
-          serviceStarted) {
+      if (withinInitialFixGrace && locationEnabled && hasForegroundPermission) {
         return;
       }
 
@@ -3622,11 +3607,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ? 'Phone location is turned off.'
           : !hasForegroundPermission
           ? 'Location permission is missing.'
-          : !hasBackgroundPermission
-          ? 'Background location permission is missing.'
           : !serviceStarted
           ? 'The work location service did not start.'
-          : 'No recent location fix reached the portal.';
+          : 'Location access is unavailable.';
       final openSettings = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -3692,16 +3675,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final timestamp = _indiaTimestamp(DateTime.now());
     final locationEnabled = await Geolocator.isLocationServiceEnabled();
     final permission = await Geolocator.checkPermission();
-    final hasBackgroundPermission =
-        defaultTargetPlatform != TargetPlatform.android ||
-        permission == LocationPermission.always;
     final issue = !locationEnabled
         ? 'The device location setting remained off'
         : permission != LocationPermission.whileInUse &&
               permission != LocationPermission.always
         ? 'Location permission remained unavailable'
-        : !hasBackgroundPermission
-        ? 'Background location permission remained unavailable'
         : 'The work location service or fresh location updates remained unavailable';
     await _createEmployeeSupportAlert(
       user: widget.user,
@@ -3712,40 +3690,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           'Last checked: $timestamp.',
       denialCount: attempts,
     );
-  }
-
-  Future<void> _offerBackgroundLocationOnce() async {
-    if (!mounted || FirebaseAuth.instance.currentUser?.uid != widget.user.uid) {
-      return;
-    }
-    final key = 'background_location_settings_shown_${widget.user.uid}';
-    if (await _secureStorage.read(key: key) == 'true') return;
-    await _secureStorage.write(key: key, value: 'true');
-    if (!mounted || FirebaseAuth.instance.currentUser?.uid != widget.user.uid) {
-      return;
-    }
-    final openSettings = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Allow location during work hours'),
-        content: const Text(
-          'For location updates while the app is in the background, '
-          'choose “Allow all the time” in Android location settings. '
-          'You can change this permission in your phone settings.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Later'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Open Android settings'),
-          ),
-        ],
-      ),
-    );
-    if (openSettings == true) await Geolocator.openAppSettings();
   }
 
   Future<void> _clearPermissionDenials(String permissionType) async {
