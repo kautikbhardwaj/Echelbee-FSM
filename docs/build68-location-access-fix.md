@@ -24,14 +24,24 @@
 
 ## Deployment
 
-Candidate version: 1.1.52 / build 68. The APK, portal source and backend patch are local until explicitly deployed. The update center remains build 67. Release notes remain empty.
+Published version: 1.1.52 / build 68 on 15 December 2026 after the user requested PUSH APK. The update center confirms build 68 is available to employees. Release notes remain empty.
 
 The backend-only patch is outputs/milesweb-monitoring-build68.zip. Back up the currently deployed fsm-backend/monitoring.js, replace that file, and restart the existing Node application. No Firebase rules or credentials change. Rebuild/deploy portal assets to display the canonical failure-state counter. Publish the APK only after the user requests PUSH APK.
 
 ## Packaged APK
 
-Version 1.1.52 / build 68; 156092305 bytes. SHA-256: `f0b5ec54ed027b1d483073992d6d30b9df3b7d5baf25bd532543df21bde2a913`. Verified signing continuity with build 67 and inspected release DEX markers for background-access diagnostics, battery checks and native provider fallback. Release notes are blank. A copy is in Downloads/EchElBeeFSM_build_68.apk. The release is prepared locally, not uploaded or published.
+Version 1.1.52 / build 68; 156092305 bytes. SHA-256: `f0b5ec54ed027b1d483073992d6d30b9df3b7d5baf25bd532543df21bde2a913`. Verified signing continuity with build 67 and inspected release DEX markers for background-access diagnostics, battery checks and native provider fallback. Release notes are blank. A copy is in Downloads/EchElBeeFSM_build_68.apk. The hosted APK was fully hashed and matches the signed local file; it is published.
 
 ## Portal package
 
-The release web build passed (166 seconds). Updated static version metadata and the bootstrap cache key to 68 after compilation. The existing service worker unregisters itself and has no asset hash table. Public Flutter assets are packaged in outputs/deploy/Echelbee_build68_portal_only.zip; existing hosting API files, runtime data, private configuration and APK storage are excluded. The package is local only.
+The release web build passed (166 seconds). Updated static version metadata and the bootstrap cache key to 68 after compilation. The existing service worker unregisters itself and has no asset hash table. Public Flutter assets are packaged in outputs/deploy/Echelbee_build68_portal_only.zip; existing hosting API files, runtime data, private configuration and APK storage are excluded. The public Flutter assets were deployed and the hosted main.dart.js hash matches the local build.
+
+## Production publication verification
+
+- Uploaded APK 68 and verified all 156092305 public bytes against the release SHA-256 before publication.
+- Published through the authenticated administrator release center; after portal reload it confirms 1.1.52 (build 68) Available to employees.
+- Applied only monitoring.js and 46 allowlisted public portal files. Remote package hashes, safe destination paths and JavaScript syntax were checked before replacement; all destination file hashes were checked afterward. A private rollback copy is retained at .fsm-backup-before68-20261215-170250. Existing API files, runtime data, credentials and APK storage were excluded.
+- Restarted the existing Node application through its Update Node App control. The existing server banner still identifies its base build 64 because only the monitoring module was patched; no unrelated server code was replaced. Health reports ready after restart.
+- Public portal version is 68 and the hosted main.dart.js exactly matches the new build.
+- Publication evidence: outputs/android-release/build68-publication.json.
+- Live phone behavior and actual support inbox delivery remain unverified; prior idle-screen tests used the Android emulator and mock mail.
