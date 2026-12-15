@@ -6730,6 +6730,10 @@ class _LocationFetchFailureLine extends StatelessWidget {
               ?.toInt() ??
           3;
       return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance.collection('locationFailureStates').doc('${employeeUid}_location_not_updated').snapshots(),
+        builder: (context, failureSnapshot) {
+          final failureState = failureSnapshot.data?.data();
+          return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         stream: FirebaseFirestore.instance
             .collection('locationRequests')
             .doc(employeeUid)
@@ -6737,10 +6741,11 @@ class _LocationFetchFailureLine extends StatelessWidget {
         builder: (context, snapshot) {
           final data = snapshot.data?.data();
           final failures =
-              (data?['consecutiveFailureCount'] as num?)?.toInt() ?? 0;
+              ((failureState?['count'] ?? data?['consecutiveFailureCount']) as num?)?.toInt() ?? 0;
           final status = data?['status'];
-          if (failures == 0 && data?['lastSuccessAt'] != null && status != 'pending') {
-            return Text('Location received ${_historyDateTime(data?['lastSuccessAt'])} · consecutive failures 0/$threshold');
+          final lastSuccess = failureState?['lastSuccessAt'] ?? data?['lastSuccessAt'];
+          if (failures == 0 && lastSuccess != null && status != 'pending') {
+            return Text('Location received ${_historyDateTime(lastSuccess)} · consecutive failures 0/$threshold');
           }
           if (failures >= threshold) {
             return Text(
@@ -6773,6 +6778,8 @@ class _LocationFetchFailureLine extends StatelessWidget {
           return Text(
             'Consecutive location fetch failures · $failures/$threshold',
           );
+        },
+      );
         },
       );
     },
