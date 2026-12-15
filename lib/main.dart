@@ -1965,6 +1965,386 @@ Future<void> _reserveEmployeeCode(
   if (!existing.exists) transaction.set(ref, {'uid': uid});
 }
 
+class AdminEmployeeAttendancePage extends StatefulWidget {
+  const AdminEmployeeAttendancePage({super.key, required this.currentUid});
+
+  final String currentUid;
+
+  @override
+  State<AdminEmployeeAttendancePage> createState() =>
+      _AdminEmployeeAttendancePageState();
+}
+
+class _AdminEmployeeAttendancePageState
+    extends State<AdminEmployeeAttendancePage> {
+  int _attendanceRevision = 0;
+
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+    length: 3,
+    child: Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Employees & attendance',
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      'Employee records, daily punches, and attendance corrections',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const TabBar(
+          isScrollable: true,
+          tabs: [
+            Tab(icon: Icon(Icons.people_outline), text: 'Employees'),
+            Tab(icon: Icon(Icons.fact_check_outlined), text: 'Attendance'),
+            Tab(icon: Icon(Icons.event_available_outlined), text: 'Regularize'),
+          ],
+        ),
+        Expanded(
+          child: TabBarView(
+            children: [
+              AdminUsersPage(currentUid: widget.currentUid),
+              AdminAttendancePage(
+                key: ValueKey('attendance-$_attendanceRevision'),
+                administratorUid: widget.currentUid,
+              ),
+              _AttendanceRegularizationPage(
+                currentUid: widget.currentUid,
+                onCompleted: () => setState(() => _attendanceRevision++),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _AttendanceRegularizationPage extends StatefulWidget {
+  const _AttendanceRegularizationPage({
+    required this.currentUid,
+    required this.onCompleted,
+  });
+
+  final String currentUid;
+  final VoidCallback onCompleted;
+
+  @override
+  State<_AttendanceRegularizationPage> createState() =>
+      _AttendanceRegularizationPageState();
+}
+
+class _AttendanceRegularizationPageState
+    extends State<_AttendanceRegularizationPage> {
+  final Set<String> _dates = <String>{};
+  final TextEditingController _reasonController = TextEditingController();
+  String? _employeeUid;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _chooseDates() async {
+    final selected = await showDialog<Set<String>>(
+      context: context,
+      builder: (dialogContext) {
+        final pending = Set<String>.of(_dates);
+        return StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('Select attendance dates'),
+            content: SizedBox(
+              width: 430,
+              height: 510,
+              child: Column(
+                children: [
+                  Expanded(
+                    child: CalendarDatePicker(
+                      initialDate: DateTime.now(),
+                      firstDate: DateTime(2020),
+                      lastDate: DateUtils.dateOnly(DateTime.now()),
+                      currentDate: DateUtils.dateOnly(DateTime.now()),
+                      onDateChanged: (date) {
+                        final key = _dateKey(date);
+                        setDialogState(() {
+                          if (pending.contains(key)) {
+                            pending.remove(key);
+                          } else if (pending.length < 31) {
+                            pending.add(key);
+                          }
+                        });
+                      },
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '${pending.length} date(s) selected · tap calendar dates to add or remove',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 92,
+                    child: SingleChildScrollView(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: (pending.toList()..sort())
+                          .map(
+                            (date) => InputChip(
+                              label: Text(date),
+                              onDeleted: () => setDialogState(
+                                () => pending.remove(date),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, pending),
+                child: const Text('Use selected dates'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (selected != null && mounted) {
+      setState(() {
+        _dates
+          ..clear()
+          ..addAll(selected);
+      });
+    }
+  }
+
+  Future<void> _regularize() async {
+    final uid = _employeeUid;
+    final dates = _dates.toList()..sort();
+    final reason = _reasonController.text.trim();
+    if (uid == null || dates.isEmpty || reason.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Select an employee, at least one date, and add a reason.'),
+        ),
+      );
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      final result = await callFsmBackend('bulkAttendanceReview', {
+        'userId': uid,
+        'dates': dates,
+        'decision': 'approve_present',
+        'reason': reason,
+      });
+      final results = (result['results'] as List? ?? const [])
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+      final saved = results.where((row) => row['saved'] == true).length;
+      final errors = results
+          .where((row) => row['saved'] != true)
+          .map((row) => '${row['date']}: ${row['message'] ?? 'Could not save'}')
+          .join('\n');
+      widget.onCompleted();
+      if (!mounted) return;
+      if (saved == dates.length) {
+        setState(() {
+          _dates.clear();
+          _reasonController.clear();
+        });
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            errors.isEmpty
+                ? '$saved date(s) marked full-day present.'
+                : '$saved date(s) marked full-day present. Some dates need review: $errors',
+          ),
+          duration: const Duration(seconds: 8),
+        ),
+      );
+    } on FirebaseException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(firestoreActionError(error, 'Regularizing attendance'))),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not regularize attendance. Try again.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<
+    QuerySnapshot<Map<String, dynamic>>
+  >(
+    stream: FirebaseFirestore.instance.collection('users').snapshots(),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const Center(child: Text('Employee list could not be loaded.'));
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final employees = snapshot.data!.docs.where((doc) {
+        final data = doc.data();
+        return doc.id != widget.currentUid &&
+            data['role'] == 'employee' &&
+            data['accountStatus'] == 'active' &&
+            data['isDeleted'] != true &&
+            currentEmployee(data);
+      }).toList()
+        ..sort((a, b) =>
+            ('${a.data()['fullName'] ?? ''}').toLowerCase().compareTo(
+              ('${b.data()['fullName'] ?? ''}').toLowerCase(),
+            ));
+      if (employees.isEmpty) {
+        return const Center(child: Text('No active employees are available.'));
+      }
+      final employeeIds = employees.map((doc) => doc.id).toSet();
+      final selectedUid = employeeIds.contains(_employeeUid)
+          ? _employeeUid
+          : employees.first.id;
+      return ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Regularize attendance',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Mark one or more past dates as a full day present. The original punches remain unchanged; each correction is saved with the administrator and reason.',
+                  ),
+                  const SizedBox(height: 18),
+                  DropdownButtonFormField<String>(
+                    value: selectedUid,
+                    decoration: const InputDecoration(
+                      labelText: 'Employee',
+                      prefixIcon: Icon(Icons.person_outline),
+                    ),
+                    items: employees
+                        .map(
+                          (doc) => DropdownMenuItem<String>(
+                            value: doc.id,
+                            child: Text(
+                              '${doc.data()['fullName'] ?? 'Employee'} · ${doc.data()['employeeId'] ?? 'No ID'}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: _saving
+                        ? null
+                        : (value) => setState(() => _employeeUid = value),
+                  ),
+                  const SizedBox(height: 14),
+                  OutlinedButton.icon(
+                    onPressed: _saving ? null : _chooseDates,
+                    icon: const Icon(Icons.calendar_month_outlined),
+                    label: Text(
+                      _dates.isEmpty
+                          ? 'Select dates'
+                          : '${_dates.length} date(s) selected',
+                    ),
+                  ),
+                  if (_dates.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: (_dates.toList()..sort())
+                          .map(
+                            (date) => InputChip(
+                              label: Text(date),
+                              onDeleted: _saving
+                                  ? null
+                                  : () => setState(() => _dates.remove(date)),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _reasonController,
+                    enabled: !_saving,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      labelText: 'Reason (required)',
+                      hintText: 'For example: attendance verified from the service report',
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: _saving ? null : _regularize,
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.event_available_outlined),
+                    label: Text(_saving ? 'Saving…' : 'Mark full day present'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
 class _EditAccountDialog extends StatefulWidget {
   const _EditAccountDialog({required this.document});
 
