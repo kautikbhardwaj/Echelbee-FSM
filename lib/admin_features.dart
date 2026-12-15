@@ -6161,7 +6161,7 @@ class AdminLocationPage extends StatelessWidget {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Location request ${receipt.attempt} created. Waiting for the employee device to respond.',
+              'Location request sent. Waiting for the employee device to respond.',
             ),
           ),
         );

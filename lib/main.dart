@@ -28,6 +28,7 @@ import 'firestore_error_messages.dart';
 import 'machine_service_history.dart';
 import 'location_fetch_requests.dart';
 import 'location_policy.dart';
+import 'background_access_setup.dart';
 import 'work_order_policy.dart';
 import 'payroll_center.dart';
 import 'payroll_payslip.dart';
@@ -3048,6 +3049,8 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _index = 0;
   String _sessionId = '';
+  bool _monitoringStartRunning = false;
+  bool _backgroundSetupShown = false;
   String? _deviceId;
   String? _hardwareDeviceId;
   String? _deviceLabel;
@@ -3469,7 +3472,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _startScheduledWorkMonitoring() async {
-    if (kIsWeb || widget.profile['role'] != 'employee') return;
+    if (kIsWeb || widget.profile['role'] != 'employee' || _monitoringStartRunning) return;
+    _monitoringStartRunning = true;
     try {
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
@@ -3477,46 +3481,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (await _secureStorage.read(key: requestKey) != 'true') {
           await _secureStorage.write(key: requestKey, value: 'true');
           permission = await Geolocator.requestPermission();
-        }
-      }
-      if (defaultTargetPlatform == TargetPlatform.android &&
-          permission == LocationPermission.whileInUse &&
-          DateTime.now().millisecondsSinceEpoch -
-                  (int.tryParse(await _secureStorage.read(
-                        key: 'background_location_settings_at_${widget.user.uid}',
-                      ) ?? '') ?? 0) >=
-              const Duration(days: 1).inMilliseconds) {
-        await _secureStorage.write(
-          key: 'background_location_settings_at_${widget.user.uid}',
-          value: DateTime.now().millisecondsSinceEpoch.toString(),
-        );
-        if (!mounted) return;
-        final openSettings = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Allow location during an active shift'),
-            content: const Text(
-              'For reliable updates when the screen is locked, set Ech El Bee FSM location access to “Allow all the time” in Android settings. Location is collected only during the permitted work window: after check-in until check-out, or a valid admin-approved exception.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Continue'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Open app settings'),
-              ),
-            ],
-          ),
-        );
-        if (openSettings == true) {
-          try {
-            await Geolocator.openAppSettings();
-            permission = await Geolocator.checkPermission();
-          } catch (_) {
-            // Continue with the foreground-service permission already granted.
-          }
         }
       }
       final locationGranted =
@@ -3543,6 +3507,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         await _recordPermissionDenial('calls');
       }
 
+      if (!_backgroundSetupShown && mounted && defaultTargetPlatform == TargetPlatform.android) {
+        _backgroundSetupShown = true;
+        await showBackgroundAccessSetup(context, onlyIfIncomplete: true);
+      }
+
       if (state?['started'] != true) {
         await const MethodChannel('in.echelbee.fsm/monitoring')
             .invokeMethod<bool>('stopLocation');
@@ -3561,6 +3530,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // alert after repeated denials.
     } catch (_) {
       // Sign-in remains available if a permission or network request fails.
+    } finally {
+      _monitoringStartRunning = false;
     }
   }
 
@@ -5894,6 +5865,14 @@ class ProfileTab extends StatelessWidget {
       ),
       const SizedBox(height: 14),
       _ChangePasswordCard(user: user),
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android && profile['role'] == 'employee')
+        Card(child: ListTile(
+          leading: const Icon(Icons.settings_suggest_outlined),
+          title: const Text('Background access setup'),
+          subtitle: const Text('Check permissions, battery and background data.'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => showBackgroundAccessSetup(context),
+        )),
       const SizedBox(height: 14),
       Card(
         child: ListTile(

@@ -116,6 +116,24 @@ class MainActivity : FlutterFragmentActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "monitoringAccessStatus" -> result.success(monitoringAccessStatus())
+                    "openMonitoringAccessSetting" -> {
+                        val action = call.argument<String>("setting")
+                        try {
+                            val intent = when (action) {
+                                "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                                "battery" -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                                "data" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+                                    Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS, Uri.parse("package:$packageName"))
+                                    else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                                else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (error: Exception) {
+                            result.error("settings_unavailable", "Open this app's settings manually to finish background access setup.", null)
+                        }
+                    }
                     "queuePunchLocation" -> {
                         val uid = call.argument<String>("uid")
                         val values = call.argument<Map<String, Any?>>("values")
@@ -709,7 +727,6 @@ class MainActivity : FlutterFragmentActivity() {
             } else {
                 startService(intent)
             }
-            requestScreenOffSyncAllowance(uid)
             result?.success(
                 mapOf(
                     "location" to true,
@@ -724,47 +741,22 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    /** Android Doze can suspend network access even while a location service is active. */
-    private fun requestScreenOffSyncAllowance(uid: String) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || uid.isBlank()) return
-        val power = getSystemService(POWER_SERVICE) as? PowerManager ?: return
-        if (power.isIgnoringBatteryOptimizations(packageName)) return
-        val preferences = getSharedPreferences("work_permission_prompts", MODE_PRIVATE)
-        val key = "$uid:battery_optimization_prompted_at"
-        val now = System.currentTimeMillis()
-        val lastPromptAt = preferences.getLong(key, 0L)
-        if (lastPromptAt > 0L && now - lastPromptAt < 24L * 60L * 60L * 1000L) return
-        preferences.edit().putLong(key, now).apply()
-        runOnUiThread {
-            AlertDialog.Builder(this)
-                .setTitle("Allow location uploads with screen off?")
-                .setMessage(
-                    "Android may pause network access while the screen is off. " +
-                        "Allow unrestricted battery use so location fixes captured during your active work session " +
-                        "can reach the FSM portal promptly. Existing work-session limits still apply.",
-                )
-                .setNegativeButton("Not now", null)
-                .setPositiveButton("Continue") { _, _ ->
-                    try {
-                        startActivity(
-                            Intent(
-                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                Uri.parse("package:$packageName"),
-                            ),
-                        )
-                    } catch (_: ActivityNotFoundException) {
-                        try {
-                            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        } catch (error: Exception) {
-                            android.util.Log.w("EchElBeeFSM", "Battery settings could not be opened", error)
-                        }
-                    } catch (error: Exception) {
-                        android.util.Log.w("EchElBeeFSM", "Battery settings could not be opened", error)
-                    }
-                }
-                .setOnCancelListener { }
-                .show()
-        }
+    private fun monitoringAccessStatus(): Map<String, Boolean> {
+        fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        val network = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val location = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val enabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) location.isLocationEnabled
+            else location.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) || location.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        return mapOf(
+            "preciseLocation" to granted(Manifest.permission.ACCESS_FINE_LOCATION),
+            "backgroundLocation" to (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)),
+            "systemLocation" to enabled,
+            "batteryUnrestricted" to (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || power.isIgnoringBatteryOptimizations(packageName)),
+            "backgroundData" to (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || network.restrictBackgroundStatus != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED),
+            "notifications" to androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled(),
+            "calls" to (granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.READ_CALL_LOG)),
+        )
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
