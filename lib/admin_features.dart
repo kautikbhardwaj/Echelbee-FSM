@@ -755,10 +755,12 @@ class _AdminAttendancePageState extends State<AdminAttendancePage> {
       db.collection('users').get(),
       db.collection('attendance').where('workDate', isEqualTo: _date).get(),
       db.collection('attendanceDays').where('workDate', isEqualTo: _date).get(),
+      db.collection('attendanceViolationReviews').where('date', isEqualTo: _date).get(),
     ]);
     final users = results[0];
     final events = results[1];
     final summaries = results[2];
+    final reviews = results[3];
     final employeeDocs = users.docs.where((doc) => currentEmployee(doc.data()));
     final profiles = {for (final doc in employeeDocs) doc.id: doc.data()};
     final eventGroups = <String, List<Map<String, dynamic>>>{};
@@ -774,6 +776,15 @@ class _AdminAttendancePageState extends State<AdminAttendancePage> {
       final data = doc.data();
       final uid = data['userId'] as String?;
       if (uid != null) byUser[uid] = data;
+    }
+    final regularizedUsers = <String>{};
+    for (final doc in reviews.docs) {
+      final data = doc.data();
+      final uid = data['userId'] as String?;
+      if (uid != null &&
+          const {'regularize', 'approve_present'}.contains(data['decision'])) {
+        regularizedUsers.add(uid);
+      }
     }
     final rows =
         profiles.entries.map((entry) {
@@ -801,7 +812,15 @@ class _AdminAttendancePageState extends State<AdminAttendancePage> {
             checkOut: checkOut,
             checkInEvent: checkInEvent,
             checkOutEvent: checkOutEvent,
-            summary: byUser[entry.key],
+            summary: regularizedUsers.contains(entry.key)
+                ? <String, dynamic>{
+                    ...?byUser[entry.key],
+                    'attendanceStatus': 'regularized',
+                    'lateArrival': false,
+                    'earlyDeparture': false,
+                    'attendanceRegularized': true,
+                  }
+                : byUser[entry.key],
             workDate: _date,
           );
         }).toList()..sort(
