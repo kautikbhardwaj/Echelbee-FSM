@@ -27,3 +27,7 @@
 Candidate version: 1.1.52 / build 68. The APK, portal source and backend patch are local until explicitly deployed. The update center remains build 67. Release notes remain empty.
 
 The backend-only patch is outputs/milesweb-monitoring-build68.zip. Back up the currently deployed fsm-backend/monitoring.js, replace that file, and restart the existing Node application. No Firebase rules or credentials change. Rebuild/deploy portal assets to display the canonical failure-state counter. Publish the APK only after the user requests PUSH APK.
+
+## Packaged APK
+
+Version 1.1.52 / build 68; 156092305 bytes. SHA-256: `f0b5ec54ed027b1d483073992d6d30b9df3b7d5baf25bd532543df21bde2a913`. Verified signing continuity with build 67 and inspected release DEX markers for background-access diagnostics, battery checks and native provider fallback. Release notes are blank. A copy is in Downloads/EchElBeeFSM_build_68.apk. The release is prepared locally, not uploaded or published.
