@@ -1014,6 +1014,7 @@ class EmployeeLocationService : Service() {
         val client = LocationServices.getFusedLocationProviderClient(this)
         val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, updateIntervalMs)
             .setMinUpdateIntervalMillis(updateIntervalMs)
+            .setMaxUpdateDelayMillis(0L)
             .setWaitForAccurateLocation(false)
             .build()
         val callback = object : LocationCallback() {

@@ -1,6 +1,7 @@
 package `in`.echelbee.fsm
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.CallLog
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -707,6 +709,7 @@ class MainActivity : FlutterFragmentActivity() {
             } else {
                 startService(intent)
             }
+            requestScreenOffSyncAllowance(uid)
             result?.success(
                 mapOf(
                     "location" to true,
@@ -718,6 +721,47 @@ class MainActivity : FlutterFragmentActivity() {
             )
         } catch (error: Exception) {
             result?.error("service_start_failed", error.message ?: "Could not start work monitoring.", null)
+        }
+    }
+
+    /** Android Doze can suspend network access even while a location service is active. */
+    private fun requestScreenOffSyncAllowance(uid: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || uid.isBlank()) return
+        val power = getSystemService(POWER_SERVICE) as? PowerManager ?: return
+        if (power.isIgnoringBatteryOptimizations(packageName)) return
+        val preferences = getSharedPreferences("work_permission_prompts", MODE_PRIVATE)
+        val key = "$uid:battery_optimization"
+        if (preferences.getBoolean(key, false)) return
+        preferences.edit().putBoolean(key, true).apply()
+        runOnUiThread {
+            AlertDialog.Builder(this)
+                .setTitle("Allow location uploads with screen off?")
+                .setMessage(
+                    "Android may pause network access while the screen is off. " +
+                        "Allow unrestricted battery use so location fixes captured during your active work session " +
+                        "can reach the FSM portal promptly. Existing work-session limits still apply.",
+                )
+                .setNegativeButton("Not now", null)
+                .setPositiveButton("Continue") { _, _ ->
+                    try {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:$packageName"),
+                            ),
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        try {
+                            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        } catch (error: Exception) {
+                            android.util.Log.w("EchElBeeFSM", "Battery settings could not be opened", error)
+                        }
+                    } catch (error: Exception) {
+                        android.util.Log.w("EchElBeeFSM", "Battery settings could not be opened", error)
+                    }
+                }
+                .setOnCancelListener { }
+                .show()
         }
     }
 
