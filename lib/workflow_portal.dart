@@ -6,6 +6,7 @@ import 'package:excel/excel.dart';
 import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:pdf/pdf.dart';
 
 import 'counter_collection.dart';
 import 'machine_import.dart';
@@ -429,13 +430,39 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
         final pdf = pw.Document();
         pdf.addPage(
           pw.MultiPage(
+            pageFormat: PdfPageFormat.a4.landscape,
+            margin: const pw.EdgeInsets.all(24),
             build: (_) => [
               pw.Text(
-                'Ech El Bee — Machine register',
+                'Ech El Bee - Machine register',
                 style: pw.TextStyle(fontSize: 20),
               ),
               pw.SizedBox(height: 16),
-              pw.TableHelper.fromTextArray(data: table),
+              pw.TableHelper.fromTextArray(
+                data: table
+                    .map(
+                      (row) => row
+                          .map((value) => value.replaceAll('—', '-'))
+                          .toList(),
+                    )
+                    .toList(),
+                cellStyle: const pw.TextStyle(fontSize: 9),
+                headerStyle: pw.TextStyle(
+                  fontSize: 9,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+                cellPadding: const pw.EdgeInsets.all(5),
+                columnWidths: const {
+                  0: pw.FlexColumnWidth(2.7),
+                  1: pw.FlexColumnWidth(.9),
+                  2: pw.FlexColumnWidth(1.2),
+                  3: pw.FlexColumnWidth(1.6),
+                  4: pw.FlexColumnWidth(1.4),
+                  5: pw.FlexColumnWidth(1.1),
+                  6: pw.FlexColumnWidth(1.8),
+                  7: pw.FlexColumnWidth(1.5),
+                },
+              ),
             ],
           ),
         );
