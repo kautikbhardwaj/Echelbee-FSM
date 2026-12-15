@@ -18,7 +18,7 @@
 - 13 focused Flutter tests passed, including the first-use permission flow and existing location policy checks.
 - Native debug build and six pure location policy tests passed.
 - Native lifecycle test passed in 130.664 seconds against isolated Firebase and mock mail. It verified an acknowledged manual fetch and a subsequent automatic upload while the display was off and Android was forced into idle mode, retention of a rejected old queue item, three GPS-off failures, mock mail acceptance, recovery reset and checkout shutdown.
-- Final monitoring counter tests also cover two failures / success / new failure, three failures with one incident, duplicate event replay, a fresh cycle after reset, and delayed old failures. The initial full backend suite passed; a later run against a differently named auth emulator failed two unrelated auth fixtures. A final clean demo-emulator run is recorded separately.
+- Final monitoring counter tests also cover two failures / success / new failure, three failures with one incident, duplicate event replay, a fresh cycle after reset, and delayed old failures. The final clean demo-emulator backend suite passed all six tests (outputs/build68-backend-tests-clean.log). A preliminary run used a differently named auth emulator and failed two unrelated auth fixtures; the clean run resolved that test setup issue.
 - Initial emulator startup had an ANR under host resource load. The successful native run used the warmed emulator. This is not physical phone or live mailbox delivery verification.
 - Targeted Dart analysis has no errors; existing legacy warnings/info remain.
 
