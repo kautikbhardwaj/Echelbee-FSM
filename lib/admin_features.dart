@@ -282,12 +282,7 @@ class _AdminHrmSummary extends StatelessWidget {
         Icons.people_outline,
         () => onOpenTab(1),
       ),
-      (
-        'Punched in today',
-        '${data.checkedIn}',
-        Icons.login,
-        onOpenAttendance,
-      ),
+      ('Punched in today', '${data.checkedIn}', Icons.login, onOpenAttendance),
       (
         'Still punched in',
         '${data.stillCheckedIn}',

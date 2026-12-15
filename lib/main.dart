@@ -943,8 +943,7 @@ class AdminShell extends StatefulWidget {
 
 class _AdminShellState extends State<AdminShell> {
   int _index = 0;
-  final _employeeAttendanceKey =
-      GlobalKey<_AdminEmployeeAttendancePageState>();
+  final _employeeAttendanceKey = GlobalKey<_AdminEmployeeAttendancePageState>();
   Timer? _trashPurgeTimer;
   Timer? _monthlyPayrollTimer;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
@@ -1984,7 +1983,8 @@ class AdminEmployeeAttendancePage extends StatefulWidget {
       _AdminEmployeeAttendancePageState();
 }
 
-class _AdminEmployeeAttendancePageState extends State<AdminEmployeeAttendancePage>
+class _AdminEmployeeAttendancePageState
+    extends State<AdminEmployeeAttendancePage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController = TabController(
     length: 3,
@@ -2002,59 +2002,59 @@ class _AdminEmployeeAttendancePageState extends State<AdminEmployeeAttendancePag
 
   @override
   Widget build(BuildContext context) => Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Employees & attendance',
-                      style: Theme.of(context).textTheme.titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w800),
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Employees & attendance',
+                    style: Theme.of(context).textTheme.titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                  Text(
+                    'Employee records, daily punches, and attendance corrections',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
-                    Text(
-                      'Employee records, daily punches, and attendance corrections',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
-        TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          tabs: [
-            Tab(icon: Icon(Icons.people_outline), text: 'Employees'),
-            Tab(icon: Icon(Icons.fact_check_outlined), text: 'Attendance'),
-            Tab(icon: Icon(Icons.event_available_outlined), text: 'Regularize'),
+            ),
           ],
         ),
-        Expanded(
-          child: TabBarView(
-            controller: _tabController,
-            children: [
-              AdminUsersPage(currentUid: widget.currentUid),
-              AdminAttendancePage(
-                key: ValueKey('attendance-$_attendanceRevision'),
-                administratorUid: widget.currentUid,
-              ),
-              _AttendanceRegularizationPage(
-                currentUid: widget.currentUid,
-                onCompleted: () => setState(() => _attendanceRevision++),
-              ),
-            ],
-          ),
+      ),
+      TabBar(
+        controller: _tabController,
+        isScrollable: true,
+        tabs: [
+          Tab(icon: Icon(Icons.people_outline), text: 'Employees'),
+          Tab(icon: Icon(Icons.fact_check_outlined), text: 'Attendance'),
+          Tab(icon: Icon(Icons.event_available_outlined), text: 'Regularize'),
+        ],
+      ),
+      Expanded(
+        child: TabBarView(
+          controller: _tabController,
+          children: [
+            AdminUsersPage(currentUid: widget.currentUid),
+            AdminAttendancePage(
+              key: ValueKey('attendance-$_attendanceRevision'),
+              administratorUid: widget.currentUid,
+            ),
+            _AttendanceRegularizationPage(
+              currentUid: widget.currentUid,
+              onCompleted: () => setState(() => _attendanceRevision++),
+            ),
+          ],
         ),
-      ],
-    );
+      ),
+    ],
+  );
 }
 
 class _AttendanceRegularizationPage extends StatefulWidget {
