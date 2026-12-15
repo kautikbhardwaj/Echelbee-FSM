@@ -29,7 +29,7 @@ class LocationLifecycleInstrumentedTest {
     private val context get()=instrumentation.targetContext
     private val uid="qa61_second"
     private val rest="http://10.0.2.2:8080/v1/projects/ech-el-bee-fsm/databases/(default)/documents/"
-    private fun shell(command:String){instrumentation.uiAutomation.executeShellCommand(command).close()}
+    private fun shell(command:String){android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use{it.readText()}}
     private fun read(record:String):JSONObject {
         val connection=URL(rest+record).openConnection() as HttpURLConnection
         connection.setRequestProperty("Authorization","Bearer owner");connection.connectTimeout=5000;connection.readTimeout=5000
@@ -74,6 +74,7 @@ class LocationLifecycleInstrumentedTest {
             // Exercise the native service without a visible Flutter activity.
             shell("dumpsys deviceidle whitelist +in.echelbee.fsm")
             shell("input keyevent 223") // KEYCODE_SLEEP, never toggles the display on.
+            shell("dumpsys deviceidle force-idle")
             val power=context.getSystemService(PowerManager::class.java)
             until("Emulator screen did not switch off",10){!power.isInteractive}
             val latest=Tasks.await(db.document("currentLocations/$uid").get(com.google.firebase.firestore.Source.SERVER),15,TimeUnit.SECONDS)
@@ -98,6 +99,7 @@ class LocationLifecycleInstrumentedTest {
             assertFalse("Automatic sync unexpectedly required the display on",power.isInteractive)
             assertTrue("Rejected history must remain available for retry",rejectedFile!!.exists())
             rejectedFile.delete()
+            shell("dumpsys deviceidle unforce")
             shell("input keyevent 224")
             val firstSync=settings.getLong("last_location_synced_at_$uid",0)
             shell("cmd location set-location-enabled false")
@@ -121,6 +123,6 @@ class LocationLifecycleInstrumentedTest {
             val stopped=settings.getLong("last_location_at_$uid",0);Thread.sleep(3500)
             assertEquals("No new location may be captured after checkout",stopped,settings.getLong("last_location_at_$uid",0))
             assertTrue("Tracking notice returned after checkout",notifications.activeNotifications.none{it.id==4207})
-        }finally{shell("input keyevent 224");shell("cmd location set-location-enabled true");context.stopService(Intent(context,EmployeeLocationService::class.java));instrumentation.uiAutomation.dropShellPermissionIdentity();auth.signOut()}
+        }finally{shell("dumpsys deviceidle unforce");shell("input keyevent 224");shell("cmd location set-location-enabled true");context.stopService(Intent(context,EmployeeLocationService::class.java));instrumentation.uiAutomation.dropShellPermissionIdentity();auth.signOut()}
     }
 }
