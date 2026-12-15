@@ -200,8 +200,10 @@ function createAttendanceWorkflows(c) {
     const dateMillis = Date.parse(data.date + 'T00:00:00Z');
     if (!Number.isFinite(dateMillis) || dayKey(dateMillis) !== data.date) fail('invalid-argument', 'Choose a valid calendar date.');
     if (data.date > dayKey(Date.now())) fail('invalid-argument', 'Future attendance cannot be reviewed as completed work.');
-    const joining = employee.dateOfJoining || employee.employmentStartDate;
-    const exit = typeof employee.exitDate === 'string' ? employee.exitDate : employee.exitDateAt ? dayKey(employee.exitDateAt) : null;
+    const joiningValue = employee.dateOfJoining || employee.employmentStartDate || employee.createdAt;
+    const joining = typeof joiningValue === 'string' ? joiningValue.slice(0, 10) : joiningValue ? dayKey(joiningValue) : null;
+    const exitValue = employee.exitDate || employee.employmentEndDate || employee.exitDateAt;
+    const exit = typeof exitValue === 'string' ? exitValue.slice(0, 10) : exitValue ? dayKey(exitValue) : null;
     if ((joining && data.date < joining) || (exit && data.date > exit)) fail('failed-precondition', 'Attendance can only be regularized within the employee’s employment dates.');
     const why = reason(data.reason), period = data.date.slice(0, 7), key = employee.uid + '_' + period;
     const affectedLedgers = ['waive', 'reject_violation', 'regularize', 'approve_present'].includes(data.decision) ? (await getByUser('lateArrivalPenaltyLedger', employee.uid)).filter(p => p.lateDates?.includes(data.date)) : [];
