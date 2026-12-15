@@ -64,6 +64,18 @@ class _BackgroundAccessDialogState extends State<_BackgroundAccessDialog>
       'battery',
     ),
     (
+      'powerSaverOff',
+      'Battery Saver',
+      'Turn off Battery Saver if it restricts work location updates.',
+      'powerSaver',
+    ),
+    (
+      'appBackgroundAllowed',
+      'Background app use',
+      'Set battery use to Unrestricted and allow background activity.',
+      'app',
+    ),
+    (
       'backgroundData',
       'Background data',
       'Allow background data and unrestricted data when Data Saver is on.',

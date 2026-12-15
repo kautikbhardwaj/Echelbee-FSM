@@ -369,4 +369,9 @@ test("any successful location breaks the failure streak, including delayed deliv
   await fail("cycle_two_one",8); await fail("cycle_two_two",9); await fail("cycle_two_three",10);
   incidents = await db.collection("supportAlerts").where("userId","==",uid).get();
   assert.equal(incidents.size,2);
+  const open = incidents.docs.find(d=>d.get("status")==="open");
+  await db.doc("currentLocations/" + uid).set({userId:uid,capturedAt:at(11)});
+  await fail("new_failure_after_second_success",12);
+  assert.equal((await state.get()).get("count"),1);
+  assert.equal((await open.ref.get()).get("status"),"resolved");
 });

@@ -188,6 +188,9 @@ function createMonitoringService({ db, schedule, config }) {
       const latestSuccess = latestFix?.get("capturedAt");
       if (millis(latestSuccess) > millis(state.lastSuccessAt)) {
         const remaining = (state.attempts || []).filter(a => Date.parse(a.eventAt) > millis(latestSuccess));
+        if (state.alertId && remaining.length < threshold) {
+          tx.update(db.doc("supportAlerts/" + state.alertId), {status:"resolved",resolvedAt:stamp(),recoveredAt:stamp()});
+        }
         state = {...state, count: remaining.length, attempts: remaining,
           lastSuccessAt: latestSuccess, sequence: remaining.length ? state.sequence : null,
           alertId: remaining.length >= threshold ? state.alertId : null};
@@ -252,7 +255,7 @@ function createMonitoringService({ db, schedule, config }) {
   handlers.resetLocationFailures = async (event) => {
     const location = event.data.data();
     const uid = location.userId;
-    if (!uid || !location.capturedAt) return;
+    if (!uid || !location.capturedAt || location.syncStatus === "pending") return;
     const ref = db.doc(
       "locationFailureStates/" + uid + "_location_not_updated",
     );

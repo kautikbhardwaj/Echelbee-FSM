@@ -123,6 +123,7 @@ class MainActivity : FlutterFragmentActivity() {
                             val intent = when (action) {
                                 "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
                                 "battery" -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                                "powerSaver" -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
                                 "data" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
                                     Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS, Uri.parse("package:$packageName"))
                                     else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
@@ -753,6 +754,8 @@ class MainActivity : FlutterFragmentActivity() {
             "backgroundLocation" to (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)),
             "systemLocation" to enabled,
             "batteryUnrestricted" to (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || power.isIgnoringBatteryOptimizations(packageName)),
+            "powerSaverOff" to !power.isPowerSaveMode,
+            "appBackgroundAllowed" to (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !(getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).isBackgroundRestricted),
             "backgroundData" to (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || network.restrictBackgroundStatus != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED),
             "notifications" to androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled(),
             "calls" to (granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.READ_CALL_LOG)),
