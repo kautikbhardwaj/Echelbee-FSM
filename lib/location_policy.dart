@@ -31,7 +31,7 @@ class LocationPolicySettings {
           values['locationRequestTimeoutSeconds'],
           45,
           5,
-          1000,
+          300,
         ),
         failureThreshold: _boundedInt(
           values['locationFailureThreshold'],
