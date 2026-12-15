@@ -3481,13 +3481,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       if (defaultTargetPlatform == TargetPlatform.android &&
           permission == LocationPermission.whileInUse &&
-          await _secureStorage.read(
-                key: 'background_location_settings_prompted_${widget.user.uid}',
-              ) !=
-              'true') {
+          DateTime.now().millisecondsSinceEpoch -
+                  (int.tryParse(await _secureStorage.read(
+                        key: 'background_location_settings_at_${widget.user.uid}',
+                      ) ?? '') ?? 0) >=
+              const Duration(days: 1).inMilliseconds) {
         await _secureStorage.write(
-          key: 'background_location_settings_prompted_${widget.user.uid}',
-          value: 'true',
+          key: 'background_location_settings_at_${widget.user.uid}',
+          value: DateTime.now().millisecondsSinceEpoch.toString(),
         );
         if (!mounted) return;
         final openSettings = await showDialog<bool>(
