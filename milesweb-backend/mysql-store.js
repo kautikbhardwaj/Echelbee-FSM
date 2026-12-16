@@ -701,10 +701,44 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
         const direction = eventType.endsWith("check_in") ? "in" : "out";
         documentPath = `attendance/${actorUid}_${workDate}_${direction}`;
         const existing = await getDocument(documentPath, connection);
-        if (existing && existing.data.clientEventId !== eventId) {
+        if (existing && existing.data.clientEventId !== eventId && existing.data.voided !== true) {
           throw Object.assign(new Error("Attendance already exists for this date; request an admin correction."), { code: "already-exists" });
         }
-        const record = { ...eventPayload, userId: actorUid, workDate, type: direction === "in" ? "check_in" : "check_out", networkStatus: eventPayload.networkStatus || "online", capturedAt: occurredAt || receivedAt, serverReceivedAt: receivedAt, clientEventId: eventId };
+        if (existing?.data?.voided === true) {
+          const archivePath = `attendanceArchives/${actorUid}_${workDate}_${direction}`;
+          const archive = await getDocument(archivePath, connection);
+          const prior = existing.data;
+          const latestArchive = {
+            punch: prior,
+            archivedAt: receivedAt,
+            archivedByUid: actorUid,
+            clearRequestId: prior.voidRequestId || "legacy_clear",
+          };
+          await putDocument(connection, archivePath, {
+            userId: actorUid,
+            workDate,
+            eventType: prior.eventType || (direction === "in" ? "checkIn" : "checkOut"),
+            latest: latestArchive,
+            history: [
+              ...(Array.isArray(archive?.data?.history) ? archive.data.history : []),
+              ...(archive?.data?.latest ? [archive.data.latest] : []),
+            ],
+          }, { ownerUid: actorUid });
+        }
+        const record = {
+          ...eventPayload,
+          userId: actorUid,
+          workDate,
+          eventType: direction === "in" ? "checkIn" : "checkOut",
+          networkStatus: eventPayload.networkStatus || "online",
+          eventAt: eventPayload.networkStatus === "offline"
+            ? (eventPayload.capturedAt || occurredAt || receivedAt)
+            : receivedAt,
+          capturedAt: eventPayload.capturedAt || occurredAt || receivedAt,
+          createdAt: receivedAt,
+          serverReceivedAt: receivedAt,
+          clientEventId: eventId,
+        };
         await putDocument(connection, documentPath, record, { ownerUid: actorUid });
       } else {
         if (employee && eventPayload.userId !== actorUid) throw Object.assign(new Error("You may only request your own leave."), { code: "permission-denied" });

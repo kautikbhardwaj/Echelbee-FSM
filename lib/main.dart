@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import 'fsm_backend.dart';
+import 'primary_data_store.dart';
 import 'workflow_portal.dart';
 import 'workflow_insights.dart';
 
@@ -4312,6 +4313,115 @@ class _DailyPunchButton extends StatefulWidget {
 
 class _DailyPunchButtonState extends State<_DailyPunchButton> {
   bool _busy = false;
+  late String _statusDay;
+  late Future<List<Map<String, dynamic>?>> _statusFuture;
+  Timer? _statusRefreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _statusDay = indiaBusinessDateKey(DateTime.now());
+    _statusFuture = _loadPrimaryPunches(_statusDay);
+    _statusRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) {
+        setState(() => _statusFuture = _loadPrimaryPunches(_statusDay));
+      }
+    });
+  }
+
+  Future<List<Map<String, dynamic>?>> _loadPrimaryPunches(String day) async {
+    final store = const PrimaryDataStore();
+    Future<Map<String, dynamic>?> read(String direction) async {
+      try {
+        final document = await store.getDocument(
+          'attendance/${widget.user.uid}_${day}_$direction',
+        );
+        final data = document['data'];
+        return data is Map ? Map<String, dynamic>.from(data) : null;
+      } on FirebaseException catch (error) {
+        if (error.code == 'not-found') return null;
+        // During cutover, use the existing Firestore copy if MilesWeb is
+        // temporarily unreachable. New online punches still try MySQL first.
+        final cached = await FirebaseFirestore.instance
+            .collection('attendance')
+            .doc('${widget.user.uid}_${day}_$direction')
+            .get()
+            .timeout(const Duration(seconds: 8));
+        if (cached.exists) return cached.data();
+        rethrow;
+      }
+    }
+
+    return Future.wait([read('in'), read('out')]);
+  }
+
+  Future<AttendanceWriteResult> _savePunch({
+    required DocumentReference<Map<String, dynamic>> reference,
+    required Map<String, dynamic> values,
+    required String action,
+    required String day,
+    required DateTime capturedAt,
+  }) async {
+    final store = const PrimaryDataStore();
+    try {
+      final existingDocument = await store.getDocument(reference.path);
+      final existingData = existingDocument['data'];
+      if (existingData is Map && existingData['voided'] != true) {
+        return AttendanceWriteResult.alreadyRecorded;
+      }
+    } on FirebaseException catch (error) {
+      if (error.code != 'not-found') {
+        // If MySQL is unreachable, retain the existing durable Firestore
+        // offline queue and let the server mirror deliver it later.
+        return recordEmployeeAttendance(reference, values);
+      }
+    }
+
+    final eventId =
+        '${widget.user.uid}_attendance_${day}_${action}_${capturedAt.millisecondsSinceEpoch}';
+    final payload = <String, dynamic>{
+      'userId': widget.user.uid,
+      'eventType': action,
+      'workDate': day,
+      'capturedAt': Timestamp.fromDate(capturedAt),
+      'authSessionId': widget.sessionId,
+      'locationStatus': values['locationStatus'],
+      'devicePlatform': values['devicePlatform'],
+      'networkStatus': values['networkStatus'],
+      if (values['locationCapturedAt'] is Timestamp)
+        'locationCapturedAt': values['locationCapturedAt'],
+      if (values['latitude'] is num) 'latitude': values['latitude'],
+      if (values['longitude'] is num) 'longitude': values['longitude'],
+      if (values['accuracyMeters'] is num)
+        'accuracyMeters': values['accuracyMeters'],
+    };
+    try {
+      final response = await store.submitEvent(
+        eventId: eventId,
+        type: action == 'checkIn'
+            ? 'attendance_check_in'
+            : 'attendance_check_out',
+        occurredAt: capturedAt,
+        payload: payload,
+      );
+      if (response['accepted'] != true) {
+        throw StateError('MilesWeb did not confirm the attendance record.');
+      }
+      try {
+        await recordEmployeeAttendance(reference, values);
+      } catch (error) {
+        // The primary record has already been committed. Keep the client
+        // successful; this compatibility write is only for old live screens.
+        debugPrint('Attendance compatibility mirror failed: $error');
+      }
+      return AttendanceWriteResult.recorded;
+    } on FirebaseException catch (error) {
+      if (error.code == 'already-exists') {
+        return AttendanceWriteResult.alreadyRecorded;
+      }
+      return recordEmployeeAttendance(reference, values);
+    }
+  }
 
   Future<void> _punch(String action, String day) async {
     if (_busy) return;
@@ -4393,7 +4503,7 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
         }
       }
       final punchCapturedAt = DateTime.now().toUtc();
-      final writeResult = await recordEmployeeAttendance(reference, {
+      final attendanceValues = <String, dynamic>{
         'userId': uid,
         'eventType': action,
         'workDate': day,
@@ -4413,8 +4523,18 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
           'longitude': position.longitude,
           'accuracyMeters': position.accuracy,
         },
-      });
+      };
+      final writeResult = await _savePunch(
+        reference: reference,
+        values: attendanceValues,
+        action: action,
+        day: day,
+        capturedAt: punchCapturedAt,
+      );
       final saved = writeResult != AttendanceWriteResult.alreadyRecorded;
+      if (mounted) {
+        setState(() => _statusFuture = _loadPrimaryPunches(day));
+      }
       if (saved && position != null && locationCapturedAt != null) {
         final sessionId = '${uid}_$day';
         final locationRecord = <String, dynamic>{
@@ -4500,6 +4620,8 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
           }, SetOptions(merge: true));
         } on PlatformException {
           // The attendance punch remains valid even if service restart fails.
+        } on FirebaseException catch (error) {
+          debugPrint('Could not mirror monitoring preference: $error');
         }
       }
       // The Android service observes the server-backed checkout. It decides
@@ -4559,31 +4681,44 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
   }
 
   @override
+  void dispose() {
+    _statusRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final day = indiaBusinessDateKey(DateTime.now());
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('attendance')
-          .where('userId', isEqualTo: widget.user.uid)
-          .where('workDate', isEqualTo: day)
-          .snapshots(),
+    if (_statusDay != day) {
+      _statusDay = day;
+      _statusFuture = _loadPrimaryPunches(day);
+    }
+    return FutureBuilder<List<Map<String, dynamic>?>>(
+      future: _statusFuture,
       builder: (context, snapshot) {
-        final events = snapshot.data?.docs ?? [];
-        bool has(String type) => events.any(
-          (event) =>
-              event.data()['eventType'] == type &&
-              event.data()['voided'] != true,
-        );
-        final checkedIn = has('checkIn');
-        final checkedOut = has('checkOut');
+        final records = snapshot.data ?? const [];
+        final checkedIn =
+            records[0]?['eventType'] == 'checkIn' &&
+            records[0]?['voided'] != true;
+        final checkedOut =
+            records[1]?['eventType'] == 'checkOut' &&
+            records[1]?['voided'] != true;
         return FilledButton.icon(
-          onPressed: _busy || !snapshot.hasData || checkedOut
+          onPressed:
+              _busy ||
+                  snapshot.connectionState != ConnectionState.done ||
+                  !snapshot.hasData ||
+                  checkedOut
               ? null
               : () => _punch(checkedIn ? 'checkOut' : 'checkIn', day),
           icon: Icon(checkedIn ? Icons.logout : Icons.login),
           label: Text(
             _busy
                 ? 'Recording attendance...'
+                : snapshot.hasError
+                ? 'Attendance unavailable · retrying'
+                : snapshot.connectionState != ConnectionState.done
+                ? 'Checking attendance...'
                 : checkedOut
                 ? 'Day complete'
                 : checkedIn
