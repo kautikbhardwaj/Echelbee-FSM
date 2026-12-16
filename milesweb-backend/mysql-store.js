@@ -98,6 +98,72 @@ function stableJson(value) {
   return JSON.stringify(value);
 }
 
+function cloneJson(value) {
+  return value == null ? value : JSON.parse(JSON.stringify(value));
+}
+
+function setDottedValue(target, field, value, remove = false) {
+  const parts = field.split(".");
+  let current = target;
+  for (const part of parts.slice(0, -1)) {
+    if (!current[part] || typeof current[part] !== "object" || Array.isArray(current[part])) current[part] = {};
+    current = current[part];
+  }
+  if (remove) delete current[parts.at(-1)];
+  else current[parts.at(-1)] = value;
+}
+
+function applyFieldPatch(target, patch, { merge = true } = {}) {
+  const result = merge ? cloneJson(target || {}) : {};
+  for (const [field, incoming] of Object.entries(patch || {})) {
+    const segments = field.split(".");
+    if (
+      !field || field.length > 200 ||
+      segments.some((part) => !part || part === "__proto__" || part === "prototype" || part === "constructor")
+    ) {
+      throw Object.assign(new Error("Invalid record field."), { code: "invalid-argument" });
+    }
+    const parts = field.split(".");
+    let current = result;
+    for (const part of parts.slice(0, -1)) current = current?.[part];
+    const oldValue = current && typeof current === "object" ? current[parts.at(-1)] : undefined;
+    if (incoming && typeof incoming === "object" && !Array.isArray(incoming) && typeof incoming.__fsmOp === "string") {
+      switch (incoming.__fsmOp) {
+        case "serverTimestamp": setDottedValue(result, field, new Date().toISOString()); break;
+        case "delete": setDottedValue(result, field, null, true); break;
+        case "increment": {
+          const amount = Number(incoming.operand);
+          if (!Number.isFinite(amount)) throw Object.assign(new Error("Invalid increment value."), { code: "invalid-argument" });
+          setDottedValue(result, field, (Number(oldValue) || 0) + amount);
+          break;
+        }
+        case "arrayUnion": {
+          if (!Array.isArray(incoming.operand)) throw Object.assign(new Error("Invalid array update."), { code: "invalid-argument" });
+          const values = Array.isArray(oldValue) ? [...oldValue] : [];
+          for (const item of incoming.operand) if (!values.some((prior) => stableJson(prior) === stableJson(item))) values.push(item);
+          setDottedValue(result, field, values);
+          break;
+        }
+        case "arrayRemove": {
+          if (!Array.isArray(incoming.operand)) throw Object.assign(new Error("Invalid array update."), { code: "invalid-argument" });
+          const remove = new Set(incoming.operand.map(stableJson));
+          setDottedValue(result, field, (Array.isArray(oldValue) ? oldValue : []).filter((item) => !remove.has(stableJson(item))));
+          break;
+        }
+        default: throw Object.assign(new Error("Unsupported field operation."), { code: "invalid-argument" });
+      }
+      continue;
+    }
+    if (incoming && typeof incoming === "object" && !Array.isArray(incoming)) {
+      const base = oldValue && typeof oldValue === "object" && !Array.isArray(oldValue) ? oldValue : {};
+      setDottedValue(result, field, applyFieldPatch(base, incoming, { merge: true }));
+    } else {
+      setDottedValue(result, field, incoming);
+    }
+  }
+  return result;
+}
+
 function mysqlDate(value) {
   if (!value) return null;
   const date = value instanceof Date ? value : new Date(value);
@@ -393,6 +459,110 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     return { imported: true, conflict: false };
   }
 
+  async function commitDocuments(actorUid, mutations) {
+    if (typeof actorUid !== "string" || !Array.isArray(mutations) || mutations.length < 1 || mutations.length > 200) {
+      throw Object.assign(new Error("The record update batch is invalid."), { code: "invalid-argument" });
+    }
+    const paths = new Set();
+    for (const mutation of mutations) {
+      validateDocumentPath(mutation?.path);
+      if (paths.has(mutation.path)) throw Object.assign(new Error("A batch may update each record only once."), { code: "invalid-argument" });
+      paths.add(mutation.path);
+      if (!["set", "update", "delete"].includes(mutation.operation)) throw Object.assign(new Error("Unsupported record operation."), { code: "invalid-argument" });
+      if (mutation.operation !== "delete" && (!mutation.data || typeof mutation.data !== "object" || Array.isArray(mutation.data))) throw Object.assign(new Error("Record data must be an object."), { code: "invalid-argument" });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const actorProfile = await profile(actorUid, connection);
+      if (!actorProfile || actorProfile.accountStatus !== "active" || actorProfile.isDeleted === true || !isAdminRole(actorProfile.role)) {
+        throw Object.assign(new Error("Administrator access is required."), { code: "permission-denied" });
+      }
+      const superAdmin = String(actorProfile.role).toLowerCase().replace(/[_\s-]/g, "") === "superadmin";
+      const results = [];
+      const audit = [];
+      for (const mutation of mutations) {
+        const pathInfo = validateDocumentPath(mutation.path);
+        const [rows] = await connection.execute(
+          "SELECT document_json,revision,is_deleted FROM fsm_documents WHERE path_hash=? FOR UPDATE",
+          [pathInfo.pathHash],
+        );
+        const current = rows.length ? (typeof rows[0].document_json === "string" ? JSON.parse(rows[0].document_json) : rows[0].document_json) : null;
+        const revision = rows.length ? Number(rows[0].revision) : 0;
+        const deleted = rows.length && Boolean(rows[0].is_deleted);
+        if (mutation.expectedRevision != null && Number(mutation.expectedRevision) !== revision) {
+          throw Object.assign(new Error("This record changed on another device. Refresh and retry."), { code: "aborted" });
+        }
+        if (mutation.operation === "update" && (!current || deleted)) {
+          throw Object.assign(new Error("The record no longer exists."), { code: "not-found" });
+        }
+        if (pathInfo.collectionName === "users" && pathInfo.documentPath.split("/").length === 2) {
+          if (mutation.operation === "delete") throw Object.assign(new Error("Employee accounts must be archived through the employee lifecycle action."), { code: "failed-precondition" });
+          const candidate = mutation.operation === "set" && mutation.merge !== true
+            ? applyFieldPatch({}, mutation.data, { merge: false })
+            : applyFieldPatch(current || {}, mutation.data, { merge: true });
+          if (!current && !superAdmin && (candidate.role !== "employee" || candidate.accountStatus !== "active" || candidate.isDeleted === true)) {
+            throw Object.assign(new Error("Only Super Admin can create or grant privileged accounts."), { code: "permission-denied" });
+          }
+          const protectedFields = [
+            "role",
+            "accountStatus",
+            "isDeleted",
+            "username",
+            "webAccessEnabled",
+            "isAdmin",
+            "isSuperAdmin",
+            "superAdmin",
+            "isRoot",
+            "rootAccess",
+            "permissions",
+            "customClaims",
+          ];
+          if (current && !superAdmin && protectedFields.some((field) => stableJson(current?.[field] ?? null) !== stableJson(candidate[field] ?? null))) {
+            throw Object.assign(new Error("Super Admin approval is required to change account access or identity."), { code: "permission-denied" });
+          }
+        }
+        let next = current;
+        let softDelete = false;
+        if (mutation.operation === "delete") {
+          if (!current || deleted) throw Object.assign(new Error("The record no longer exists."), { code: "not-found" });
+          next = current;
+          softDelete = true;
+        } else if (mutation.operation === "set") {
+          next = mutation.merge === true
+            ? applyFieldPatch(current || {}, mutation.data, { merge: true })
+            : applyFieldPatch({}, mutation.data, { merge: false });
+        } else {
+          next = applyFieldPatch(current, mutation.data, { merge: true });
+        }
+        const saved = await putDocument(connection, mutation.path, next, { expectedRevision: revision, isDeleted: softDelete });
+        results.push({ path: mutation.path, revision: saved.revision, deleted: softDelete });
+        audit.push({
+          auditId: `mutation_${sha256Hex(`${actorUid}:${mutation.path}:${saved.revision}:${Date.now()}`).slice(0, 40)}`,
+          actorUid,
+          action: softDelete ? "record_soft_delete" : `record_${mutation.operation}`,
+          targetPath: mutation.path,
+          before: current,
+          after: next,
+          reason: typeof mutation.reason === "string" ? mutation.reason.slice(0, 2000) : null,
+        });
+      }
+      for (const record of audit) {
+        await connection.execute(
+          "INSERT INTO fsm_audit_events(audit_id,actor_uid,action,target_path,before_json,after_json,reason,occurred_at) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP(3))",
+          [record.auditId, record.actorUid, record.action, record.targetPath, record.before == null ? null : jsonValue(record.before), record.after == null ? null : jsonValue(record.after), record.reason],
+        );
+      }
+      await connection.commit();
+      return { committed: true, results };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   async function importSnapshotDocument(documentPath, data, sourceHash, isDeleted = false) {
     const pathInfo = validateDocumentPath(documentPath);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new TypeError("Snapshot document data must be an object.");
@@ -503,7 +673,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     }
   }
 
-  return { initialize, profile, getDocument, putDocument, listDocuments, hasReader, listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord, appendSyncEvent, status, close: () => pool.end() };
+  return { initialize, profile, getDocument, putDocument, listDocuments, hasReader, listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord, commitDocuments, appendSyncEvent, status, close: () => pool.end() };
 }
 
 module.exports = { createMysqlStore, validateDocumentPath, validateFieldPath, ownerOf, readerUids, sha256Hex };

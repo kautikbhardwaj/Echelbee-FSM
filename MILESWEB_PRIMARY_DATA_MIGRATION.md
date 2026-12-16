@@ -7,7 +7,7 @@
 - **Android offline queue:** keeps attendance, leave, and location events locally only while the device has no connection; event IDs make retries idempotent.
 - **Google Drive:** private recovery copy of an already encrypted database snapshot. Drive is not used as a live database.
 
-This repository now contains the MySQL schema, a restricted authenticated API foundation, encrypted Firestore export and MySQL import tools, and encrypted Drive backup upload. **It is not a production cutover.** The production app and portal still use Firestore directly. Turning `mysql.enabled` on today would make only the new `primary*` API actions use MySQL; existing workflows and screens would still use Firestore. Keep the setting off until the migration and client work below are complete.
+This repository now contains the MySQL schema, a restricted authenticated API foundation, encrypted Firestore export and MySQL import tools, and encrypted Drive backup upload. The API has scoped record reads, list queries, transactional admin record changes with audit entries, and an idempotent event endpoint for selected attendance/location events. The admin API also guards account roles and access fields from non-root admins. **It is not a production cutover.** The production app and portal still use Firestore directly. Turning `mysql.enabled` on today would make only the new `primary*` API actions use MySQL; existing workflows and screens would still use Firestore. Keep the setting off until the migration and client work below are complete.
 
 ## Required hosting setup
 
@@ -75,7 +75,7 @@ Drive upload verifies the encrypted file hash and records the private Drive file
 ## Current readiness
 
 - Local implementation foundation: present.
-- MySQL credentials/schema applied in production: not confirmed.
+- MySQL database exists in MilesWeb, but its FSM tables/schema and connection credentials have not been verified from the current hosting session.
 - Firestore snapshot exported/imported: not run.
 - Google Drive backup authorization: not configured in this code's private runtime.
 - Flutter and portal fully migrated: not done.

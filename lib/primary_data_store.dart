@@ -9,7 +9,8 @@ class PrimaryDataStore {
   Future<Map<String, dynamic>> getDocument(String path) async {
     final result = await callFsmBackend('primaryGetDocument', {'path': path});
     final document = result['document'];
-    if (document is! Map) throw const FormatException('Invalid record response.');
+    if (document is! Map)
+      throw const FormatException('Invalid record response.');
     return Map<String, dynamic>.from(document);
   }
 
@@ -50,4 +51,25 @@ class PrimaryDataStore {
       'payload': payload,
     },
   });
+
+  Future<List<Map<String, dynamic>>> commitAdminChanges(
+    List<Map<String, dynamic>> mutations,
+  ) async {
+    if (mutations.isEmpty || mutations.length > 200) {
+      throw ArgumentError.value(
+        mutations.length,
+        'mutations',
+        'Use 1 to 200 changes.',
+      );
+    }
+    final result = await callFsmBackend('primaryCommitDocuments', {
+      'mutations': mutations,
+    });
+    final rows = result['results'];
+    if (rows is! List) throw const FormatException('Invalid update response.');
+    return rows
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList(growable: false);
+  }
 }

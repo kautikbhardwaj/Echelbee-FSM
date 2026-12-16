@@ -54,6 +54,7 @@ Future<Map<String, dynamic>> callFsmBackend(
     'retryWorkflowNotification',
     'primaryGetDocument',
     'primaryQuery',
+    'primaryCommitDocuments',
     'primarySyncEvent',
   };
   if (!actions.contains(action)) {

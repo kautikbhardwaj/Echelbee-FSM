@@ -118,6 +118,22 @@ function createMysqlPrimaryActions(store) {
     return { documents: rows };
   };
 
+  actions.primaryCommitDocuments = async ({ auth, data }) => {
+    const who = await actor(auth);
+    if (!who.admin) throw new ApiError("permission-denied", "Administrator access is required for this change.");
+    if (!Array.isArray(data?.mutations) || data.mutations.length < 1 || data.mutations.length > 200) {
+      throw new ApiError("invalid-argument", "Choose up to 200 record changes.");
+    }
+    try {
+      return await store.commitDocuments(who.uid, data.mutations);
+    } catch (error) {
+      if (["permission-denied", "invalid-argument", "not-found", "failed-precondition", "aborted"].includes(error.code)) {
+        throw new ApiError(error.code, error.message);
+      }
+      throw error;
+    }
+  };
+
   actions.primarySyncEvent = async ({ auth, data }) => {
     const who = await actor(auth);
     const event = data?.event;

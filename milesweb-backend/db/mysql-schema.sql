@@ -9,10 +9,10 @@ CREATE TABLE IF NOT EXISTS fsm_schema_migrations (
 CREATE TABLE IF NOT EXISTS fsm_documents (
   path_hash BINARY(32) NOT NULL PRIMARY KEY,
   document_path VARCHAR(1024) NOT NULL,
-  collection_path VARCHAR(512) NOT NULL,
-  collection_name VARCHAR(150) NOT NULL,
-  document_id VARCHAR(512) NOT NULL,
-  owner_uid VARCHAR(128) NULL,
+  collection_path VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  collection_name VARCHAR(150) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  document_id VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  owner_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
   document_json JSON NOT NULL,
   payload_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   revision BIGINT UNSIGNED NOT NULL DEFAULT 1,
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS fsm_documents (
 
 CREATE TABLE IF NOT EXISTS fsm_document_readers (
   path_hash BINARY(32) NOT NULL,
-  reader_uid VARCHAR(128) NOT NULL,
+  reader_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   PRIMARY KEY (path_hash, reader_uid),
   KEY ix_fsm_document_readers_user (reader_uid, path_hash),
   CONSTRAINT fk_fsm_document_reader_document FOREIGN KEY (path_hash)
@@ -37,13 +37,13 @@ CREATE TABLE IF NOT EXISTS fsm_document_readers (
 -- Durable idempotency ledger. A phone event is acknowledged only after this
 -- row and its materialized document have committed in the same transaction.
 CREATE TABLE IF NOT EXISTS fsm_sync_events (
-  event_id VARCHAR(180) NOT NULL PRIMARY KEY,
-  actor_uid VARCHAR(128) NOT NULL,
+  event_id VARCHAR(180) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  actor_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   event_type VARCHAR(64) NOT NULL,
   client_created_at DATETIME(3) NULL,
   received_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   payload_json JSON NOT NULL,
-  result_path VARCHAR(1024) NULL,
+  result_path VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
   KEY ix_fsm_sync_events_actor_time (actor_uid, received_at),
   KEY ix_fsm_sync_events_type_time (event_type, received_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -52,8 +52,8 @@ CREATE TABLE IF NOT EXISTS fsm_sync_events (
 -- event remains in fsm_documents for audit and forward-compatible fields.
 CREATE TABLE IF NOT EXISTS employee_location_events (
   path_hash BINARY(32) NOT NULL PRIMARY KEY,
-  employee_uid VARCHAR(128) NOT NULL,
-  event_id VARCHAR(180) NOT NULL,
+  employee_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  event_id VARCHAR(180) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   work_date DATE NULL,
   captured_at DATETIME(3) NULL,
   received_at DATETIME(3) NOT NULL,
@@ -70,10 +70,10 @@ CREATE TABLE IF NOT EXISTS employee_location_events (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS fsm_audit_events (
-  audit_id VARCHAR(180) NOT NULL PRIMARY KEY,
-  actor_uid VARCHAR(128) NOT NULL,
+  audit_id VARCHAR(180) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  actor_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   action VARCHAR(100) NOT NULL,
-  target_path VARCHAR(1024) NULL,
+  target_path VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
   before_json JSON NULL,
   after_json JSON NULL,
   reason VARCHAR(2000) NULL,
@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS fsm_audit_events (
 
 CREATE TABLE IF NOT EXISTS fsm_migration_conflicts (
   path_hash BINARY(32) NOT NULL PRIMARY KEY,
-  document_path VARCHAR(1024) NOT NULL,
+  document_path VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   source_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   existing_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
   detected_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -94,3 +94,28 @@ CREATE TABLE IF NOT EXISTS fsm_migration_conflicts (
 
 INSERT IGNORE INTO fsm_schema_migrations(version, checksum)
 VALUES (1, SHA2('echelbee-fsm-mysql-schema-v1', 256));
+
+-- Keep Firestore identifiers and collection paths case-sensitive. Version 2
+-- upgrades databases initialized by earlier builds without changing records.
+ALTER TABLE fsm_documents
+  MODIFY collection_path VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  MODIFY collection_name VARCHAR(150) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  MODIFY document_id VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  MODIFY owner_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;
+ALTER TABLE fsm_document_readers
+  MODIFY reader_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL;
+ALTER TABLE fsm_sync_events
+  MODIFY event_id VARCHAR(180) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  MODIFY actor_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  MODIFY result_path VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;
+ALTER TABLE employee_location_events
+  MODIFY employee_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  MODIFY event_id VARCHAR(180) CHARACTER SET ascii COLLATE ascii_bin NOT NULL;
+ALTER TABLE fsm_audit_events
+  MODIFY audit_id VARCHAR(180) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  MODIFY actor_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  MODIFY target_path VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;
+ALTER TABLE fsm_migration_conflicts
+  MODIFY document_path VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL;
+INSERT IGNORE INTO fsm_schema_migrations(version, checksum)
+VALUES (2, SHA2('echelbee-fsm-mysql-schema-v2-case-sensitive-identifiers', 256));
