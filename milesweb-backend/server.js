@@ -220,13 +220,29 @@ async function main() {
     schedule: worker.schedule,
     config,
   });
+  const mysqlActions = primaryStore ? createMysqlPrimaryActions(primaryStore) : {};
   const sessions = {
     ...createSessionService({ db, authApi }),
     ...attendance.actions,
     ...machines.actions,
     ...notifications.actions,
-    ...(primaryStore ? createMysqlPrimaryActions(primaryStore) : {}),
+    ...mysqlActions,
   };
+  if (mysqlActions.reviewLeaveRequest) {
+    const mysqlReview = mysqlActions.reviewLeaveRequest;
+    const firestoreReview = attendance.actions.reviewLeaveRequest;
+    sessions.reviewLeaveRequest = async (request) => {
+      const result = await mysqlReview(request);
+      try {
+        await firestoreReview(request);
+      } catch (error) {
+        // MySQL is authoritative. Keep the compatibility copy best-effort
+        // while older client screens are still being moved to MySQL reads.
+        console.error("Leave compatibility mirror failed", error.code || error.name);
+      }
+      return result;
+    };
+  }
   const server = createHttpServer({ authApi, sessions, worker, relational, primaryStore });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>

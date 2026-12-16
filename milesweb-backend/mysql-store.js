@@ -597,6 +597,87 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     }
   }
 
+  async function reviewLeaveRequest({ actorUid, requestId, status, reason = "", actorUsername = "" }) {
+    if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{8,180}$/.test(requestId)) {
+      throw Object.assign(new Error("Choose a valid leave request."), { code: "invalid-argument" });
+    }
+    if (!["approved", "rejected", "held", "cancelled"].includes(status)) {
+      throw Object.assign(new Error("Choose a valid leave status."), { code: "invalid-argument" });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const actorProfile = await profile(actorUid, connection);
+      if (!actorProfile || actorProfile.accountStatus !== "active" || actorProfile.isDeleted === true) {
+        throw Object.assign(new Error("This account is unavailable."), { code: "permission-denied" });
+      }
+      const isAdmin = isAdminRole(actorProfile.role);
+      const requestPath = `leaveRequests/${requestId}`;
+      const request = await getDocument(requestPath, connection);
+      if (!request) throw Object.assign(new Error("Leave request not found."), { code: "not-found" });
+      const current = request.data;
+      if (!isAdmin && (current.userId !== actorUid || status !== "cancelled" || !["pending", "approved"].includes(current.status))) {
+        throw Object.assign(new Error("You may only cancel your own pending or approved leave."), { code: "permission-denied" });
+      }
+      const first = current.startDate;
+      const last = current.endDate;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(first || "") || !/^\d{4}-\d{2}-\d{2}$/.test(last || "") || last < first) {
+        throw Object.assign(new Error("Correct the leave dates before review."), { code: "failed-precondition" });
+      }
+      const firstPeriod = first.slice(0, 7);
+      const lastPeriod = last.slice(0, 7);
+      let period = firstPeriod;
+      let monthCount = 0;
+      while (period <= lastPeriod) {
+        if (++monthCount > 120) throw Object.assign(new Error("Leave spans an invalid date range."), { code: "failed-precondition" });
+        const [year, month] = period.split("-").map(Number);
+        period = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7);
+      }
+      const [lockedRows] = await connection.execute(
+        `SELECT document_json FROM fsm_documents
+         WHERE collection_path='monthlyAttendance' AND is_deleted=0
+           AND JSON_UNQUOTE(JSON_EXTRACT(document_json,'$.userId'))=?
+           AND JSON_UNQUOTE(JSON_EXTRACT(document_json,'$.period')) BETWEEN ? AND ?
+         FOR UPDATE`,
+        [current.userId, firstPeriod, lastPeriod],
+      );
+      const locked = lockedRows.some((row) => {
+        const value = typeof row.document_json === "string" ? JSON.parse(row.document_json) : row.document_json;
+        return value?.locked === true;
+      });
+      if (locked) throw Object.assign(new Error("This leave affects locked attendance. Reopen the affected month before changing it; finalized payroll requires a later adjustment."), { code: "failed-precondition" });
+
+      const now = new Date().toISOString();
+      const reviewer = actorUsername || actorProfile.username || actorProfile.fullName || actorUid;
+      const note = String(reason || `Leave ${status} by ${reviewer}`).slice(0, 2000);
+      const next = {
+        ...current,
+        status,
+        reviewedByUid: actorUid,
+        reviewedByUsername: reviewer,
+        reviewedAt: now,
+        reviewerRemarks: note,
+        updatedAt: now,
+      };
+      const saved = await putDocument(connection, requestPath, next, {
+        expectedRevision: request.revision,
+        ownerUid: request.ownerUid || current.userId,
+      });
+      const auditId = `leave_${sha256Hex(`${actorUid}:${requestId}:${saved.revision}:${Date.now()}`).slice(0, 40)}`;
+      await connection.execute(
+        "INSERT INTO fsm_audit_events(audit_id,actor_uid,action,target_path,before_json,after_json,reason,occurred_at) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP(3))",
+        [auditId, actorUid, `leave_${status}`, requestPath, jsonValue({ status: current.status }), jsonValue({ status }), note],
+      );
+      await connection.commit();
+      return { saved: true, status, requestId };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   async function importSnapshotDocument(documentPath, data, sourceHash, isDeleted = false) {
     const pathInfo = validateDocumentPath(documentPath);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new TypeError("Snapshot document data must be an object.");
@@ -742,8 +823,27 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
         await putDocument(connection, documentPath, record, { ownerUid: actorUid });
       } else {
         if (employee && eventPayload.userId !== actorUid) throw Object.assign(new Error("You may only request your own leave."), { code: "permission-denied" });
+        const startDate = eventPayload.startDate;
+        const endDate = eventPayload.endDate;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate || "") || !/^\d{4}-\d{2}-\d{2}$/.test(endDate || "") || endDate < startDate) {
+          throw Object.assign(new Error("Choose a valid leave date range."), { code: "invalid-argument" });
+        }
+        if (!eventPayload.leaveType || String(eventPayload.leaveType).length > 100 || !["full", "first_half", "second_half"].includes(eventPayload.leavePortion || "full")) {
+          throw Object.assign(new Error("Choose a valid leave type and duration."), { code: "invalid-argument" });
+        }
+        if (String(eventPayload.reason || "").length > 2000) {
+          throw Object.assign(new Error("Leave reason is too long."), { code: "invalid-argument" });
+        }
         documentPath = `leaveRequests/${eventId}`;
-        const record = { ...eventPayload, status: "pending", createdAt: receivedAt, updatedAt: receivedAt };
+        const record = {
+          ...eventPayload,
+          userId: actorUid,
+          employeeName: actorProfile.fullName || actorProfile.username || "",
+          employeeId: actorProfile.employeeId || "",
+          status: "pending",
+          createdAt: receivedAt,
+          updatedAt: receivedAt,
+        };
         await putDocument(connection, documentPath, record, { ownerUid: actorUid });
       }
       await connection.execute("UPDATE fsm_sync_events SET result_path=? WHERE event_id=?", [documentPath, eventId]);
@@ -767,7 +867,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     }
   }
 
-  return { initialize, profile, getDocument, putDocument, mirrorFirestoreDocument, listDocuments, hasReader, listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord, commitDocuments, appendSyncEvent, status, close: () => pool.end() };
+  return { initialize, profile, getDocument, putDocument, mirrorFirestoreDocument, listDocuments, hasReader, listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord, commitDocuments, reviewLeaveRequest, appendSyncEvent, status, close: () => pool.end() };
 }
 
 module.exports = { createMysqlStore, validateDocumentPath, validateFieldPath, ownerOf, readerUids, sha256Hex };

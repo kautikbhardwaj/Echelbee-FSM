@@ -157,6 +157,27 @@ function createMysqlPrimaryActions(store) {
     }
   };
 
+  actions.reviewLeaveRequest = async ({ auth, data }) => {
+    const who = await actor(auth);
+    if (typeof data?.id !== "string" || typeof data?.status !== "string") {
+      throw new ApiError("invalid-argument", "Choose a leave request and status.");
+    }
+    try {
+      return await store.reviewLeaveRequest({
+        actorUid: who.uid,
+        actorUsername: who.profile.username || who.profile.fullName || who.uid,
+        requestId: data.id,
+        status: data.status,
+        reason: typeof data.reason === "string" ? data.reason : "",
+      });
+    } catch (error) {
+      if (["permission-denied", "invalid-argument", "not-found", "failed-precondition", "already-exists", "aborted"].includes(error.code)) {
+        throw new ApiError(error.code, error.message);
+      }
+      throw error;
+    }
+  };
+
   return actions;
 }
 

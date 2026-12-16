@@ -2,16 +2,16 @@
 
 ## Target arrangement
 
-- **MilesWeb MySQL/MariaDB:** primary store for FSM business records.
-- **Firebase Authentication:** sign-in identity and token verification during the first migration stage. Firestore remains the current live record store until every app and portal screen has been moved and verified.
-- **Android offline queue:** keeps attendance, leave, and location events locally only while the device has no connection; event IDs make retries idempotent.
+- **MilesWeb MySQL/MariaDB:** primary store for each business workflow as it is individually cut over. The whole application is not yet switched.
+- **Firebase Authentication:** sign-in identity and token verification during this migration. Firestore remains a compatibility store for workflows and screens not yet moved.
+- **Android offline queue:** location events use the durable queue; attendance and leave still have Firestore compatibility/fallback behavior and are not yet fully offline-migrated.
 - **Google Drive:** private recovery copy of an already encrypted database snapshot. Drive is not used as a live database.
 
 This repository contains the MySQL schema, a restricted authenticated API foundation, encrypted Firestore export and MySQL import tools, and encrypted Drive backup upload. Exported values retain explicit Firestore type markers for timestamps, geographic points, references, and byte arrays so clients can decode them without guessing from field names. The API has scoped record reads, list queries, transactional admin record changes with audit entries, and an idempotent event endpoint for selected attendance/location events. The admin API also guards account roles and access fields from non-root admins.
 
 The MilesWeb MySQL database and restricted database user have been configured, the schema has been applied, and the production mirror has been verified healthy. The mirror copies Firestore data into MySQL; by itself, that does **not** make MySQL the live source of truth. The production Firestore-to-MySQL mirror inventory covers the top-level collections used by the Flutter clients plus machine history subcollections. This collection inventory must be kept aligned as new features are added.
 
-The first live write path is active: Android location captures and encrypted offline-queue replays post authenticated, idempotent events to MilesWeb. MySQL stores each capture in `locations/{eventId}` and advances `currentLocations/{uid}` only when the capture is newer. The Android admin location card reads its current-location record from MySQL. A best-effort Firestore compatibility mirror remains active for existing fetch-request controls and screens that have not yet been migrated. The backend update was deployed on 2026-12-16; the health endpoint confirmed MySQL ready, all 76 mirror streams ready, zero queued writes, and no mirror errors after restart. This is a staged transition, not a completed system-wide cutover.
+Three live paths have now been cut over in stages. Android location captures post authenticated, idempotent events to MilesWeb; MySQL stores each capture in `locations/{eventId}` and advances `currentLocations/{uid}` only when the capture is newer. The Android admin location card reads its current-location record from MySQL. Attendance punch status and punch writes now use MilesWeb/MySQL first, with a best-effort Firestore compatibility mirror and legacy fallback retained. Leave requests and admin review/cancel actions now use MilesWeb/MySQL first; employee leave lists and the admin leave/calendar views read from MySQL, while Firestore compatibility writes remain for older screens and outage fallback. Leave-related settings and some other HR views still read Firestore. The backend update was deployed on 2026-12-16; the health endpoint confirmed MySQL ready, all 76 mirror streams ready, zero queued mirror writes, and no mirror errors after restart. This is a staged transition, not a completed system-wide cutover.
 
 ## Required hosting setup
 
@@ -51,9 +51,9 @@ Use a private directory outside `public_html` for the service-account file, encr
 ## App and portal work still required before switching
 
 - Replace the remaining direct Firestore reads, queries, streams, and writes in both Flutter clients with API-backed repositories. The current app has many direct Firestore touchpoints; the added `PrimaryDataStore` and the location-card migration are starting points, not a completed screen migration.
-- Implement the full MilesWeb API operations for employees, sessions, admin edits, attendance correction/regularization, leave approvals, payroll, work orders, machine history, attachments, sales, trash/restore, and settings. The current API only provides scoped document reads, list queries, and a small idempotent sync-event set.
+- Implement the full MilesWeb API operations for employees, sessions, admin edits, attendance correction/regularization, payroll, work orders, machine history, attachments, sales, trash/restore, and settings. Attendance punches and leave request/review are now additional MySQL-first paths, but adjacent settings, corrections, payroll, and many admin screens remain on Firestore.
 - Move portal pages to the same API and remove direct Firestore access for business records. Keep role and record access checks on the server; never connect a mobile app directly to MySQL.
-- Make every offline event queue persist until the API confirms its idempotent event. The location queue now follows this rule; attendance and leave still require the same migration. Preserve captured timestamps and server receive timestamps separately.
+- Make every offline event queue persist until the API confirms its idempotent event. The location queue follows this rule; attendance and leave still need a unified MySQL-backed offline outbox and verified replay. Preserve captured timestamps and server receive timestamps separately.
 - Migrate or replace Firebase Storage attachments before disabling Storage. Keep Firebase Auth for the first stage unless a separate identity migration is explicitly planned.
 - Validate all active employee/admin roles, current sessions, employee device claims, assignment readers, retention/trash, and date/time handling against an imported staging copy.
 - Prepare rollback: freeze writes, take encrypted snapshots, compare document counts and hashes, switch all clients together, and keep Firestore read-only until the agreed verification period ends.
@@ -83,5 +83,5 @@ Drive upload verifies the encrypted file hash and records the private Drive file
 - Firestore-to-MySQL mirror: running and health-checked; the mirror uses the expanded application collection inventory. Confirm `relational.mysqlMirror.caughtUp` and zero queued writes after deployment before using it as the migration baseline.
 - Encrypted point-in-time Firestore snapshot/export: not run. The live mirror is not a substitute for the encrypted, immutable cutover snapshot.
 - Google Drive backup authorization: not configured in this code's private runtime.
-- Flutter and portal fully migrated: not done; most screens and all remaining web business workflows still use Firestore. Location capture writes are now acknowledged by MySQL, with temporary Firestore compatibility writes still active.
-- Production deployment: the mirror expansion and first MySQL location read/write path are deployed. Full business-data cutover is not done.
+- Flutter and portal fully migrated: not done; many screens and web business workflows still use Firestore. Location, attendance, and leave request/review paths are deployed MySQL-first paths with temporary Firestore compatibility behavior.
+- Production deployment: the mirror expansion and MySQL-first location, attendance, and leave paths are deployed. Full business-data cutover is not done; do not disable Firestore yet.

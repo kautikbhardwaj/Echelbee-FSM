@@ -5577,9 +5577,11 @@ class _LeaveTabState extends State<LeaveTab> {
           return;
         }
       }
+      final requestId =
+          '${widget.user.uid}_leave_${DateTime.now().microsecondsSinceEpoch}_${math.Random.secure().nextInt(1 << 32).toRadixString(16)}';
       final request = FirebaseFirestore.instance
           .collection('leaveRequests')
-          .doc();
+          .doc(requestId);
       final requestValues = <String, dynamic>{
         'userId': widget.user.uid,
         'employeeName': widget.profile['fullName'] ?? '',
@@ -5593,16 +5595,27 @@ class _LeaveTabState extends State<LeaveTab> {
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       };
-      final pendingWrite = request.set(requestValues);
-      unawaited(
-        pendingWrite.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
-      );
       var queuedOffline = false;
+      var savedInPrimary = false;
+      final capturedAt = DateTime.now().toUtc();
+      final primaryValues = <String, dynamic>{
+        ...requestValues,
+        'createdAt': Timestamp.fromDate(capturedAt),
+        'updatedAt': Timestamp.fromDate(capturedAt),
+      };
       try {
-        await pendingWrite.timeout(const Duration(seconds: 8));
-      } on TimeoutException {
-        queuedOffline = await _leaveRequestIsQueued(request, requestValues);
-        if (!queuedOffline) rethrow;
+        final response = await const PrimaryDataStore().submitEvent(
+          eventId: requestId,
+          type: 'leave_request',
+          occurredAt: capturedAt,
+          payload: primaryValues,
+        );
+        savedInPrimary = response['accepted'] == true;
+        if (!savedInPrimary) {
+          throw StateError(
+            'The primary database did not confirm this request.',
+          );
+        }
       } on FirebaseException catch (error) {
         if (!{
           'unavailable',
@@ -5611,8 +5624,39 @@ class _LeaveTabState extends State<LeaveTab> {
         }.contains(error.code)) {
           rethrow;
         }
-        queuedOffline = await _leaveRequestIsQueued(request, requestValues);
-        if (!queuedOffline) rethrow;
+      }
+      if (savedInPrimary) {
+        try {
+          await request.set(requestValues).timeout(const Duration(seconds: 4));
+        } catch (error) {
+          // MySQL has confirmed the request. The Firestore copy is retained
+          // temporarily for older screens and is best-effort during cutover.
+          debugPrint('Leave compatibility mirror failed: $error');
+        }
+      } else {
+        final pendingWrite = request.set(requestValues);
+        unawaited(
+          pendingWrite.then<void>(
+            (_) {},
+            onError: (Object _, StackTrace __) {},
+          ),
+        );
+        try {
+          await pendingWrite.timeout(const Duration(seconds: 8));
+        } on TimeoutException {
+          queuedOffline = await _leaveRequestIsQueued(request, requestValues);
+          if (!queuedOffline) rethrow;
+        } on FirebaseException catch (error) {
+          if (!{
+            'unavailable',
+            'deadline-exceeded',
+            'network-request-failed',
+          }.contains(error.code)) {
+            rethrow;
+          }
+          queuedOffline = await _leaveRequestIsQueued(request, requestValues);
+          if (!queuedOffline) rethrow;
+        }
       }
       _reason.clear();
       if (mounted) {
@@ -5670,10 +5714,15 @@ class _LeaveTabState extends State<LeaveTab> {
 
   @override
   Widget build(BuildContext context) {
-    final requests = FirebaseFirestore.instance
-        .collection('leaveRequests')
-        .where('userId', isEqualTo: widget.user.uid)
-        .snapshots();
+    final requests = const PrimaryDataStore().watchQuery(
+      collectionPath: 'leaveRequests',
+      filters: [
+        {'field': 'userId', 'operator': '==', 'value': widget.user.uid},
+      ],
+      orderBy: 'createdAt',
+      descending: true,
+      limit: 250,
+    );
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
       children: [
@@ -5877,7 +5926,7 @@ class _LeaveTabState extends State<LeaveTab> {
           subtitle: 'Only you and authorized administrators can view these',
         ),
         const SizedBox(height: 8),
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        StreamBuilder<List<Map<String, dynamic>>>(
           stream: requests,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
@@ -5894,11 +5943,11 @@ class _LeaveTabState extends State<LeaveTab> {
                 child: Center(child: CircularProgressIndicator()),
               );
             }
-            final docs = [...snapshot.data!.docs];
+            final docs = [...snapshot.data!];
             docs.sort(
               (a, b) =>
-                  _timestamp(b.data()['createdAt'])
-                      .compareTo(_timestamp(a.data()['createdAt'])),
+                  _timestamp(b['data']?['createdAt'])
+                      .compareTo(_timestamp(a['data']?['createdAt'])),
             );
             if (docs.isEmpty) {
               return const _EmptyState(
@@ -5911,7 +5960,10 @@ class _LeaveTabState extends State<LeaveTab> {
               children: docs
                   .map(
                     (doc) => _LeaveRequestCard(
-                      document: doc,
+                      requestId: doc['id'] as String? ?? '',
+                      data: Map<String, dynamic>.from(
+                        (doc['data'] as Map?) ?? const {},
+                      ),
                       employeeUid: widget.user.uid,
                     ),
                   )
@@ -5925,13 +5977,17 @@ class _LeaveTabState extends State<LeaveTab> {
 }
 
 class _LeaveRequestCard extends StatelessWidget {
-  const _LeaveRequestCard({required this.document, required this.employeeUid});
-  final DocumentSnapshot<Map<String, dynamic>> document;
+  const _LeaveRequestCard({
+    required this.requestId,
+    required this.data,
+    required this.employeeUid,
+  });
+  final String requestId;
+  final Map<String, dynamic> data;
   final String employeeUid;
 
   @override
   Widget build(BuildContext context) {
-    final data = document.data() ?? const <String, dynamic>{};
     final status = (data['status'] as String? ?? 'pending').toLowerCase();
     final color = status == 'approved'
         ? Theme.of(context).colorScheme.primary
@@ -5997,7 +6053,7 @@ class _LeaveRequestCard extends StatelessWidget {
                   if (confirmed != true) return;
                   try {
                     await callFsmBackend('reviewLeaveRequest', {
-                      'id': document.id,
+                      'id': requestId,
                       'status': 'cancelled',
                       'reason': 'Employee cancelled leave',
                     });
@@ -7153,9 +7209,17 @@ String _eventTime(dynamic value) {
   return '$hour:$minute ${date.hour >= 12 ? 'PM' : 'AM'}';
 }
 
-DateTime _timestamp(dynamic value) => value is Timestamp
-    ? value.toDate()
-    : DateTime.fromMillisecondsSinceEpoch(0);
+DateTime _timestamp(dynamic value) {
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  if (value is String) return DateTime.tryParse(value) ?? DateTime(1970);
+  if (value is Map && value['seconds'] is num) {
+    return DateTime.fromMillisecondsSinceEpoch(
+      ((value['seconds'] as num) * 1000).round(),
+    );
+  }
+  return DateTime.fromMillisecondsSinceEpoch(0);
+}
 
 String _firstName(String? name) {
   final value = (name ?? 'there').trim();

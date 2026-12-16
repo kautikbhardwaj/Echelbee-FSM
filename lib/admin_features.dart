@@ -1568,13 +1568,23 @@ class _AttendanceAdminCard extends StatelessWidget {
   }
 }
 
+DateTime _leaveCreatedAt(dynamic value) {
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  if (value is String) return DateTime.tryParse(value) ?? DateTime(1970);
+  if (value is Map && value['value'] is String) {
+    return DateTime.tryParse(value['value'] as String) ?? DateTime(1970);
+  }
+  return DateTime(1970);
+}
+
 class LeaveApprovalsPage extends StatelessWidget {
   const LeaveApprovalsPage({super.key, required this.administratorUid});
   final String administratorUid;
 
   Future<void> _decide(
     BuildContext context,
-    DocumentSnapshot<Map<String, dynamic>> doc,
+    String requestId,
     String decision,
   ) async {
     final remarks = TextEditingController();
@@ -1610,7 +1620,7 @@ class LeaveApprovalsPage extends StatelessWidget {
     if (confirmed != true) return;
     try {
       await callFsmBackend('reviewLeaveRequest', {
-        'id': doc.id,
+        'id': requestId,
         'status': decision,
         'reason': remarks.text.trim(),
       });
@@ -1663,10 +1673,11 @@ class LeaveApprovalsPage extends StatelessWidget {
         ),
       ),
       Expanded(
-        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance
-              .collection('leaveRequests')
-              .snapshots(),
+        child: StreamBuilder<List<Map<String, dynamic>>>(
+          stream: const PrimaryDataStore().watchQuery(
+            collectionPath: 'leaveRequests',
+            limit: 500,
+          ),
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return const Center(
@@ -1676,18 +1687,12 @@ class LeaveApprovalsPage extends StatelessWidget {
             if (!snapshot.hasData) {
               return const Center(child: CircularProgressIndicator());
             }
-            final documents = [...snapshot.data!.docs]
-              ..sort((a, b) {
-                final aCreated = a.data()['createdAt'];
-                final bCreated = b.data()['createdAt'];
-                final aTime = aCreated is Timestamp
-                    ? aCreated
-                    : Timestamp(0, 0);
-                final bTime = bCreated is Timestamp
-                    ? bCreated
-                    : Timestamp(0, 0);
-                return bTime.compareTo(aTime);
-              });
+            final documents = [...snapshot.data!]
+              ..sort(
+                (a, b) =>
+                    _leaveCreatedAt(b['data']?['createdAt'])
+                        .compareTo(_leaveCreatedAt(a['data']?['createdAt'])),
+              );
             if (documents.isEmpty) {
               return const _AdminNotice(
                 text: 'There are no leave requests awaiting review.',
@@ -1696,7 +1701,10 @@ class LeaveApprovalsPage extends StatelessWidget {
             return ListView(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 22),
               children: documents.map((doc) {
-                final data = doc.data();
+                final requestId = doc['id'] as String? ?? '';
+                final data = Map<String, dynamic>.from(
+                  (doc['data'] as Map?) ?? const {},
+                );
                 final status = data['status'] as String? ?? 'pending';
                 return Card(
                   child: Padding(
@@ -1740,7 +1748,7 @@ class LeaveApprovalsPage extends StatelessWidget {
                             if (status == 'pending' || status == 'held')
                               FilledButton(
                                 onPressed: () =>
-                                    _decide(context, doc, 'approved'),
+                                    _decide(context, requestId, 'approved'),
                                 child: Text(
                                   status == 'held'
                                       ? 'Release and approve'
@@ -1750,12 +1758,13 @@ class LeaveApprovalsPage extends StatelessWidget {
                             if (status == 'pending')
                               OutlinedButton(
                                 onPressed: () =>
-                                    _decide(context, doc, 'rejected'),
+                                    _decide(context, requestId, 'rejected'),
                                 child: const Text('Reject'),
                               ),
                             if (status == 'pending' || status == 'approved')
                               OutlinedButton(
-                                onPressed: () => _decide(context, doc, 'held'),
+                                onPressed: () =>
+                                    _decide(context, requestId, 'held'),
                                 child: const Text('Hold'),
                               ),
                             if (status == 'pending' ||
@@ -1763,7 +1772,7 @@ class LeaveApprovalsPage extends StatelessWidget {
                                 status == 'held')
                               TextButton(
                                 onPressed: () =>
-                                    _decide(context, doc, 'cancelled'),
+                                    _decide(context, requestId, 'cancelled'),
                                 child: const Text('Cancel leave'),
                               ),
                           ],
@@ -2953,11 +2962,14 @@ class _EmployeeHolidayCalendarPageState
         if (!holidaySnapshot.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance
-              .collection('leaveRequests')
-              .where('userId', isEqualTo: widget.userId)
-              .snapshots(),
+        return StreamBuilder<List<Map<String, dynamic>>>(
+          stream: const PrimaryDataStore().watchQuery(
+            collectionPath: 'leaveRequests',
+            filters: [
+              {'field': 'userId', 'operator': '==', 'value': widget.userId},
+            ],
+            limit: 250,
+          ),
           builder: (context, leaveSnapshot) {
             if (leaveSnapshot.hasError) {
               return const Center(
@@ -2970,8 +2982,12 @@ class _EmployeeHolidayCalendarPageState
             final holidays = holidaySnapshot.data!.docs
                 .map((doc) => doc.data())
                 .toList();
-            final approvedLeave = leaveSnapshot.data!.docs
-                .map((doc) => doc.data())
+            final approvedLeave = leaveSnapshot.data!
+                .map(
+                  (doc) => Map<String, dynamic>.from(
+                    (doc['data'] as Map?) ?? const {},
+                  ),
+                )
                 .where((data) => data['status'] == 'approved')
                 .toList();
             final selectedKey = _dateKey(_selected);
@@ -6518,7 +6534,10 @@ class _MySqlEmployeeLocationCardState
   void initState() {
     super.initState();
     _refresh();
-    _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) => _refresh());
+    _refreshTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _refresh(),
+    );
   }
 
   @override
@@ -6532,7 +6551,11 @@ class _MySqlEmployeeLocationCardState
 
   Future<void> _refresh() async {
     if (!widget.trackingWindow) {
-      if (mounted) setState(() { _location = null; _error = null; });
+      if (mounted)
+        setState(() {
+          _location = null;
+          _error = null;
+        });
       return;
     }
     try {
@@ -6553,7 +6576,10 @@ class _MySqlEmployeeLocationCardState
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() { _location = null; _error = 'Location data unavailable'; });
+      setState(() {
+        _location = null;
+        _error = 'Location data unavailable';
+      });
     }
   }
 
@@ -6816,56 +6842,65 @@ class _LocationFetchFailureLine extends StatelessWidget {
               ?.toInt() ??
           3;
       return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: FirebaseFirestore.instance.collection('locationFailureStates').doc('${employeeUid}_location_not_updated').snapshots(),
+        stream: FirebaseFirestore.instance
+            .collection('locationFailureStates')
+            .doc('${employeeUid}_location_not_updated')
+            .snapshots(),
         builder: (context, failureSnapshot) {
           final failureState = failureSnapshot.data?.data();
           return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: FirebaseFirestore.instance
-            .collection('locationRequests')
-            .doc(employeeUid)
-            .snapshots(),
-        builder: (context, snapshot) {
-          final data = snapshot.data?.data();
-          final failures =
-              ((failureState?['count'] ?? data?['consecutiveFailureCount']) as num?)?.toInt() ?? 0;
-          final status = data?['status'];
-          final lastSuccess = failureState?['lastSuccessAt'] ?? data?['lastSuccessAt'];
-          if (failures == 0 && lastSuccess != null && status != 'pending') {
-            return Text('Location received ${_historyDateTime(lastSuccess)} · consecutive failures 0/$threshold');
-          }
-          if (failures >= threshold) {
-            return Text(
-              'Location fetch failed $failures times · Review Location Inactivity for the incident',
-            );
-          }
-          if (status == 'unavailable' || status == 'timed_out') {
-            final reason = (data?['failureReason'] ?? 'reason unavailable')
-                .toString()
-                .replaceAll('_', ' ');
-            return Text(
-              'Last fetch unavailable ($reason) · ${_historyDateTime(data?['respondedAt'])} · failures $failures/$threshold',
-            );
-          }
-          if (status == 'outside_window') {
-            return Text(
-              'Fetch ended because the monitoring window closed · ${_historyDateTime(data?['respondedAt'])} · this was not counted as a failed location attempt',
-            );
-          }
-          if (status == 'pending') {
-            return Text(
-              'Request created ${_historyDateTime(data?['requestedAt'])} · awaiting device response',
-            );
-          }
-          if (status == 'fulfilled') {
-            return Text(
-              'Fresh location saved ${_historyDateTime(data?['respondedAt'])} · failures reset',
-            );
-          }
-          return Text(
-            'Consecutive location fetch failures · $failures/$threshold',
+            stream: FirebaseFirestore.instance
+                .collection('locationRequests')
+                .doc(employeeUid)
+                .snapshots(),
+            builder: (context, snapshot) {
+              final data = snapshot.data?.data();
+              final failures =
+                  ((failureState?['count'] ?? data?['consecutiveFailureCount'])
+                          as num?)
+                      ?.toInt() ??
+                  0;
+              final status = data?['status'];
+              final lastSuccess =
+                  failureState?['lastSuccessAt'] ?? data?['lastSuccessAt'];
+              if (failures == 0 && lastSuccess != null && status != 'pending') {
+                return Text(
+                  'Location received ${_historyDateTime(lastSuccess)} · consecutive failures 0/$threshold',
+                );
+              }
+              if (failures >= threshold) {
+                return Text(
+                  'Location fetch failed $failures times · Review Location Inactivity for the incident',
+                );
+              }
+              if (status == 'unavailable' || status == 'timed_out') {
+                final reason = (data?['failureReason'] ?? 'reason unavailable')
+                    .toString()
+                    .replaceAll('_', ' ');
+                return Text(
+                  'Last fetch unavailable ($reason) · ${_historyDateTime(data?['respondedAt'])} · failures $failures/$threshold',
+                );
+              }
+              if (status == 'outside_window') {
+                return Text(
+                  'Fetch ended because the monitoring window closed · ${_historyDateTime(data?['respondedAt'])} · this was not counted as a failed location attempt',
+                );
+              }
+              if (status == 'pending') {
+                return Text(
+                  'Request created ${_historyDateTime(data?['requestedAt'])} · awaiting device response',
+                );
+              }
+              if (status == 'fulfilled') {
+                return Text(
+                  'Fresh location saved ${_historyDateTime(data?['respondedAt'])} · failures reset',
+                );
+              }
+              return Text(
+                'Consecutive location fetch failures · $failures/$threshold',
+              );
+            },
           );
-        },
-      );
         },
       );
     },

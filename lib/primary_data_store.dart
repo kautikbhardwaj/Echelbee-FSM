@@ -116,6 +116,30 @@ class PrimaryDataStore {
         .toList(growable: false);
   }
 
+  Stream<List<Map<String, dynamic>>> watchQuery({
+    required String collectionPath,
+    List<Map<String, dynamic>> filters = const [],
+    String? orderBy,
+    bool descending = false,
+    int limit = 100,
+    Duration refreshInterval = const Duration(seconds: 15),
+  }) async* {
+    while (true) {
+      try {
+        yield await query(
+          collectionPath: collectionPath,
+          filters: filters,
+          orderBy: orderBy,
+          descending: descending,
+          limit: limit,
+        );
+      } catch (error, stackTrace) {
+        yield* Stream<List<Map<String, dynamic>>>.error(error, stackTrace);
+      }
+      await Future<void>.delayed(refreshInterval);
+    }
+  }
+
   Future<Map<String, dynamic>> submitEvent({
     required String eventId,
     required String type,
