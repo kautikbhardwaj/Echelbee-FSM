@@ -88,6 +88,7 @@ function mysqlDate(value) {
 }
 
 function locationColumns(data) {
+  if (data?.latitude === null || data?.longitude === null || data?.latitude === undefined || data?.longitude === undefined) return null;
   const latitude = Number(data?.latitude);
   const longitude = Number(data?.longitude);
   if (
@@ -154,14 +155,14 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
   async function getDocument(documentPath, connection = pool) {
     const pathInfo = validateDocumentPath(documentPath);
     const [rows] = await connection.execute(
-      "SELECT document_path, document_json, revision, updated_at, is_deleted FROM fsm_documents WHERE path_hash=? LIMIT 1",
+      "SELECT document_path, document_json, revision, updated_at, is_deleted, owner_uid FROM fsm_documents WHERE path_hash=? LIMIT 1",
       [pathInfo.pathHash],
     );
     if (!rows.length || rows[0].is_deleted) return null;
     const data = typeof rows[0].document_json === "string"
       ? JSON.parse(rows[0].document_json)
       : rows[0].document_json;
-    return { id: pathInfo.documentId, path: documentPath, data, revision: Number(rows[0].revision), updatedAt: rows[0].updated_at };
+    return { id: pathInfo.documentId, path: documentPath, data, ownerUid: rows[0].owner_uid, revision: Number(rows[0].revision), updatedAt: rows[0].updated_at };
   }
 
   async function putDocument(connection, documentPath, data, { expectedRevision = null, ownerUid = null } = {}) {
@@ -253,6 +254,48 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     }));
   }
 
+  async function hasReader(documentPath, uid) {
+    const pathInfo = validateDocumentPath(documentPath);
+    const [rows] = await pool.execute(
+      "SELECT 1 FROM fsm_document_readers WHERE path_hash=? AND reader_uid=? LIMIT 1",
+      [pathInfo.pathHash, uid],
+    );
+    return rows.length > 0;
+  }
+
+  async function importSnapshotDocument(documentPath, data, sourceHash) {
+    const pathInfo = validateDocumentPath(documentPath);
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new TypeError("Snapshot document data must be an object.");
+    const payload = jsonValue(data);
+    const digest = sha256Hex(payload);
+    if (sourceHash && sourceHash !== digest) throw new Error(`Snapshot hash does not match ${documentPath}.`);
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.execute(
+        "SELECT payload_sha256 FROM fsm_documents WHERE path_hash=? FOR UPDATE",
+        [pathInfo.pathHash],
+      );
+      if (rows.length && rows[0].payload_sha256 !== digest) {
+        await connection.execute(
+          `INSERT INTO fsm_migration_conflicts(path_hash,document_path,source_sha256,existing_sha256)
+           VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE source_sha256=VALUES(source_sha256),existing_sha256=VALUES(existing_sha256),detected_at=CURRENT_TIMESTAMP(3),resolved_at=NULL`,
+          [pathInfo.pathHash, documentPath, digest, rows[0].payload_sha256],
+        );
+        await connection.commit();
+        return { imported: false, conflict: true };
+      }
+      await putDocument(connection, documentPath, data, { ownerUid: ownerOf(documentPath, data) });
+      await connection.commit();
+      return { imported: !rows.length, conflict: false };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   async function appendSyncEvent({ eventId, actorUid, eventType, occurredAt, payload }) {
     if (!/^[A-Za-z0-9_-]{8,180}$/.test(eventId || "")) throw new TypeError("Invalid event identifier.");
     const connection = await pool.getConnection();
@@ -326,7 +369,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     }
   }
 
-  return { initialize, profile, getDocument, putDocument, listDocuments, appendSyncEvent, status, close: () => pool.end() };
+  return { initialize, profile, getDocument, putDocument, listDocuments, hasReader, importSnapshotDocument, appendSyncEvent, status, close: () => pool.end() };
 }
 
 module.exports = { createMysqlStore, validateDocumentPath, validateFieldPath, ownerOf, readerUids, sha256Hex };
