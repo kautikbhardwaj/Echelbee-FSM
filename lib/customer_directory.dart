@@ -13,6 +13,7 @@ import 'customer_pdf_reader.dart' as customer_pdf_reader;
 import 'trash_center.dart';
 import 'machine_import.dart';
 import 'fsm_backend.dart';
+import 'primary_data_store.dart';
 
 /// Creates or updates the canonical customer record and returns its document ID.
 /// Imported records and work orders use the same stable customer key.
@@ -179,6 +180,190 @@ class _AdminCustomerDirectoryPageState
   String? _parseMessage;
   bool _working = false;
   int _imported = 0;
+  final _primary = const PrimaryDataStore();
+
+  Future<List<Map<String, dynamic>>> _allPrimaryCustomers() async {
+    const pageSize = 500;
+    final records = <Map<String, dynamic>>[];
+    var offset = 0;
+    while (true) {
+      final page = await _primary.query(
+        collectionPath: 'customers',
+        limit: pageSize,
+        offset: offset,
+      );
+      records.addAll(page);
+      if (page.length < pageSize) return records;
+      offset += page.length;
+    }
+  }
+
+  Stream<List<Map<String, dynamic>>> _watchPrimaryCustomers() async* {
+    while (true) {
+      try {
+        yield await _allPrimaryCustomers();
+      } catch (error, stackTrace) {
+        yield* Stream<List<Map<String, dynamic>>>.error(error, stackTrace);
+      }
+      await Future<void>.delayed(const Duration(seconds: 15));
+    }
+  }
+
+  Future<String> _upsertPrimaryCustomer({
+    required Map<String, dynamic> customer,
+    String? existingCustomerId,
+    bool preserveEmptyFields = true,
+  }) async {
+    final name = '${customer['name'] ?? customer['customerName'] ?? ''}'.trim();
+    if (name.isEmpty) throw StateError('Customer name is required.');
+    final customerCode = '${customer['customerCode'] ?? ''}'.trim();
+    final phone = '${customer['phone'] ?? customer['customerPhone'] ?? ''}'
+        .trim();
+    final address = '${customer['siteAddress'] ?? customer['address'] ?? ''}'
+        .trim();
+    final key = _customerKey(
+      customerCode: customerCode,
+      name: name,
+      phone: phone,
+      address: address,
+    );
+    Map<String, dynamic>? existing;
+    String? existingId = existingCustomerId;
+    if (existingCustomerId != null) {
+      try {
+        final record = await _primary.getDocument(
+          'customers/$existingCustomerId',
+        );
+        existing = Map<String, dynamic>.from(
+          (record['data'] as Map?) ?? const {},
+        );
+      } on FirebaseException catch (error) {
+        if (error.code != 'not-found') rethrow;
+      }
+    }
+    if (existing == null) {
+      final keyed = await _primary.query(
+        collectionPath: 'customers',
+        filters: [
+          {'field': 'customerKey', 'operator': '==', 'value': key},
+        ],
+        limit: 1,
+      );
+      if (keyed.isNotEmpty) {
+        existing = Map<String, dynamic>.from(
+          (keyed.first['data'] as Map?) ?? const {},
+        );
+        existingId = '${keyed.first['id']}';
+      }
+    }
+    final siteKey = address.isEmpty
+        ? ''
+        : '${_normalizeCustomerValue(name)}|${_normalizeCustomerValue(address)}';
+    if (existing == null && siteKey.isNotEmpty) {
+      final sameSite = await _primary.query(
+        collectionPath: 'customers',
+        filters: [
+          {'field': 'organizationSiteKey', 'operator': '==', 'value': siteKey},
+        ],
+        limit: 1,
+      );
+      if (sameSite.isNotEmpty) {
+        existing = Map<String, dynamic>.from(
+          (sameSite.first['data'] as Map?) ?? const {},
+        );
+        existingId = '${sameSite.first['id']}';
+      }
+    }
+    if (existing == null) {
+      final sameName = await _primary.query(
+        collectionPath: 'customers',
+        filters: [
+          {'field': 'name', 'operator': '==', 'value': name},
+        ],
+        limit: 50,
+      );
+      final activeSameName = sameName
+          .where((row) => ((row['data'] as Map?)?['isDeleted']) != true)
+          .toList();
+      for (final rowRecord in activeSameName) {
+        final row = Map<String, dynamic>.from(
+          (rowRecord['data'] as Map?) ?? const {},
+        );
+        final samePhone =
+            phone.isNotEmpty &&
+            _normalizeCustomerValue('${row['phone'] ?? ''}') ==
+                _normalizeCustomerValue(phone);
+        final sameAddress =
+            address.isNotEmpty &&
+            _normalizeCustomerValue('${row['siteAddress'] ?? ''}') ==
+                _normalizeCustomerValue(address);
+        if (samePhone ||
+            sameAddress ||
+            (phone.isEmpty && address.isEmpty && activeSameName.length == 1)) {
+          existing = row;
+          existingId = '${rowRecord['id']}';
+          break;
+        }
+      }
+    }
+    if (existing?['isDeleted'] == true) {
+      throw StateError(
+        'This customer is in Trash. Restore it before linking it.',
+      );
+    }
+    final id =
+        existingId ??
+        _customerDocumentId(siteKey.isEmpty ? key : 'site:$siteKey');
+    final now = DateTime.now().toUtc();
+    final preserveExistingKey =
+        preserveEmptyFields &&
+        '${existing?['customerCode'] ?? ''}'.trim().isNotEmpty &&
+        customerCode.isEmpty;
+    final values = <String, dynamic>{
+      'name': name,
+      'customerKey': preserveExistingKey
+          ? (existing?['customerKey'] ?? key)
+          : key,
+      if (siteKey.isNotEmpty) 'organizationSiteKey': siteKey,
+      'isDeleted': false,
+      'updatedByUid': widget.administratorUid,
+      'updatedAt': now,
+      for (final field in const [
+        'customerCode',
+        'contactPerson',
+        'phone',
+        'alternatePhone',
+        'email',
+        'siteAddress',
+        'city',
+        'state',
+        'postalCode',
+        'gstNumber',
+        'notes',
+      ])
+        if (!preserveEmptyFields ||
+            '${customer[field] ?? (field == 'phone' ? customer['customerPhone'] : '')}'
+                .trim()
+                .isNotEmpty)
+          field:
+              '${customer[field] ?? (field == 'phone' ? customer['customerPhone'] : '')}'
+                  .trim(),
+      if (existing == null) ...{
+        'createdByUid': widget.administratorUid,
+        'createdAt': now,
+        'source': 'customer_directory',
+      },
+    };
+    await _primary.commitAdminChanges([
+      {
+        'path': 'customers/$id',
+        'operation': 'set',
+        'merge': true,
+        'data': values,
+      },
+    ]);
+    return id;
+  }
 
   @override
   void dispose() {
@@ -504,16 +689,15 @@ class _AdminCustomerDirectoryPageState
       _imported = 0;
     });
     try {
-      final db = FirebaseFirestore.instance;
-      final existingCustomers = (await db.collection('customers').get()).docs;
+      final existingCustomers = await _allPrimaryCustomers();
       final machineBatchId = sha256
           .convert(utf8.encode(jsonEncode(_preview)))
           .toString();
       final machineFailures = <String>[];
       var imported = 0;
       var skippedDeleted = 0;
-      for (var start = 0; start < _preview.length; start += 400) {
-        final chunk = _preview.skip(start).take(400).toList();
+      for (var start = 0; start < _preview.length; start += 200) {
+        final chunk = _preview.skip(start).take(200).toList();
         final prepared = <(String, Map<String, dynamic>)>[];
         for (final customer in chunk) {
           final key = _customerKey(
@@ -528,17 +712,16 @@ class _AdminCustomerDirectoryPageState
           final address = _normalizeCustomerValue(
             customer['siteAddress'] ?? '',
           );
-          final sameName = existingCustomers.where(
-            (candidate) =>
-                _normalizeCustomerValue('${candidate.data()['name'] ?? ''}') ==
-                name,
-          );
+          final sameName = existingCustomers.where((candidate) {
+            final data = (candidate['data'] as Map?) ?? const {};
+            return _normalizeCustomerValue('${data['name'] ?? ''}') == name;
+          });
           final sameNameList = sameName.toList();
           final match = existingCustomers
-              .cast<QueryDocumentSnapshot<Map<String, dynamic>>?>()
+              .cast<Map<String, dynamic>?>()
               .firstWhere((candidate) {
                 if (candidate == null) return false;
-                final data = candidate.data();
+                final data = (candidate['data'] as Map?) ?? const {};
                 if (data['customerKey'] == key) return true;
                 final oldCode = _normalizeCustomerValue(
                   '${data['customerCode'] ?? ''}',
@@ -557,12 +740,12 @@ class _AdminCustomerDirectoryPageState
                 if (address.isNotEmpty) return oldAddress == address;
                 return sameNameList.length == 1;
               }, orElse: () => null);
-          if (match?.data()['isDeleted'] == true) {
+          final oldData = (match?['data'] as Map?)?.cast<String, dynamic>();
+          if (oldData?['isDeleted'] == true) {
             skippedDeleted++;
             continue;
           }
-          final id = match?.id ?? _customerDocumentId(key);
-          final oldData = match?.data();
+          final id = '${match?['id'] ?? _customerDocumentId(key)}';
           final customerValues = <String, dynamic>{
             for (final field in customer.entries)
               if (field.key != '_customFields') field.key: field.value,
@@ -582,43 +765,49 @@ class _AdminCustomerDirectoryPageState
                   : key,
               'createdByUid':
                   oldData?['createdByUid'] ?? widget.administratorUid,
-              'createdAt':
-                  oldData?['createdAt'] ?? FieldValue.serverTimestamp(),
+              'createdAt': oldData?['createdAt'] ?? DateTime.now().toUtc(),
             },
           ));
-        }
-        final batch = db.batch();
-        for (final entry in prepared) {
-          final customer = entry.$2;
-          final ref = db.collection('customers').doc(entry.$1);
-          batch.set(ref, {
-            for (final field in customer.entries)
-              if (field.key != 'createdByUid' &&
-                  field.key != 'createdAt' &&
-                  field.key != 'customerKey' &&
-                  (field.key == 'name' ||
-                      (field.value is String &&
-                          (field.value as String).trim().isNotEmpty) ||
-                      (field.value is Map && (field.value as Map).isNotEmpty)))
-                field.key: field.value,
-            'customerKey':
-                customer['customerKey'] ??
-                _customerKey(
-                  customerCode: customer['customerCode'] ?? '',
-                  name: customer['name'] ?? '',
-                  phone: customer['phone'] ?? '',
-                  address: customer['siteAddress'] ?? '',
-                ),
-            'createdByUid': customer['createdByUid'],
-            'createdAt': customer['createdAt'],
-            'isDeleted': false,
-            'source': 'customer_import',
-            'updatedByUid': widget.administratorUid,
-            'updatedAt': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
+          existingCustomers.add({
+            'id': id,
+            'data': {...customerValues, 'customerKey': key, 'isDeleted': false},
+          });
         }
         if (prepared.isNotEmpty) {
-          await batch.commit();
+          await _primary.commitAdminChanges([
+            for (final entry in prepared)
+              {
+                'path': 'customers/${entry.$1}',
+                'operation': 'set',
+                'merge': true,
+                'data': {
+                  for (final field in entry.$2.entries)
+                    if (field.key != 'createdByUid' &&
+                        field.key != 'createdAt' &&
+                        field.key != 'customerKey' &&
+                        (field.key == 'name' ||
+                            (field.value is String &&
+                                (field.value as String).trim().isNotEmpty) ||
+                            (field.value is Map &&
+                                (field.value as Map).isNotEmpty)))
+                      field.key: field.value,
+                  'customerKey':
+                      entry.$2['customerKey'] ??
+                      _customerKey(
+                        customerCode: entry.$2['customerCode'] ?? '',
+                        name: entry.$2['name'] ?? '',
+                        phone: entry.$2['phone'] ?? '',
+                        address: entry.$2['siteAddress'] ?? '',
+                      ),
+                  'createdByUid': entry.$2['createdByUid'],
+                  'createdAt': entry.$2['createdAt'],
+                  'isDeleted': false,
+                  'source': 'customer_import',
+                  'updatedByUid': widget.administratorUid,
+                  'updatedAt': DateTime.now().toUtc(),
+                },
+              },
+          ]);
           imported += prepared.length;
           final machineRows = prepared
               .map((entry) => machineFromCustomerImport(entry.$1, entry.$2))
@@ -674,9 +863,7 @@ class _AdminCustomerDirectoryPageState
     );
     if (result == null) return;
     try {
-      final id = await upsertCustomerRecord(
-        database: FirebaseFirestore.instance,
-        administratorUid: widget.administratorUid,
+      final id = await _upsertPrimaryCustomer(
         customer: result,
         existingCustomerId: customerId,
         preserveEmptyFields: false,
@@ -693,9 +880,10 @@ class _AdminCustomerDirectoryPageState
   }
 
   Future<void> _moveCustomerToTrash(
-    QueryDocumentSnapshot<Map<String, dynamic>> customer,
+    String customerId,
+    Map<String, dynamic> customer,
   ) async {
-    final name = '${customer.data()['name'] ?? 'Customer'}';
+    final name = '${customer['name'] ?? 'Customer'}';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -720,11 +908,11 @@ class _AdminCustomerDirectoryPageState
     try {
       await TrashArchiveService.moveToTrash(
         sourceCollection: 'customers',
-        sourceId: customer.id,
+        sourceId: customerId,
         itemType: 'customer',
         displayName: name,
         displayDetails:
-            '${customer.data()['phone'] ?? ''} · ${customer.data()['siteAddress'] ?? ''}',
+            '${customer['phone'] ?? ''} · ${customer['siteAddress'] ?? ''}',
         administratorUid: widget.administratorUid,
       );
       if (mounted) _message('Customer moved to Trash.');
@@ -739,9 +927,9 @@ class _AdminCustomerDirectoryPageState
   }
 
   Future<void> _showCustomerDetails(
-    QueryDocumentSnapshot<Map<String, dynamic>> customer,
+    String customerId,
+    Map<String, dynamic> data,
   ) async {
-    final data = customer.data();
     final standardFields = const [
       'customerCode',
       'contactPerson',
@@ -797,7 +985,7 @@ class _AdminCustomerDirectoryPageState
           FilledButton.icon(
             onPressed: () {
               Navigator.pop(dialogContext);
-              _editCustomer(customer.id, data);
+              _editCustomer(customerId, data);
             },
             icon: const Icon(Icons.edit_outlined),
             label: const Text('Edit'),
@@ -910,10 +1098,8 @@ class _AdminCustomerDirectoryPageState
         ),
       ),
       Expanded(
-        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance
-              .collection('customers')
-              .snapshots(),
+        child: StreamBuilder<List<Map<String, dynamic>>>(
+          stream: _watchPrimaryCustomers(),
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return const Center(
@@ -925,8 +1111,10 @@ class _AdminCustomerDirectoryPageState
             }
             final query = _search.text.trim().toLowerCase();
             final customers =
-                snapshot.data!.docs.where((doc) {
-                  final data = doc.data();
+                snapshot.data!.where((record) {
+                  final data = Map<String, dynamic>.from(
+                    (record['data'] as Map?) ?? const {},
+                  );
                   if (data['isDeleted'] == true) return false;
                   if (query.isEmpty) return true;
                   return [
@@ -942,11 +1130,13 @@ class _AdminCustomerDirectoryPageState
                         (entry) => [entry.key, entry.value],
                       ),
                   ].whereType<Object>().join(' ').toLowerCase().contains(query);
-                }).toList()..sort(
-                  (a, b) => '${a.data()['name'] ?? ''}'.toLowerCase().compareTo(
-                    '${b.data()['name'] ?? ''}'.toLowerCase(),
-                  ),
-                );
+                }).toList()..sort((a, b) {
+                  final aData = (a['data'] as Map?) ?? const {};
+                  final bData = (b['data'] as Map?) ?? const {};
+                  return '${aData['name'] ?? ''}'.toLowerCase().compareTo(
+                    '${bData['name'] ?? ''}'.toLowerCase(),
+                  );
+                });
             if (customers.isEmpty) {
               return const Center(
                 child: Text(
@@ -958,8 +1148,11 @@ class _AdminCustomerDirectoryPageState
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
               itemCount: customers.length,
               itemBuilder: (context, index) {
-                final doc = customers[index];
-                final data = doc.data();
+                final record = customers[index];
+                final id = '${record['id'] ?? ''}';
+                final data = Map<String, dynamic>.from(
+                  (record['data'] as Map?) ?? const {},
+                );
                 final detail =
                     [data['phone'], data['email'], data['siteAddress']]
                         .whereType<String>()
@@ -971,7 +1164,7 @@ class _AdminCustomerDirectoryPageState
                       child: Icon(Icons.business_outlined),
                     ),
                     title: Text('${data['name'] ?? 'Customer'}'),
-                    onTap: () => _showCustomerDetails(doc),
+                    onTap: () => _showCustomerDetails(id, data),
                     subtitle: Text(
                       '${data['customerCode'] is String && (data['customerCode'] as String).isNotEmpty ? '${data['customerCode']} · ' : ''}$detail',
                       maxLines: 2,
@@ -980,8 +1173,8 @@ class _AdminCustomerDirectoryPageState
                     trailing: PopupMenuButton<String>(
                       tooltip: 'Customer actions',
                       onSelected: (action) {
-                        if (action == 'edit') _editCustomer(doc.id, data);
-                        if (action == 'trash') _moveCustomerToTrash(doc);
+                        if (action == 'edit') _editCustomer(id, data);
+                        if (action == 'trash') _moveCustomerToTrash(id, data);
                       },
                       itemBuilder: (_) => const [
                         PopupMenuItem(
