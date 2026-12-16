@@ -1287,7 +1287,8 @@ class AdminUsersPage extends StatelessWidget {
       final employee = await FirebaseFirestore.instance
           .collection('users')
           .doc(employeeUid)
-          .get();
+          .get()
+          .timeout(const Duration(seconds: 12));
       if (employee.data()?['role'] != 'employee' ||
           employee.data()?['accountStatus'] != 'active') {
         throw StateError('This employee account is not active.');
@@ -1319,11 +1320,24 @@ class AdminUsersPage extends StatelessWidget {
           ),
         );
       }
-    } catch (_) {
+    } on TimeoutException {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Could not request the current location.'),
+            content: Text(
+              'Location request timed out while contacting the server. Check the connection and retry.',
+            ),
+          ),
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Admin location request failed: $error\n$stackTrace');
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Location request failed (${error.runtimeType}). Refresh the employee list and retry.',
+            ),
           ),
         );
       }
