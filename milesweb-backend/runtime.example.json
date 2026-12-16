@@ -4,5 +4,16 @@
   "mailSecret": "your-random-secret-with-at-least-32-characters",
   "port": 3000,
   "publicBase": "https://echelbee.in/fsm-api",
-  "mailEndpoint": "https://echelbee.in/fsm-portal/api/support-alert.php"
+  "mailEndpoint": "https://echelbee.in/fsm-portal/api/support-alert.php",
+  "mysql": {
+    "enabled": false,
+    "host": "localhost",
+    "port": 3306,
+    "database": "milesweb_database_name",
+    "user": "milesweb_database_user",
+    "password": "set-this-outside-the-public-web-root",
+    "connectionLimit": 5,
+    "queueLimit": 40,
+    "ssl": false
+  }
 }

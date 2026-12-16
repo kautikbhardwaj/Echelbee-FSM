@@ -12,11 +12,13 @@ const { createWorkflowContext } = require('./workflow-common');
 const { createAttendanceWorkflows } = require('./attendance-workflows');
 const { createMachineWorkflows } = require('./machine-workflows');
 const { createRelationalProjection } = require('./relational-store');
+const { createMysqlStore } = require('./mysql-store');
+const { createMysqlPrimaryActions } = require('./mysql-primary');
 const { createWorkflowEvents } = require('./workflow-events');
 const { createWorkflowNotifications } = require('./workflow-notifications');
 const { createWorker } = require("./worker");
 
-function createHttpServer({ authApi, sessions, worker, relational, allowedOrigins = [] }) {
+function createHttpServer({ authApi, sessions, worker, relational, primaryStore = null, allowedOrigins = [] }) {
   const buckets = new Map();
   const statuses = {
     "invalid-argument": 400,
@@ -71,10 +73,19 @@ function createHttpServer({ authApi, sessions, worker, relational, allowedOrigin
       .split("/")
       .filter(Boolean)
       .pop();
-    if (req.method === "GET" && name === "health")
-      return res.end(
-        JSON.stringify({ build: 64, version: "1.1.48", ...worker.status(), relational: relational?.status() }),
-      );
+    if (req.method === "GET" && name === "health") {
+      const primary = primaryStore ? await primaryStore.status() : { configured: false, ready: false };
+      const ready = !primary.configured || primary.ready;
+      if (!ready) res.writeHead(503);
+      return res.end(JSON.stringify({
+        build: 64,
+        version: "1.1.48",
+        ready,
+        ...worker.status(),
+        relational: relational?.status(),
+        primaryStore: primary,
+      }));
+    }
     if (req.method !== "POST" || !Object.hasOwn(sessions, name)) {
       res.writeHead(404);
       return res.end(
@@ -168,6 +179,11 @@ async function main() {
   });
   const db = getFirestore(app),
     authApi = getAuth(app);
+  let primaryStore = null;
+  if (config.mysql?.enabled === true) {
+    primaryStore = createMysqlStore({ config: config.mysql });
+    await primaryStore.initialize();
+  }
   const context = createWorkflowContext({ db, authApi, config });
   const relational = createRelationalProjection({ db, filename: path.join(path.dirname(configPath), 'fsm-relational.sqlite') });
   context.relational = relational;
@@ -183,8 +199,14 @@ async function main() {
     schedule: worker.schedule,
     config,
   });
-  const sessions = { ...createSessionService({ db, authApi }), ...attendance.actions, ...machines.actions, ...notifications.actions };
-  const server = createHttpServer({ authApi, sessions, worker, relational });
+  const sessions = {
+    ...createSessionService({ db, authApi }),
+    ...attendance.actions,
+    ...machines.actions,
+    ...notifications.actions,
+    ...(primaryStore ? createMysqlPrimaryActions(primaryStore) : {}),
+  };
+  const server = createHttpServer({ authApi, sessions, worker, relational, primaryStore });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>
     console.log("FSM backend build 64 listening on port " + port),
@@ -198,7 +220,9 @@ async function main() {
     events.stop();
     siteHealth.stop();
     worker.stop();
-    server.close(() => process.exit(0));
+    server.close(async () => {
+      try { await primaryStore?.close(); } finally { process.exit(0); }
+    });
   };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
