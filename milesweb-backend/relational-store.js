@@ -109,7 +109,21 @@ function openRelationalStore(filename){
 }
 function createRelationalProjection({db,filename,primaryStore=null,log=console.error}){
   const store=openRelationalStore(filename),subscriptions=[],expected=new Set(),ready=new Set(),watchedCollections=new Set(),mirrorQueue=new Map();let lastError=null,backupDate=null,backupBusy=false,closed=false,mirrorBusy=false,mirrorLastError=null,mirrorLastSuccessAt=null,mirrorTotal=0;
-  const roots=['machineImportRows','systemIssues','machineMergeJobs','counterDefinitions','users','customers','machines','machineAttachments','machineReviewQueue','counterOcrTemplates','counterSubmissions','serviceCalls','attendance','attendanceArchives','attendanceChangeRequests','attendanceViolations','attendanceViolationReviews','attendancePolicyVersions','leaveRequests','lateArrivalPenaltyRequests','lateArrivalPenaltyLedger','latePenaltyReversals','leaveAdjustmentLedger','monthlyAttendance','payrollEntries','payrollDeductionApprovals','payrollAdjustments','payrollClarifications','salaryRecords','notifications','supportAlerts','locationAttemptEvents','locations','appSettings','holidays','auditLogs'];
+  // Keep this inventory aligned with every top-level collection used by the
+  // Flutter clients. Nested machine history is watched when its parent machine
+  // arrives; the roots below cover the remaining business, HR, sales, device,
+  // and admin-communication records so MySQL can be verified as a full mirror.
+  const roots=[
+    'activeEmployeeSessions','adminCommunicationSettings','adminEmailRecords','adminPhoneCalls','appReleases','appSettings',
+    'attendance','attendanceArchives','attendanceChangeRequests','attendanceDays','attendanceViolationReviews','attendanceViolations','attendancePolicyVersions',
+    'auditLogs','callEvents','counterDefinitions','counterOcrTemplates','counterReadings','counterSubmissions','crawlRuns','currentLocations',
+    'customers','employeeCodes','employeeSessionEvents','holidayChanges','holidays','lateArrivalPenaltyLedger','lateArrivalPenaltyRequests','latePenaltyReversals',
+    'leadSources','leaveAdjustmentLedger','leaveRequests','locationAttemptEvents','locationFailureStates','locationOverrides','locationRequestEvents','locationRequests','locations',
+    'loginDirectory','machineAttachments','machineImportRows','machineMergeJobs','machineReviewQueue','machines','monthlyAttendance','monitoringPreferences',
+    'notifications','payrollAdjustments','payrollClarifications','payrollDeductionApprovals','payrollEntries','passwordResetRequests','payslipTemplates',
+    'salesLeadEvents','salesLeads','salesProductEvents','salesProducts','salesQuotationEvents','salesQuotationVersions','salesQuotations','salesTenderEvents','salesTenders',
+    'salaryRecords','serviceCalls','serviceHistory','supportAlerts','systemIssues','timeline','trash','users',
+  ];
   function watch(query,name){
     if(closed||watchedCollections.has(name))return;watchedCollections.add(name);expected.add(name);
     const stop=query.onSnapshot(snapshot=>{
@@ -152,6 +166,6 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
   }
   let backupTimer;
   let mirrorTimer;
-  return {...store,start(){roots.forEach(name=>watch(db.collection(name),name));backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();if(primaryStore){mirrorTimer=setInterval(()=>syncMysqlMirror().catch(e=>{mirrorLastError=e.code||e.name;log('MySQL mirror worker',mirrorLastError);}),5000);mirrorTimer.unref();}},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,backupDate,mysqlMirror:{configured:Boolean(primaryStore),queued:mirrorQueue.size,synchronizedChanges:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt}}),stop(){closed=true;clearInterval(backupTimer);clearInterval(mirrorTimer);subscriptions.forEach(stop=>stop());store.close();}};
+  return {...store,start(){roots.forEach(name=>watch(db.collection(name),name));backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();if(primaryStore){mirrorTimer=setInterval(()=>syncMysqlMirror().catch(e=>{mirrorLastError=e.code||e.name;log('MySQL mirror worker',mirrorLastError);}),5000);mirrorTimer.unref();}},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,backupDate,mysqlMirror:{configured:Boolean(primaryStore),queued:mirrorQueue.size,synchronizedChangesSinceStart:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt,watchedCollections:expected.size,readyCollections:ready.size,rootCollections:roots.length,caughtUp: Boolean(primaryStore)&&expected.size>0&&ready.size===expected.size&&mirrorQueue.size===0&&!mirrorLastError}}),stop(){closed=true;clearInterval(backupTimer);clearInterval(mirrorTimer);subscriptions.forEach(stop=>stop());store.close();}};
 }
 module.exports={openRelationalStore,createRelationalProjection,encode};

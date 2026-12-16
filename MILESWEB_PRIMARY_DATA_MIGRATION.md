@@ -7,13 +7,15 @@
 - **Android offline queue:** keeps attendance, leave, and location events locally only while the device has no connection; event IDs make retries idempotent.
 - **Google Drive:** private recovery copy of an already encrypted database snapshot. Drive is not used as a live database.
 
-This repository now contains the MySQL schema, a restricted authenticated API foundation, encrypted Firestore export and MySQL import tools, and encrypted Drive backup upload. Exported values retain explicit Firestore type markers for timestamps, geographic points, references, and byte arrays so clients can decode them without guessing from field names. The API has scoped record reads, list queries, transactional admin record changes with audit entries, and an idempotent event endpoint for selected attendance/location events. The admin API also guards account roles and access fields from non-root admins. **It is not a production cutover.** The production app and portal still use Firestore directly. Turning `mysql.enabled` on today would make only the new `primary*` API actions use MySQL; existing workflows and screens would still use Firestore. Keep the setting off until the migration and client work below are complete.
+This repository contains the MySQL schema, a restricted authenticated API foundation, encrypted Firestore export and MySQL import tools, and encrypted Drive backup upload. Exported values retain explicit Firestore type markers for timestamps, geographic points, references, and byte arrays so clients can decode them without guessing from field names. The API has scoped record reads, list queries, transactional admin record changes with audit entries, and an idempotent event endpoint for selected attendance/location events. The admin API also guards account roles and access fields from non-root admins.
+
+The MilesWeb MySQL database and restricted database user have been configured, the schema has been applied, and the production mirror has been verified healthy. The mirror copies Firestore data into MySQL; it does **not** make MySQL the live source of truth. The Flutter app, web portals, and existing server workflows still read or write Firestore. The production Firestore-to-MySQL mirror inventory now covers the top-level collections used by the Flutter clients plus machine history subcollections. This collection inventory must be kept aligned as new features are added.
 
 ## Required hosting setup
 
 1. Create a dedicated MySQL/MariaDB database and a database user limited to that database. Use the database host/port shown in MilesWeb; prefer a private/local connection from the backend where the plan supports it. Do not put database credentials in the website's public directory, Git, or chat.
 2. Confirm the account supports the backend's Node runtime and outbound database connections. The schema uses InnoDB, JSON columns, and `utf8mb4_unicode_ci` for MySQL/MariaDB compatibility.
-3. Put the private runtime configuration outside the public web root and set its `mysql` values from `runtime.example.json`. Leave `enabled` false until the empty-database migration is ready.
+3. The restricted MySQL configuration is already stored outside the public web root. `mysql.enabled` allows the mirror and `primary*` endpoints to run; it does not switch existing screens or workflows to MySQL.
 4. Place the Firebase service account only in the private migration directory for the one-time export. Keep the encryption key separately in a password manager. Generate a random 32-byte key and encode it as base64; never save it beside the encrypted snapshot or upload it to Drive.
 5. For Drive backup, authorize a dedicated OAuth client with the Drive file scope needed to create/access the backup folder. The existing Analytics/Search Console authorization does not automatically grant Drive access. Store its refresh token only in the private runtime file.
 
@@ -75,8 +77,9 @@ Drive upload verifies the encrypted file hash and records the private Drive file
 ## Current readiness
 
 - Local implementation foundation: present.
-- MySQL database exists in MilesWeb, but its FSM tables/schema and connection credentials have not been verified from the current hosting session.
-- Firestore snapshot exported/imported: not run.
+- MySQL schema and restricted connection: configured and verified in MilesWeb.
+- Firestore-to-MySQL mirror: running and health-checked; the mirror uses the expanded application collection inventory. Confirm `relational.mysqlMirror.caughtUp` and zero queued writes after deployment before using it as the migration baseline.
+- Encrypted point-in-time Firestore snapshot/export: not run. The live mirror is not a substitute for the encrypted, immutable cutover snapshot.
 - Google Drive backup authorization: not configured in this code's private runtime.
-- Flutter and portal fully migrated: not done.
+- Flutter and portal fully migrated: not done; both still use Firestore for business data.
 - Production cutover/deployment: not done.
