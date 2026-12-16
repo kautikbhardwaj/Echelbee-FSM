@@ -4360,7 +4360,7 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
         }
       }
       final punchCapturedAt = DateTime.now().toUtc();
-      final saved = await recordEmployeeAttendance(reference, {
+      final writeResult = await recordEmployeeAttendance(reference, {
         'userId': uid,
         'eventType': action,
         'workDate': day,
@@ -4381,6 +4381,7 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
           'accuracyMeters': position.accuracy,
         },
       });
+      final saved = writeResult != AttendanceWriteResult.alreadyRecorded;
       if (saved && position != null && locationCapturedAt != null) {
         final sessionId = '${uid}_$day';
         final locationRecord = <String, dynamic>{
@@ -4407,10 +4408,15 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
           'locationChanged': null,
           'distanceFromPreviousMeters': null,
           'devicePlatform': defaultTargetPlatform.name,
-          'networkStatus': networkStatus,
+          'networkStatus': writeResult == AttendanceWriteResult.queuedOffline
+              ? 'offline'
+              : networkStatus,
           'locationServicesEnabled': true,
           'trackingStatus': action == 'checkIn' ? 'active' : 'stopped',
-          'syncStatus': networkStatus == 'offline' ? 'pending' : 'synced',
+          'syncStatus': writeResult == AttendanceWriteResult.queuedOffline ||
+                  networkStatus == 'offline'
+              ? 'pending'
+              : 'synced',
         };
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
           try {
@@ -4468,7 +4474,8 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
       if (mounted) {
         final punchMessage = !saved
             ? 'This punch has already been recorded.'
-            : networkStatus == 'offline'
+            : writeResult == AttendanceWriteResult.queuedOffline ||
+                  networkStatus == 'offline'
             ? '${action == 'checkIn' ? 'Check-in' : 'Check-out'} saved on this device and will sync when internet returns.'
             : action == 'checkIn'
             ? 'Check-in recorded.'
@@ -4504,7 +4511,7 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
                   ? firestoreActionError(error, 'Recording attendance')
                   : error is StateError
                   ? error.message
-                  : 'Attendance could not be recorded. Try again.',
+                  : 'Attendance could not be recorded (${error.runtimeType}). Check your connection and retry.',
             ),
           ),
         );
