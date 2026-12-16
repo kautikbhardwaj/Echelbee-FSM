@@ -4321,14 +4321,22 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
           .catchError((Object _) => const LocationPolicySettings());
       Position? position;
       DateTime? locationCapturedAt;
+      String? locationCaptureNotice;
       try {
         var permission = await Geolocator.checkPermission();
         if (permission == LocationPermission.denied) {
           permission = await Geolocator.requestPermission();
         }
-        if (permission != LocationPermission.denied &&
-            permission != LocationPermission.deniedForever &&
-            await Geolocator.isLocationServiceEnabled()) {
+        if (permission == LocationPermission.deniedForever) {
+          locationCaptureNotice =
+              ' This punch has no location because location access is blocked in Android settings.';
+        } else if (permission == LocationPermission.denied) {
+          locationCaptureNotice =
+              ' This punch has no location because location permission was denied.';
+        } else if (!await Geolocator.isLocationServiceEnabled()) {
+          locationCaptureNotice =
+              ' This punch has no location because device location is turned off.';
+        } else {
           position = await Geolocator.getCurrentPosition(
             locationSettings: const LocationSettings(
               accuracy: LocationAccuracy.high,
@@ -4348,10 +4356,15 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
             locationCapturedAt = capturedAt;
           } else {
             position = null;
+            locationCaptureNotice = action == 'checkIn'
+                ? ' A fresh location fix was unavailable; tracking will retry during the shift.'
+                : ' A fresh location fix was unavailable for this punch.';
           }
         }
       } catch (_) {
-        // An unavailable location fix does not prevent recording a punch.
+        locationCaptureNotice = action == 'checkIn'
+            ? ' The location fix timed out or was unavailable; tracking will retry during the shift.'
+            : ' The location fix timed out or was unavailable for this punch.';
       }
       if (indiaBusinessDateKey(DateTime.now()) != day) {
         throw StateError('The work date changed. Tap again for the new day.');
@@ -4504,9 +4517,12 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
           null => '',
           _ => ' Work location service did not start. Check Android settings.',
         };
+        final locationMessage = trackingStartFailure == null
+            ? locationCaptureNotice ?? ''
+            : '';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('$punchMessage$trackingMessage'),
+            content: Text('$punchMessage$trackingMessage$locationMessage'),
             action: trackingStartFailure == null
                 ? null
                 : SnackBarAction(
