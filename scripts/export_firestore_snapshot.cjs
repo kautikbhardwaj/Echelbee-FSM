@@ -16,11 +16,11 @@ function digest(value) {
 
 function encode(value) {
   if (value instanceof Timestamp || (value && typeof value.toDate === "function" && Number.isInteger(value.seconds))) {
-    return value.toDate().toISOString();
+    return { __fsmFirestoreType: "timestamp", value: value.toDate().toISOString() };
   }
-  if (value instanceof GeoPoint) return { latitude: value.latitude, longitude: value.longitude };
-  if (value?.path && value?.firestore) return { __firestoreReference: value.path };
-  if (Buffer.isBuffer(value)) return { __base64: value.toString("base64") };
+  if (value instanceof GeoPoint) return { __fsmFirestoreType: "geoPoint", latitude: value.latitude, longitude: value.longitude };
+  if (value?.path && value?.firestore) return { __fsmFirestoreType: "reference", path: value.path };
+  if (Buffer.isBuffer(value)) return { __fsmFirestoreType: "bytes", base64: value.toString("base64") };
   if (Array.isArray(value)) return value.map(encode);
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, encode(item)]));
   return value === undefined ? null : value;
@@ -118,7 +118,7 @@ async function main() {
       snapshotSha256,
       encryption: { algorithm: "aes-256-gcm", iv: iv.toString("hex"), authTag },
       complete: true,
-      encoding: "Encrypted JSONL UTF-8; Firestore timestamps converted to UTC ISO-8601 strings",
+      encoding: "Encrypted JSONL UTF-8; Firestore special values use explicit __fsmFirestoreType markers",
     }, null, 2) + "\n", { flag: "wx", mode: 0o600 });
     fs.renameSync(manifestPartialPath, manifestPath);
     console.log(JSON.stringify({ complete: true, documentCount: count, snapshotSha256, outputPath }));
