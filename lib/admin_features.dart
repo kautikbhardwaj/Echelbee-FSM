@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'fsm_backend.dart';
+import 'primary_data_store.dart';
 import 'workflow_portal.dart';
 import 'workflow_insights.dart';
 
@@ -6452,79 +6453,164 @@ class _EmployeeLocationCard extends StatelessWidget {
               override?['workDate'] == _indiaLocationDateKey();
           final trackingWindow =
               !inactive && checkedIn && (!checkedOut || postCheckoutException);
-          return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-            stream: FirebaseFirestore.instance
-                .collection('currentLocations')
-                .doc(employee.id)
-                .snapshots(),
-            builder: (context, locationSnapshot) {
-              final location = locationSnapshot.data?.data();
-              final latitude = location?['latitude'];
-              final longitude = location?['longitude'];
-              final capturedAt = location?['capturedAt'];
-              final accuracy = location?['accuracyMeters'];
-              final unavailable = !trackingWindow;
-              final unavailableMessage = inactive
-                  ? 'Employee account is inactive · live location stopped'
-                  : checkedOut && !postCheckoutException
-                  ? 'Location updates stopped after check-out'
-                  : 'Location tracking starts after check-in';
-              return Card(
-                child: ListTile(
-                  leading: Icon(
-                    Icons.location_on_outlined,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                  title: Text(
-                    employee.data()['fullName'] as String? ?? 'Employee',
-                  ),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (unavailable)
-                        Text(unavailableMessage)
-                      else if (latitude is num && longitude is num) ...[
-                        _LocationFreshnessIndicator(
-                          capturedAt: capturedAt,
-                          accuracyMeters: accuracy,
-                        ),
-                        Text(
-                          'Movement · ${location?['locationChangeStatus'] ?? 'not classified'}${location?['distanceFromPreviousMeters'] is num ? ' · ${(location!['distanceFromPreviousMeters'] as num).round()} m from previous fix' : ''}',
-                        ),
-                        AdminLocationCoordinate(
-                          latitude: latitude.toDouble(),
-                          longitude: longitude.toDouble(),
-                        ),
-                      ] else
-                        const Text('Checked in · waiting for a location fix'),
-                      _LocationFetchFailureLine(employeeUid: employee.id),
-                      _TodayLocationMovementLine(employeeUid: employee.id),
-                      _LocationExceptionControl(
-                        employeeUid: employee.id,
-                        checkedIn: checkedIn,
-                        checkedOut: checkedOut,
-                        accountActive: !inactive,
-                        onToggle: onToggleException,
-                      ),
-                      _LocationRequestHistoryLine(employeeUid: employee.id),
-                    ],
-                  ),
-                  isThreeLine: true,
-                  trailing: !trackingWindow
-                      ? const Icon(Icons.location_off_outlined)
-                      : IconButton(
-                          tooltip: 'Fetch current location',
-                          onPressed: onFetch,
-                          icon: const Icon(Icons.my_location),
-                        ),
+          final unavailableMessage = inactive
+              ? 'Employee account is inactive · live location stopped'
+              : checkedOut && !postCheckoutException
+              ? 'Location updates stopped after check-out'
+              : 'Location tracking starts after check-in';
+          return _MySqlEmployeeLocationCard(
+            employeeUid: employee.id,
+            employeeName: employee.data()['fullName'] as String? ?? 'Employee',
+            trackingWindow: trackingWindow,
+            unavailableMessage: unavailableMessage,
+            onFetch: trackingWindow ? onFetch : null,
+            footer: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _LocationFetchFailureLine(employeeUid: employee.id),
+                _TodayLocationMovementLine(employeeUid: employee.id),
+                _LocationExceptionControl(
+                  employeeUid: employee.id,
+                  checkedIn: checkedIn,
+                  checkedOut: checkedOut,
+                  accountActive: !inactive,
+                  onToggle: onToggleException,
                 ),
-              );
-            },
+                _LocationRequestHistoryLine(employeeUid: employee.id),
+              ],
+            ),
           );
         },
       );
     },
   );
+}
+
+class _MySqlEmployeeLocationCard extends StatefulWidget {
+  const _MySqlEmployeeLocationCard({
+    required this.employeeUid,
+    required this.employeeName,
+    required this.trackingWindow,
+    required this.unavailableMessage,
+    required this.footer,
+    this.onFetch,
+  });
+
+  final String employeeUid;
+  final String employeeName;
+  final bool trackingWindow;
+  final String unavailableMessage;
+  final Widget footer;
+  final VoidCallback? onFetch;
+
+  @override
+  State<_MySqlEmployeeLocationCard> createState() =>
+      _MySqlEmployeeLocationCardState();
+}
+
+class _MySqlEmployeeLocationCardState
+    extends State<_MySqlEmployeeLocationCard> {
+  Map<String, dynamic>? _location;
+  String? _error;
+  Timer? _refreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) => _refresh());
+  }
+
+  @override
+  void didUpdateWidget(covariant _MySqlEmployeeLocationCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.employeeUid != widget.employeeUid ||
+        oldWidget.trackingWindow != widget.trackingWindow) {
+      _refresh();
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (!widget.trackingWindow) {
+      if (mounted) setState(() { _location = null; _error = null; });
+      return;
+    }
+    try {
+      final document = await const PrimaryDataStore().getDocument(
+        'currentLocations/${widget.employeeUid}',
+      );
+      final raw = document['data'];
+      if (!mounted) return;
+      setState(() {
+        _location = raw is Map ? Map<String, dynamic>.from(raw) : null;
+        _error = null;
+      });
+    } on FirebaseException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _location = null;
+        _error = error.code == 'not-found' ? null : 'Location data unavailable';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() { _location = null; _error = 'Location data unavailable'; });
+    }
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final latitude = _location?['latitude'];
+    final longitude = _location?['longitude'];
+    final capturedAt = _location?['capturedAt'];
+    final accuracy = _location?['accuracyMeters'];
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          Icons.location_on_outlined,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+        title: Text(widget.employeeName),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (!widget.trackingWindow)
+              Text(widget.unavailableMessage)
+            else if (_error != null)
+              Text(_error!)
+            else if (latitude is num && longitude is num) ...[
+              _LocationFreshnessIndicator(
+                capturedAt: capturedAt,
+                accuracyMeters: accuracy,
+              ),
+              Text(
+                'Movement · ${_location?['locationChangeStatus'] ?? 'not classified'}${_location?['distanceFromPreviousMeters'] is num ? ' · ${(_location!['distanceFromPreviousMeters'] as num).round()} m from previous fix' : ''}',
+              ),
+              AdminLocationCoordinate(
+                latitude: latitude.toDouble(),
+                longitude: longitude.toDouble(),
+              ),
+            ] else
+              const Text('Checked in · waiting for a location fix'),
+            widget.footer,
+          ],
+        ),
+        isThreeLine: true,
+        trailing: widget.onFetch == null
+            ? const Icon(Icons.location_off_outlined)
+            : IconButton(
+                tooltip: 'Fetch current location',
+                onPressed: widget.onFetch,
+                icon: const Icon(Icons.my_location),
+              ),
+      ),
+    );
+  }
 }
 
 class _LocationExceptionControl extends StatelessWidget {

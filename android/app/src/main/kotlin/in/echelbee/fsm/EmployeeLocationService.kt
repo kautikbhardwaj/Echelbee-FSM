@@ -44,7 +44,9 @@ import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.android.gms.tasks.Tasks
 import java.text.SimpleDateFormat
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 import java.util.Calendar
@@ -1254,9 +1256,11 @@ class EmployeeLocationService : Service() {
             "trackingStatus" to "active",
             "syncStatus" to "pending",
             "updatedAt" to FieldValue.serverTimestamp(),
-            "requestId" to requestId,
             "eventId" to captureId,
-        ).also { it.putAll(movement) }
+        ).also {
+            if (requestId != null) it["requestId"] = requestId
+            it.putAll(movement)
+        }
         val encryptedQueueFile = LocationOutbox.persist(this, uid, captureId, values)
         LocationSyncWorker.schedule(this, uid)
         if (!isNetworkAvailable()) {
@@ -1300,7 +1304,7 @@ class EmployeeLocationService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$TAG:location-upload")
                 .apply {
                     setReferenceCounted(false)
-                    acquire(60_000L)
+                    acquire(90_000L)
                 }
         } catch (error: Exception) {
             Log.w(TAG, "Could not hold the CPU awake for this location upload", error)
@@ -1324,65 +1328,50 @@ class EmployeeLocationService : Service() {
         uploadDeadline = Runnable {
             Log.w(TAG, "Location upload acknowledgement timed out; retaining capture for retry")
             finishUpload(false)
-        }.also { handler.postDelayed(it, 45_000L) }
-        val history = db.collection("locations").document(captureId)
+        }.also { handler.postDelayed(it, 90_000L) }
         val syncedValues = values + mapOf(
             "syncStatus" to "synced",
             "serverSyncedAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
         )
-        fun confirmCurrentLocation() {
-            updateCurrentLocationFromQueue(uid, syncedValues - "deviceModel") { currentConfirmed ->
-                if (!currentConfirmed) {
-                    Log.w(TAG, "Location retained locally because current-location sync was not confirmed")
-                    finishUpload(false)
-                    return@updateCurrentLocationFromQueue
-                }
-                queueFile?.let { if (it.exists() && !it.delete()) Log.w(TAG, "Synced encrypted location record remains on disk") }
-                getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
-                    .putLong("last_location_synced_at_$uid", System.currentTimeMillis()).apply()
-                clearFailure(uid, "location_not_updated")
-                if (!requestId.isNullOrBlank()) fulfillQueuedAdminRequest(uid, requestId, values)
-                finishUpload(true)
-            }
-        }
-        history.set(syncedValues)
-            .addOnSuccessListener { confirmCurrentLocation() }
-            .addOnFailureListener { error ->
-                // A retry may encounter a history record already accepted by
-                // Firestore. Confirm that exact event, or complete an older
-                // pending acknowledgement, without a network-only transaction.
-                history.get(Source.SERVER)
-                    .addOnSuccessListener { existing ->
-                        if (!existing.exists() || existing.getString("userId") != uid ||
-                            existing.getString("eventId") != captureId
-                        ) {
-                            Log.w(TAG, "Could not confirm location history; encrypted queue entry retained", error)
-                            recordTimedFailure(uid, "location_not_updated", System.currentTimeMillis(), "location_upload_unavailable")
-                            finishUpload(false)
-                        } else if (existing.getString("syncStatus") == "synced") {
-                            confirmCurrentLocation()
-                        } else if (existing.getString("syncStatus") == "pending") {
-                            history.update(mapOf(
-                                "syncStatus" to "synced",
-                                "serverSyncedAt" to FieldValue.serverTimestamp(),
-                                "updatedAt" to FieldValue.serverTimestamp(),
-                            )).addOnSuccessListener { confirmCurrentLocation() }
-                                .addOnFailureListener { updateError ->
-                                    Log.w(TAG, "Could not acknowledge pending location history; queue retained", updateError)
-                                    finishUpload(false)
-                                }
-                        } else {
-                            Log.w(TAG, "Location history has an unexpected sync state; queue retained")
-                            finishUpload(false)
+        Thread({
+            try {
+                val user = FirebaseAuth.getInstance().currentUser
+                    ?: throw IllegalStateException("The employee session has ended.")
+                val token = Tasks.await(user.getIdToken(false), 20, TimeUnit.SECONDS).token
+                    ?: throw IllegalStateException("The sign-in token is unavailable.")
+                LocationApiClient.upload(token, uid, captureId, values)
+                handler.post {
+                    if (uploadFinished) return@post
+                    // MySQL is the acknowledged destination. Keep a best-effort
+                    // Firestore mirror during cutover for screens not migrated yet.
+                    db.collection("locations").document(captureId).set(syncedValues)
+                        .addOnFailureListener { error ->
+                            Log.w(TAG, "MySQL accepted location; legacy Firestore history mirror failed", error)
+                        }
+                    updateCurrentLocationFromQueue(uid, syncedValues - "deviceModel") { currentConfirmed ->
+                        if (currentConfirmed && !requestId.isNullOrBlank()) {
+                            fulfillQueuedAdminRequest(uid, requestId, values)
                         }
                     }
-                    .addOnFailureListener { readError ->
-                        Log.w(TAG, "Could not confirm location history; encrypted queue entry retained", readError)
+                    queueFile?.let {
+                        if (it.exists() && !it.delete()) Log.w(TAG, "MySQL accepted location; encrypted queue file remains for idempotent retry")
+                    }
+                    getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
+                        .putLong("last_location_synced_at_$uid", System.currentTimeMillis()).apply()
+                    clearFailure(uid, "location_not_updated")
+                    finishUpload(true)
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "MySQL did not acknowledge location; encrypted capture retained", error)
+                handler.post {
+                    if (!uploadFinished) {
                         recordTimedFailure(uid, "location_not_updated", System.currentTimeMillis(), "location_upload_unavailable")
                         finishUpload(false)
                     }
+                }
             }
+        }, "EchElBee-Location-MySQL").start()
 
     }
 

@@ -167,9 +167,20 @@ function applyFieldPatch(target, patch, { merge = true } = {}) {
 
 function mysqlDate(value) {
   if (!value) return null;
+  if (value && typeof value === "object") {
+    if (value.__fsmFirestoreType === "timestamp" && value.value) value = value.value;
+    else if (Number.isFinite(Number(value.seconds))) {
+      value = Number(value.seconds) * 1000 + (Number(value.nanoseconds) || 0) / 1e6;
+    }
+  }
   const date = value instanceof Date ? value : new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
   return date.toISOString().slice(0, 23).replace("T", " ");
+}
+
+function timestampMillis(value) {
+  const date = mysqlDate(value);
+  return date ? new Date(`${date.replace(" ", "T")}Z`).getTime() : null;
 }
 
 function locationColumns(data) {
@@ -646,6 +657,21 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
         [eventId, actorUid, eventType, mysqlDate(occurredAt), jsonValue(eventPayload)],
       );
       if (insert.affectedRows === 0) {
+        const [priorRows] = await connection.execute(
+          "SELECT actor_uid,event_type,payload_json FROM fsm_sync_events WHERE event_id=? FOR UPDATE",
+          [eventId],
+        );
+        const prior = priorRows[0];
+        let priorPayload = prior?.payload_json;
+        if (typeof priorPayload === "string") {
+          try { priorPayload = JSON.parse(priorPayload); } catch { priorPayload = null; }
+        }
+        if (!prior || prior.actor_uid !== actorUid) {
+          throw Object.assign(new Error("This event identifier belongs to another account."), { code: "permission-denied" });
+        }
+        if (prior.event_type !== eventType || stableJson(priorPayload) !== stableJson(eventPayload)) {
+          throw Object.assign(new Error("This event identifier was already used for a different change."), { code: "already-exists" });
+        }
         await connection.commit();
         return { accepted: true, duplicate: true, eventId };
       }
@@ -655,9 +681,20 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
         const coords = locationColumns(eventPayload);
         if (!coords) throw Object.assign(new Error("Location coordinates are invalid."), { code: "invalid-argument" });
         const workDate = /^\d{4}-\d{2}-\d{2}$/.test(eventPayload.workDate || "") ? eventPayload.workDate : null;
-        documentPath = `locations/${actorUid}_${eventId}`;
+        documentPath = `locations/${eventId}`;
         const record = { ...eventPayload, eventId, source: eventPayload.source || "automatic", fetchStatus: "success", receivedAt, serverSyncedAt: receivedAt, syncStatus: "synced" };
         await putDocument(connection, documentPath, record, { ownerUid: actorUid });
+        const currentPath = `currentLocations/${actorUid}`;
+        const current = await getDocument(currentPath, connection);
+        const nextCapture = timestampMillis(record.capturedAt || occurredAt);
+        const currentCapture = timestampMillis(current?.data?.capturedAt);
+        if (!current || (nextCapture !== null && (currentCapture === null || nextCapture >= currentCapture))) {
+          await putDocument(connection, currentPath, {
+            ...record,
+            createdAt: current?.data?.createdAt || receivedAt,
+            updatedAt: receivedAt,
+          }, { ownerUid: actorUid });
+        }
       } else if (eventType.startsWith("attendance_")) {
         const workDate = eventPayload.workDate;
         if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate || "")) throw Object.assign(new Error("Attendance date is invalid."), { code: "invalid-argument" });
