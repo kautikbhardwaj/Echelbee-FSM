@@ -1,0 +1,132 @@
+"use strict";
+
+const { validateDocumentPath } = require("./mysql-store");
+const { ApiError } = require("./sessions");
+
+const SHARED_EMPLOYEE_COLLECTIONS = new Set([
+  "holidays",
+  "attendancePolicyVersions",
+  "appSettings",
+  "salesProducts",
+]);
+
+const EMPLOYEE_QUERY_COLLECTIONS = new Set([
+  "users",
+  "attendance",
+  "attendanceDays",
+  "locations",
+  "locationAttemptEvents",
+  "leaveRequests",
+  "leaveAdjustmentLedger",
+  "payrollEntries",
+  "salaryRecords",
+  "notifications",
+  "serviceCalls",
+  "installations",
+  "workOrders",
+  "machines",
+  "counterReadings",
+  "counterTemplates",
+]);
+
+function createMysqlPrimaryActions(store) {
+  if (!store) throw new TypeError("MySQL primary store is required.");
+
+  async function actor(auth) {
+    if (!auth?.uid) throw new ApiError("unauthenticated", "Sign in again.");
+    const profile = await store.profile(auth.uid);
+    if (!profile || profile.accountStatus !== "active" || profile.isDeleted === true) {
+      throw new ApiError("permission-denied", "This account is unavailable.");
+    }
+    const admin = ["admin", "superAdmin"].includes(profile.role);
+    const employee = profile.role === "employee";
+    if (!admin && !employee) throw new ApiError("permission-denied", "FSM access is required.");
+    if (employee) {
+      const exit = parseDate(profile.exitDateAt || profile.exitDate);
+      const graceEnd = parseDate(profile.exitAccessUntil) || (exit ? exit + 4 * 86400000 : null);
+      if (exit && Date.now() >= exit && (!graceEnd || Date.now() >= graceEnd)) {
+        throw new ApiError("permission-denied", "Employee access has ended.");
+      }
+      const session = await store.getDocument(`activeEmployeeSessions/${auth.uid}`);
+      if (
+        session?.data?.status !== "active" ||
+        !auth.token?.fsmSession ||
+        session.data.sessionId !== auth.token.fsmSession
+      ) {
+        throw new ApiError("unauthenticated", "This employee session is no longer active.");
+      }
+    }
+    return { uid: auth.uid, profile, admin, employee };
+  }
+
+  function parseDate(value) {
+    if (!value) return null;
+    const time = value?.toMillis?.() ?? new Date(value).getTime();
+    return Number.isFinite(time) ? time : null;
+  }
+
+  async function canRead(who, documentPath, row) {
+    if (who.admin) return true;
+    if (row.ownerUid === who.uid || documentPath === `users/${who.uid}`) return true;
+    if (await store.hasReader(documentPath, who.uid)) return true;
+    const { collectionName } = validateDocumentPath(documentPath);
+    return SHARED_EMPLOYEE_COLLECTIONS.has(collectionName);
+  }
+
+  const actions = {};
+
+  actions.primaryGetDocument = async ({ auth, data }) => {
+    const who = await actor(auth);
+    if (typeof data?.path !== "string") throw new ApiError("invalid-argument", "Choose a record.");
+    const row = await store.getDocument(data.path);
+    if (!row) throw new ApiError("not-found", "Record not found.");
+    if (!(await canRead(who, data.path, row))) throw new ApiError("permission-denied", "You may not access this record.");
+    return { document: row };
+  };
+
+  actions.primaryQuery = async ({ auth, data }) => {
+    const who = await actor(auth);
+    if (typeof data?.collectionPath !== "string") throw new ApiError("invalid-argument", "Choose a record list.");
+    const collectionName = data.collectionPath.split("/").at(-1);
+    if (who.employee && !EMPLOYEE_QUERY_COLLECTIONS.has(collectionName) && !SHARED_EMPLOYEE_COLLECTIONS.has(collectionName)) {
+      throw new ApiError("permission-denied", "This list is not available to employee accounts.");
+    }
+    const rows = await store.listDocuments(data.collectionPath, {
+      actorUid: who.uid,
+      isAdmin: who.admin || SHARED_EMPLOYEE_COLLECTIONS.has(collectionName),
+      filters: data.filters || [],
+      orderBy: data.orderBy || null,
+      descending: data.descending === true,
+      limit: data.limit,
+      offset: data.offset,
+    });
+    return { documents: rows };
+  };
+
+  actions.primarySyncEvent = async ({ auth, data }) => {
+    const who = await actor(auth);
+    const event = data?.event;
+    if (!event || typeof event !== "object" || Array.isArray(event)) {
+      throw new ApiError("invalid-argument", "The offline event is invalid.");
+    }
+    try {
+      return await store.appendSyncEvent({
+        eventId: event.eventId,
+        actorUid: who.uid,
+        eventType: event.type,
+        occurredAt: event.occurredAt,
+        payload: event.payload,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (["permission-denied", "invalid-argument", "already-exists", "unauthenticated"].includes(error.code)) {
+        throw new ApiError(error.code, error.message);
+      }
+      throw error;
+    }
+  };
+
+  return actions;
+}
+
+module.exports = { createMysqlPrimaryActions, SHARED_EMPLOYEE_COLLECTIONS, EMPLOYEE_QUERY_COLLECTIONS };
