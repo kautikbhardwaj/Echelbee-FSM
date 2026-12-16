@@ -1,0 +1,332 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { createHash } = require("node:crypto");
+const mysql = require("mysql2/promise");
+
+const MAX_QUERY_LIMIT = 500;
+const VALID_OPERATORS = new Set(["==", "!=", "<", "<=", ">", ">="]);
+
+function sha256(value) {
+  return createHash("sha256").update(value).digest();
+}
+
+function sha256Hex(value) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function validateDocumentPath(value) {
+  if (typeof value !== "string" || Buffer.byteLength(value, "utf8") > 1024) {
+    throw new TypeError("Invalid document path.");
+  }
+  const segments = value.split("/");
+  if (
+    segments.length < 2 ||
+    segments.length % 2 !== 0 ||
+    segments.length > 100 ||
+    segments.some((segment) => !segment || segment === "." || segment === "..")
+  ) {
+    throw new TypeError("Document path must identify a Firestore-style document.");
+  }
+  return {
+    documentPath: value,
+    collectionPath: segments.slice(0, -1).join("/"),
+    collectionName: segments.at(-2),
+    documentId: segments.at(-1),
+    pathHash: sha256(value),
+  };
+}
+
+function validateFieldPath(value) {
+  if (
+    typeof value !== "string" ||
+    value.length > 200 ||
+    !/^[A-Za-z0-9_$.-]+$/.test(value) ||
+    value.startsWith(".") ||
+    value.endsWith(".") ||
+    value.includes("..")
+  ) {
+    throw new TypeError("Invalid query field.");
+  }
+  return "$" + value.split(".").map((part) => `.${JSON.stringify(part)}`).join("");
+}
+
+function ownerOf(documentPath, value) {
+  const segments = documentPath.split("/");
+  if (segments[0] === "users" && segments.length === 2) return segments[1];
+  for (const key of ["userId", "ownerUid", "employeeUid", "recipientUid"]) {
+    if (typeof value?.[key] === "string" && value[key]) return value[key];
+  }
+  return null;
+}
+
+function readerUids(value) {
+  const readers = new Set();
+  for (const key of ["assignedUserIds", "engineerUids", "historyReaderUids"]) {
+    if (Array.isArray(value?.[key])) {
+      for (const uid of value[key]) if (typeof uid === "string" && uid) readers.add(uid);
+    }
+  }
+  for (const key of ["userId", "ownerUid", "employeeUid", "recipientUid"]) {
+    if (typeof value?.[key] === "string" && value[key]) readers.add(value[key]);
+  }
+  return [...readers];
+}
+
+function jsonValue(value) {
+  const encoded = JSON.stringify(value);
+  if (encoded === undefined) throw new TypeError("Document data must be JSON serializable.");
+  return encoded;
+}
+
+function mysqlDate(value) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  return date.toISOString().slice(0, 23).replace("T", " ");
+}
+
+function locationColumns(data) {
+  const latitude = Number(data?.latitude);
+  const longitude = Number(data?.longitude);
+  if (
+    !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+    !Number.isFinite(longitude) || longitude < -180 || longitude > 180
+  ) return null;
+  return {
+    latitude,
+    longitude,
+    accuracy: Number.isFinite(Number(data.accuracyMeters)) ? Number(data.accuracyMeters) : null,
+  };
+}
+
+function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mysql-schema.sql") }) {
+  if (!config || config.enabled !== true) throw new Error("MilesWeb MySQL primary storage is not enabled.");
+  for (const field of ["host", "database", "user", "password"]) {
+    if (typeof config[field] !== "string" || !config[field]) throw new Error(`Missing MySQL configuration: ${field}.`);
+  }
+  const pool = mysql.createPool({
+    host: config.host,
+    port: Number(config.port || 3306),
+    database: config.database,
+    user: config.user,
+    password: config.password,
+    charset: "utf8mb4",
+    timezone: "Z",
+    waitForConnections: true,
+    connectionLimit: Math.min(10, Math.max(2, Number(config.connectionLimit || 5))),
+    queueLimit: Math.max(10, Number(config.queueLimit || 40)),
+    connectTimeout: 10000,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 0,
+    ssl: config.ssl === true ? { rejectUnauthorized: true } : undefined,
+  });
+  let initialized = false;
+
+  async function initialize() {
+    if (initialized) return;
+    const schema = fs.readFileSync(schemaPath, "utf8");
+    const connection = await pool.getConnection();
+    try {
+      for (const statement of schema.split(";").map((part) => part.trim()).filter(Boolean)) {
+        await connection.query(statement);
+      }
+      await connection.ping();
+      initialized = true;
+    } finally {
+      connection.release();
+    }
+  }
+
+  async function profile(uid, connection = pool) {
+    const pathInfo = validateDocumentPath(`users/${uid}`);
+    const [rows] = await connection.execute(
+      "SELECT document_json FROM fsm_documents WHERE path_hash=? AND is_deleted=0 LIMIT 1",
+      [pathInfo.pathHash],
+    );
+    if (!rows.length) return null;
+    return typeof rows[0].document_json === "string"
+      ? JSON.parse(rows[0].document_json)
+      : rows[0].document_json;
+  }
+
+  async function getDocument(documentPath, connection = pool) {
+    const pathInfo = validateDocumentPath(documentPath);
+    const [rows] = await connection.execute(
+      "SELECT document_path, document_json, revision, updated_at, is_deleted FROM fsm_documents WHERE path_hash=? LIMIT 1",
+      [pathInfo.pathHash],
+    );
+    if (!rows.length || rows[0].is_deleted) return null;
+    const data = typeof rows[0].document_json === "string"
+      ? JSON.parse(rows[0].document_json)
+      : rows[0].document_json;
+    return { id: pathInfo.documentId, path: documentPath, data, revision: Number(rows[0].revision), updatedAt: rows[0].updated_at };
+  }
+
+  async function putDocument(connection, documentPath, data, { expectedRevision = null, ownerUid = null } = {}) {
+    const pathInfo = validateDocumentPath(documentPath);
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new TypeError("Document data must be an object.");
+    const payload = jsonValue(data);
+    const digest = sha256Hex(payload);
+    const resolvedOwner = ownerUid || ownerOf(documentPath, data);
+    const [current] = await connection.execute(
+      "SELECT revision FROM fsm_documents WHERE path_hash=? FOR UPDATE",
+      [pathInfo.pathHash],
+    );
+    const priorRevision = current.length ? Number(current[0].revision) : 0;
+    if (expectedRevision !== null && expectedRevision !== priorRevision) {
+      const error = new Error("This record changed on another device. Refresh and retry.");
+      error.code = "aborted";
+      throw error;
+    }
+    const nextRevision = priorRevision + 1;
+    await connection.execute(
+      `INSERT INTO fsm_documents
+        (path_hash,document_path,collection_path,collection_name,document_id,owner_uid,document_json,payload_sha256,revision,is_deleted)
+       VALUES (?,?,?,?,?,?,?,?,?,0)
+       ON DUPLICATE KEY UPDATE owner_uid=VALUES(owner_uid),document_json=VALUES(document_json),
+        payload_sha256=VALUES(payload_sha256),revision=VALUES(revision),is_deleted=0,updated_at=CURRENT_TIMESTAMP(3)`,
+      [pathInfo.pathHash, pathInfo.documentPath, pathInfo.collectionPath, pathInfo.collectionName,
+        pathInfo.documentId, resolvedOwner, payload, digest, nextRevision],
+    );
+    await connection.execute("DELETE FROM fsm_document_readers WHERE path_hash=?", [pathInfo.pathHash]);
+    for (const uid of readerUids(data)) {
+      await connection.execute("INSERT IGNORE INTO fsm_document_readers(path_hash,reader_uid) VALUES (?,?)", [pathInfo.pathHash, uid]);
+    }
+    if (pathInfo.collectionName === "locations") {
+      const columns = locationColumns(data);
+      const uid = resolvedOwner || data.userId;
+      const eventId = String(data.eventId || pathInfo.documentId).slice(0, 180);
+      if (columns && typeof uid === "string" && uid) {
+        const date = /^\d{4}-\d{2}-\d{2}$/.test(data.workDate || "") ? data.workDate : null;
+        await connection.execute(
+          `INSERT INTO employee_location_events
+            (path_hash,employee_uid,event_id,work_date,captured_at,received_at,latitude,longitude,accuracy_meters,source,network_status)
+           VALUES (?,?,?,?,?,CURRENT_TIMESTAMP(3),?,?,?,?,?)
+           ON DUPLICATE KEY UPDATE captured_at=VALUES(captured_at),latitude=VALUES(latitude),longitude=VALUES(longitude),
+            accuracy_meters=VALUES(accuracy_meters),network_status=VALUES(network_status)`,
+          [pathInfo.pathHash, uid, eventId, date, mysqlDate(data.capturedAt || data.createdAt), columns.latitude,
+            columns.longitude, columns.accuracy, String(data.source || "unknown").slice(0, 32), String(data.networkStatus || "").slice(0, 24) || null],
+        );
+      }
+    }
+    return { path: documentPath, revision: nextRevision, payloadSha256: digest };
+  }
+
+  async function listDocuments(collectionPath, { actorUid, isAdmin = false, filters = [], orderBy = null, descending = false, limit = 100, offset = 0 } = {}) {
+    if (typeof collectionPath !== "string" || !collectionPath || collectionPath.split("/").length % 2 !== 1 || Buffer.byteLength(collectionPath) > 512) {
+      throw new TypeError("Invalid collection path.");
+    }
+    if (!Array.isArray(filters) || filters.length > 12) throw new TypeError("Invalid query filters.");
+    const clauses = ["d.collection_path=?", "d.is_deleted=0"];
+    const args = [collectionPath];
+    if (!isAdmin) {
+      if (!actorUid) throw Object.assign(new Error("Sign in again."), { code: "unauthenticated" });
+      clauses.push("(d.owner_uid=? OR EXISTS (SELECT 1 FROM fsm_document_readers r WHERE r.path_hash=d.path_hash AND r.reader_uid=?))");
+      args.push(actorUid, actorUid);
+    }
+    for (const filter of filters) {
+      if (!filter || !VALID_OPERATORS.has(filter.operator)) throw new TypeError("Unsupported query operator.");
+      const jsonPath = validateFieldPath(filter.field);
+      clauses.push(`JSON_EXTRACT(d.document_json, ?) ${filter.operator === "==" ? "=" : filter.operator} JSON_EXTRACT(?, '$')`);
+      args.push(jsonPath, jsonValue(filter.value));
+    }
+    const take = Math.max(1, Math.min(MAX_QUERY_LIMIT, Number.isInteger(limit) ? limit : 100));
+    const skip = Math.max(0, Math.min(1000000, Number.isInteger(offset) ? offset : 0));
+    let ordering = "d.updated_at DESC";
+    if (orderBy) {
+      const jsonPath = validateFieldPath(orderBy);
+      ordering = `JSON_UNQUOTE(JSON_EXTRACT(d.document_json, ?)) ${descending ? "DESC" : "ASC"}, d.path_hash ASC`;
+      args.push(jsonPath);
+    }
+    const sql = `SELECT d.document_path,d.document_id,d.document_json,d.revision,d.updated_at
+      FROM fsm_documents d WHERE ${clauses.join(" AND ")} ORDER BY ${ordering} LIMIT ? OFFSET ?`;
+    args.push(take, skip);
+    const [rows] = await pool.execute(sql, args);
+    return rows.map((row) => ({
+      id: row.document_id,
+      path: row.document_path,
+      data: typeof row.document_json === "string" ? JSON.parse(row.document_json) : row.document_json,
+      revision: Number(row.revision),
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  async function appendSyncEvent({ eventId, actorUid, eventType, occurredAt, payload }) {
+    if (!/^[A-Za-z0-9_-]{8,180}$/.test(eventId || "")) throw new TypeError("Invalid event identifier.");
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const actorProfile = await profile(actorUid, connection);
+      if (!actorProfile || actorProfile.accountStatus !== "active" || actorProfile.isDeleted === true) {
+        throw Object.assign(new Error("This account is unavailable."), { code: "permission-denied" });
+      }
+      const employee = actorProfile.role === "employee";
+      const administrator = ["admin", "superAdmin"].includes(actorProfile.role);
+      if (!employee && !administrator) throw Object.assign(new Error("FSM access is required."), { code: "permission-denied" });
+      const allowed = new Set(["location_capture", "attendance_check_in", "attendance_check_out", "leave_request"]);
+      if (!allowed.has(eventType)) throw Object.assign(new Error("Unsupported offline event."), { code: "invalid-argument" });
+      if (employee && eventType.startsWith("attendance_") && payload?.userId && payload.userId !== actorUid) {
+        throw Object.assign(new Error("You may only submit your own attendance."), { code: "permission-denied" });
+      }
+      const eventPayload = { ...(payload || {}), userId: actorUid, clientEventId: eventId, clientCreatedAt: occurredAt || null };
+      const [insert] = await connection.execute(
+        "INSERT IGNORE INTO fsm_sync_events(event_id,actor_uid,event_type,client_created_at,payload_json) VALUES (?,?,?,?,?)",
+        [eventId, actorUid, eventType, mysqlDate(occurredAt), jsonValue(eventPayload)],
+      );
+      if (insert.affectedRows === 0) {
+        await connection.commit();
+        return { accepted: true, duplicate: true, eventId };
+      }
+      const receivedAt = new Date().toISOString();
+      let documentPath;
+      if (eventType === "location_capture") {
+        const coords = locationColumns(eventPayload);
+        if (!coords) throw Object.assign(new Error("Location coordinates are invalid."), { code: "invalid-argument" });
+        const workDate = /^\d{4}-\d{2}-\d{2}$/.test(eventPayload.workDate || "") ? eventPayload.workDate : null;
+        documentPath = `locations/${actorUid}_${eventId}`;
+        const record = { ...eventPayload, eventId, source: eventPayload.source || "automatic", fetchStatus: "success", receivedAt, serverSyncedAt: receivedAt, syncStatus: "synced" };
+        await putDocument(connection, documentPath, record, { ownerUid: actorUid });
+      } else if (eventType.startsWith("attendance_")) {
+        const workDate = eventPayload.workDate;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate || "")) throw Object.assign(new Error("Attendance date is invalid."), { code: "invalid-argument" });
+        const direction = eventType.endsWith("check_in") ? "in" : "out";
+        documentPath = `attendance/${actorUid}_${workDate}_${direction}`;
+        const existing = await getDocument(documentPath, connection);
+        if (existing && existing.data.clientEventId !== eventId) {
+          throw Object.assign(new Error("Attendance already exists for this date; request an admin correction."), { code: "already-exists" });
+        }
+        const record = { ...eventPayload, userId: actorUid, workDate, type: direction === "in" ? "check_in" : "check_out", networkStatus: eventPayload.networkStatus || "online", capturedAt: occurredAt || receivedAt, serverReceivedAt: receivedAt, clientEventId: eventId };
+        await putDocument(connection, documentPath, record, { ownerUid: actorUid });
+      } else {
+        if (employee && eventPayload.userId !== actorUid) throw Object.assign(new Error("You may only request your own leave."), { code: "permission-denied" });
+        documentPath = `leaveRequests/${eventId}`;
+        const record = { ...eventPayload, status: "pending", createdAt: receivedAt, updatedAt: receivedAt };
+        await putDocument(connection, documentPath, record, { ownerUid: actorUid });
+      }
+      await connection.execute("UPDATE fsm_sync_events SET result_path=? WHERE event_id=?", [documentPath, eventId]);
+      await connection.commit();
+      return { accepted: true, duplicate: false, eventId, path: documentPath, serverReceivedAt: receivedAt };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  async function status() {
+    if (!initialized) return { configured: true, ready: false };
+    try {
+      await pool.execute("SELECT 1");
+      return { configured: true, ready: true };
+    } catch {
+      return { configured: true, ready: false };
+    }
+  }
+
+  return { initialize, profile, getDocument, putDocument, listDocuments, appendSyncEvent, status, close: () => pool.end() };
+}
+
+module.exports = { createMysqlStore, validateDocumentPath, validateFieldPath, ownerOf, readerUids, sha256Hex };
