@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'primary_data_store.dart';
 import 'visitor_analytics.dart';
 
 class MarketingDashboardPage extends StatefulWidget {
@@ -521,16 +522,17 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
     BuildContext context,
     Map<String, dynamic> data,
     Map<String, dynamic> geo,
-  ) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-    stream: FirebaseFirestore.instance
-        .collection('crawlRuns')
-        .orderBy('createdAt', descending: true)
-        .limit(40)
-        .snapshots(),
+  ) => StreamBuilder<List<Map<String, dynamic>>>(
+    stream: const PrimaryDataStore().watchQuery(
+      collectionPath: 'crawlRuns',
+      orderBy: 'createdAt',
+      descending: true,
+      limit: 40,
+    ),
     builder: (context, snapshot) {
       final audits =
-          snapshot.data?.docs
-              .map((doc) => doc.data())
+          snapshot.data
+              ?.map((row) => Map<String, dynamic>.from(row['data'] as Map))
               .where((row) => row['runType'] == 'website_audit')
               .toList() ??
           <Map<String, dynamic>>[];
@@ -630,21 +632,26 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
   Widget _searchConsoleSnapshot(BuildContext context) => _panel(
     context,
     'Search Console snapshots · manual archive',
-    StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('crawlRuns')
-          .orderBy('createdAt', descending: true)
-          .limit(50)
-          .snapshots(),
+    StreamBuilder<List<Map<String, dynamic>>>(
+      stream: const PrimaryDataStore().watchQuery(
+        collectionPath: 'crawlRuns',
+        orderBy: 'createdAt',
+        descending: true,
+        limit: 50,
+      ),
       builder: (context, snapshot) {
         final records =
-            snapshot.data?.docs
-                .where(
-                  (doc) => doc.data()['runType'] == 'search_console_snapshot',
+            snapshot.data
+                ?.where(
+                  (row) =>
+                      (row['data'] as Map?)?['runType'] ==
+                      'search_console_snapshot',
                 )
                 .toList() ??
             const [];
-        final latest = records.isEmpty ? null : records.first.data();
+        final latest = records.isEmpty
+            ? null
+            : Map<String, dynamic>.from(records.first['data'] as Map);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -900,23 +907,32 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
 
     if (saved == true) {
       try {
-        await FirebaseFirestore.instance.collection('crawlRuns').add({
-          'runType': 'search_console_snapshot',
-          'status': 'captured',
-          'source': 'Google Search Console · manual report',
-          'property': 'https://echelbee.in/',
-          'periodStart': periodStart.text.trim(),
-          'periodEnd': periodEnd.text.trim(),
-          'clicks': int.parse(clicks.text.trim()),
-          'impressionsDisplay': impressions.text.trim(),
-          'impressionsApprox': _approximateCount(impressions.text.trim()),
-          'averageCtr': double.parse(ctr.text.trim()),
-          'averageCtrDisplay': '${double.parse(ctr.text.trim())}%',
-          'averagePosition': double.parse(position.text.trim()),
-          'notes': notes.text.trim(),
-          'requestedByUid': widget.administratorUid,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
+        final now = DateTime.now().toUtc();
+        final id = 'search_console_${now.microsecondsSinceEpoch}';
+        await const PrimaryDataStore().commitAdminChanges([
+          {
+            'path': 'crawlRuns/$id',
+            'operation': 'set',
+            'merge': false,
+            'data': {
+              'runType': 'search_console_snapshot',
+              'status': 'captured',
+              'source': 'Google Search Console · manual report',
+              'property': 'https://echelbee.in/',
+              'periodStart': periodStart.text.trim(),
+              'periodEnd': periodEnd.text.trim(),
+              'clicks': int.parse(clicks.text.trim()),
+              'impressionsDisplay': impressions.text.trim(),
+              'impressionsApprox': _approximateCount(impressions.text.trim()),
+              'averageCtr': double.parse(ctr.text.trim()),
+              'averageCtrDisplay': '${double.parse(ctr.text.trim())}%',
+              'averagePosition': double.parse(position.text.trim()),
+              'notes': notes.text.trim(),
+              'requestedByUid': widget.administratorUid,
+              'createdAt': now,
+            },
+          },
+        ]);
       } catch (error) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1293,16 +1309,20 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
   Widget _workLog(BuildContext context, int visits, int leads) => _panel(
     context,
     'Marketing work and measured trend · 30 days',
-    StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('crawlRuns')
-          .orderBy('createdAt', descending: true)
-          .limit(50)
-          .snapshots(),
+    StreamBuilder<List<Map<String, dynamic>>>(
+      stream: const PrimaryDataStore().watchQuery(
+        collectionPath: 'crawlRuns',
+        orderBy: 'createdAt',
+        descending: true,
+        limit: 50,
+      ),
       builder: (context, snapshot) {
         final records =
-            snapshot.data?.docs
-                .where((doc) => doc.data()['runType'] == 'marketing_action')
+            snapshot.data
+                ?.where(
+                  (row) =>
+                      (row['data'] as Map?)?['runType'] == 'marketing_action',
+                )
                 .toList() ??
             const [];
         return Column(
@@ -1320,8 +1340,8 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
               const Text(
                 'No marketing actions logged yet. Use the button to record SEO, GEO or AEO changes and save a before-change baseline.',
               ),
-            ...records.take(10).map((doc) {
-              final item = doc.data();
+            ...records.take(10).map((row) {
+              final item = Map<String, dynamic>.from(row['data'] as Map);
               final deltaVisits = visits - _num(item['baselineVisits30d']);
               final deltaLeads = leads - _num(item['baselineLeads30d']);
               return ListTile(
@@ -1390,16 +1410,25 @@ class _MarketingDashboardPageState extends State<MarketingDashboardPage> {
       ),
     );
     if (saved == true) {
-      await FirebaseFirestore.instance.collection('crawlRuns').add({
-        'runType': 'marketing_action',
-        'status': 'recorded',
-        'category': area,
-        'title': title.text.trim(),
-        'requestedByUid': widget.administratorUid,
-        'createdAt': FieldValue.serverTimestamp(),
-        'baselineVisits30d': visits,
-        'baselineLeads30d': leads,
-      });
+      final now = DateTime.now().toUtc();
+      final id = 'marketing_action_${now.microsecondsSinceEpoch}';
+      await const PrimaryDataStore().commitAdminChanges([
+        {
+          'path': 'crawlRuns/$id',
+          'operation': 'set',
+          'merge': false,
+          'data': {
+            'runType': 'marketing_action',
+            'status': 'recorded',
+            'category': area,
+            'title': title.text.trim(),
+            'requestedByUid': widget.administratorUid,
+            'createdAt': now,
+            'baselineVisits30d': visits,
+            'baselineLeads30d': leads,
+          },
+        },
+      ]);
     }
     title.dispose();
   }
