@@ -92,6 +92,20 @@ class PrimaryDataStore {
     return Map<String, dynamic>.from(_decodeValue(document) as Map);
   }
 
+  Stream<Map<String, dynamic>?> watchDocument({
+    required String path,
+    Duration refreshInterval = const Duration(seconds: 15),
+  }) async* {
+    while (true) {
+      try {
+        yield await getDocument(path);
+      } catch (error, stackTrace) {
+        yield* Stream<Map<String, dynamic>?>.error(error, stackTrace);
+      }
+      await Future<void>.delayed(refreshInterval);
+    }
+  }
+
   Future<List<Map<String, dynamic>>> query({
     required String collectionPath,
     List<Map<String, dynamic>> filters = const [],

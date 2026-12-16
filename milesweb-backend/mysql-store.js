@@ -678,6 +678,253 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     }
   }
 
+  async function updateWorkOrder({ actorUid, workOrderId, updates, actorUsername = "" }) {
+    if (typeof workOrderId !== "string" || !/^[A-Za-z0-9_-]{1,180}$/.test(workOrderId)) {
+      throw Object.assign(new Error("Choose a valid work order."), { code: "invalid-argument" });
+    }
+    if (!updates || typeof updates !== "object" || Array.isArray(updates)) {
+      throw Object.assign(new Error("The work update is invalid."), { code: "invalid-argument" });
+    }
+    const patch = {};
+    if (updates.status !== undefined) {
+      if (!["in_progress", "on_hold", "completed", "assigned", "closed"].includes(updates.status)) {
+        throw Object.assign(new Error("Choose a valid work status."), { code: "invalid-argument" });
+      }
+      patch.status = updates.status;
+    }
+    if (updates.holdReason !== undefined) {
+      patch.holdReason = String(updates.holdReason).trim().slice(0, 2000);
+    }
+    if (updates.engineerNotes !== undefined) {
+      patch.engineerNotes = String(updates.engineerNotes).trim().slice(0, 4000);
+    }
+    if (updates.reportData !== undefined) {
+      if (!updates.reportData || typeof updates.reportData !== "object" || Array.isArray(updates.reportData)) {
+        throw Object.assign(new Error("The field report is invalid."), { code: "invalid-argument" });
+      }
+      patch.reportData = updates.reportData;
+    }
+    if (updates.reportPdfBase64 !== undefined) {
+      const pdf = updates.reportPdfBase64;
+      if (typeof pdf !== "string" || pdf.length > 900000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(pdf)) {
+        throw Object.assign(new Error("The report PDF is invalid or too large."), { code: "invalid-argument" });
+      }
+      patch.reportPdfBase64 = pdf;
+    }
+    const addEngineerUids = updates.addEngineerUids === undefined ? [] : updates.addEngineerUids;
+    if (!Array.isArray(addEngineerUids) || addEngineerUids.length > 40 || addEngineerUids.some((uid) => typeof uid !== "string" || !/^[A-Za-z0-9_-]{1,160}$/.test(uid))) {
+      throw Object.assign(new Error("The engineer assignment is invalid."), { code: "invalid-argument" });
+    }
+    if (updates.tatHours !== undefined) {
+      const hours = Number(updates.tatHours);
+      if (!Number.isInteger(hours) || hours < 1 || hours > 720) throw Object.assign(new Error("Enter a valid turnaround time."), { code: "invalid-argument" });
+      patch.tatHours = hours;
+    }
+    if (updates.distanceFromJaipurKm !== undefined) {
+      const distance = Number(updates.distanceFromJaipurKm);
+      if (!Number.isFinite(distance) || distance < 0 || distance > 100000) throw Object.assign(new Error("Enter a valid distance."), { code: "invalid-argument" });
+      patch.distanceFromJaipurKm = distance;
+    }
+    const assignmentSource = updates.assignmentSource === "auto_assignment" ? "auto_assignment" : "admin_assignment";
+    if (Object.keys(patch).length === 0) {
+      if (addEngineerUids.length === 0) throw Object.assign(new Error("There are no work-order changes to save."), { code: "invalid-argument" });
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const actorProfile = await profile(actorUid, connection);
+      if (!actorProfile || actorProfile.accountStatus !== "active" || actorProfile.isDeleted === true) {
+        throw Object.assign(new Error("This account is unavailable."), { code: "permission-denied" });
+      }
+      const isAdmin = isAdminRole(actorProfile.role);
+      if (!isAdmin && actorProfile.role !== "employee") {
+        throw Object.assign(new Error("FSM access is required."), { code: "permission-denied" });
+      }
+      const workPath = `serviceCalls/${workOrderId}`;
+      const work = await getDocument(workPath, connection);
+      if (!work || work.data.isDeleted === true) {
+        throw Object.assign(new Error("This work order is no longer available."), { code: "not-found" });
+      }
+      const current = work.data;
+      const assigned = new Set([
+        ...(Array.isArray(current.assignedEngineerUids) ? current.assignedEngineerUids : []),
+        ...(typeof current.assignedToUid === "string" ? [current.assignedToUid] : []),
+      ]);
+      if (!isAdmin && !assigned.has(actorUid)) {
+        throw Object.assign(new Error("This work order is not assigned to your account."), { code: "permission-denied" });
+      }
+      if (!isAdmin && (addEngineerUids.length > 0 || patch.tatHours !== undefined || patch.distanceFromJaipurKm !== undefined || ["assigned", "closed"].includes(patch.status))) {
+        throw Object.assign(new Error("Administrator access is required for assignment, turnaround, or closure changes."), { code: "permission-denied" });
+      }
+      if (["closed", "cancelled", "resolved"].includes(String(current.status || "").toLowerCase())) {
+        throw Object.assign(new Error("This work order has already been closed."), { code: "failed-precondition" });
+      }
+      const newEngineers = [...new Set(addEngineerUids)].filter((uid) => !assigned.has(uid));
+      for (const uid of newEngineers) {
+        const engineer = await profile(uid, connection);
+        if (!engineer || engineer.role !== "employee" || engineer.accountStatus !== "active" || engineer.isDeleted === true) {
+          throw Object.assign(new Error("One or more selected engineers are no longer active."), { code: "failed-precondition" });
+        }
+      }
+      if (newEngineers.length) {
+        const combined = [...assigned, ...newEngineers];
+        patch.assignedEngineerUids = combined;
+        patch.assignedToUid = combined[0] || "";
+        patch.assignedByUid = actorUid;
+        patch.assignedAt = new Date().toISOString();
+        const record = {
+          engineerUids: newEngineers,
+          assignedByUid: actorUid,
+          assignedAt: patch.assignedAt,
+          source: assignmentSource,
+        };
+        patch.assignmentHistory = [...(Array.isArray(current.assignmentHistory) ? current.assignmentHistory : []), record];
+        if (!current.status || current.status === "unassigned") patch.status = "assigned";
+      }
+      if (updates.requireUnassigned === true && (assigned.size > 0 || !["", "unassigned"].includes(String(current.status || "")))) {
+        throw Object.assign(new Error("This work order has already been assigned."), { code: "failed-precondition" });
+      }
+      if (patch.tatHours !== undefined || patch.distanceFromJaipurKm !== undefined) {
+        const hours = patch.tatHours ?? Number(current.tatHours);
+        if (!Number.isInteger(hours) || hours < 1 || hours > 720) throw Object.assign(new Error("Set the turnaround time before saving the due date."), { code: "failed-precondition" });
+        const rawCreated = current.createdAt?.value || current.createdAt;
+        const created = rawCreated ? new Date(rawCreated) : new Date();
+        const base = Number.isFinite(created.getTime()) ? created.getTime() : Date.now();
+        patch.dueAt = new Date(base + hours * 3600000).toISOString();
+        patch.tatSetByUid = actorUid;
+        patch.tatSetAt = new Date().toISOString();
+      }
+      if (patch.status === "on_hold" && patch.holdReason && patch.holdReason.length < 3) {
+        throw Object.assign(new Error("Add a short remark before placing the work on hold."), { code: "invalid-argument" });
+      }
+      if (patch.status === "completed") {
+        if (!patch.reportData || !patch.reportPdfBase64) {
+          throw Object.assign(new Error("Submit the completed report and PDF before closing this visit."), { code: "failed-precondition" });
+        }
+        const report = patch.reportData;
+        if (!report.customerName && !current.customerName) {
+          throw Object.assign(new Error("A customer name is required in the completed report."), { code: "failed-precondition" });
+        }
+      }
+      if (patch.status === "closed" && (!current.reportPdfBase64 || !current.reportData)) {
+        throw Object.assign(new Error("This work order cannot be closed until its engineer submits the report PDF."), { code: "failed-precondition" });
+      }
+      const now = new Date().toISOString();
+      const username = actorUsername || actorProfile.username || actorProfile.fullName || actorUid;
+      const next = {
+        ...current,
+        ...patch,
+        updatedAt: now,
+        statusUpdatedAt: now,
+        statusUpdatedByUid: actorUid,
+        updatedByUid: actorUid,
+        ...(patch.status === "in_progress" && !current.startedAt ? { startedAt: now } : {}),
+        ...(patch.status === "completed" ? {
+          completedAt: now,
+          reportSubmittedAt: now,
+          reportSubmittedByUid: actorUid,
+          engineerName: actorProfile.fullName || username,
+          engineerUsername: actorProfile.username || username,
+        } : {}),
+      };
+      const machineId = typeof current.machineId === "string" ? current.machineId : "";
+      if (newEngineers.length && machineId) {
+        const machinePath = `machines/${machineId}`;
+        const machine = await getDocument(machinePath, connection);
+        if (machine && machine.data.isDeleted !== true) {
+          const readers = [...new Set([
+            ...(Array.isArray(machine.data.historyReaderUids) ? machine.data.historyReaderUids : []),
+            ...newEngineers,
+          ])];
+          await putDocument(connection, machinePath, { ...machine.data, historyReaderUids: readers, updatedAt: now }, {
+            expectedRevision: machine.revision,
+            ownerUid: machine.ownerUid,
+          });
+        }
+      }
+      if (patch.status === "completed" && machineId) {
+        const machinePath = `machines/${machineId}`;
+        const machine = await getDocument(machinePath, connection);
+        if (machine && machine.data.isDeleted !== true) {
+          const report = patch.reportData;
+          const values = report.templateValues && typeof report.templateValues === "object" ? report.templateValues : {};
+          const replacementParts = [];
+          for (let index = 1; index <= 11; index++) {
+            const prefix = `SparePart${index}`;
+            const description = values[`${prefix}Description`];
+            const quantity = Number(values[`${prefix}QuantityUsed`]);
+            if (description && quantity > 0) {
+              replacementParts.push({
+                description: String(description).slice(0, 240),
+                partNumber: String(values[`${prefix}PartNumber`] || "").slice(0, 120),
+                serialNumber: String(values[`${prefix}SerialNumber`] || "").slice(0, 120),
+                quantityUsed: quantity,
+              });
+            }
+          }
+          const meterReadings = Object.fromEntries(
+            Object.entries(values).filter(([key]) => key.startsWith("Meter")),
+          );
+          const history = {
+            workOrderId,
+            serviceCallNumber: current.serviceCallNumber || current.callNumber || "",
+            type: current.workType || "service",
+            workType: current.workType || "service",
+            status: "completed",
+            reportData: report,
+            engineerUid: actorUid,
+            engineerName: actorProfile.fullName || username,
+            engineerUsername: actorProfile.username || username,
+            replacementParts,
+            parts: Array.isArray(report.parts) ? report.parts : replacementParts,
+            meterReadings,
+            remarks: report.workPerformed || report.engineerRemarks || current.scope || "",
+            performedAt: now,
+            completedAt: now,
+            createdAt: now,
+          };
+          const readers = [...new Set([
+            ...(Array.isArray(machine.data.historyReaderUids) ? machine.data.historyReaderUids : []),
+            ...assigned,
+          ])];
+          await putDocument(connection, `${machinePath}/serviceHistory/${workOrderId}`, history, { ownerUid: actorUid });
+          const timelineId = `work_${workOrderId}_${sha256Hex(stableJson(report)).slice(0, 12)}`;
+          await putDocument(connection, `${machinePath}/timeline/${timelineId}`, {
+            ...history,
+            type: current.workType === "installation" ? "installation_completed" : "service_completed",
+            source: "serviceCalls",
+            actorUid,
+            actorUsername: username,
+          }, { ownerUid: actorUid });
+          await putDocument(connection, machinePath, {
+            ...machine.data,
+            historyReaderUids: readers,
+            lastServiceAt: now,
+            updatedAt: now,
+          }, { expectedRevision: machine.revision, ownerUid: machine.ownerUid });
+          next.machineHistoryIndexed = true;
+        }
+      }
+      const saved = await putDocument(connection, workPath, next, {
+        expectedRevision: work.revision,
+        ownerUid: work.ownerUid || ownerOf(workPath, next),
+      });
+      const auditId = `work_${sha256Hex(`${actorUid}:${workOrderId}:${saved.revision}:${Date.now()}`).slice(0, 40)}`;
+      await connection.execute(
+        "INSERT INTO fsm_audit_events(audit_id,actor_uid,action,target_path,before_json,after_json,reason,occurred_at) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP(3))",
+        [auditId, actorUid, `work_order_${patch.status || "updated"}`, workPath, jsonValue({ status: current.status }), jsonValue({ status: next.status }), null],
+      );
+      await connection.commit();
+      return { saved: true, workOrderId, status: next.status, workOrder: next, addedCount: newEngineers.length };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   async function importSnapshotDocument(documentPath, data, sourceHash, isDeleted = false) {
     const pathInfo = validateDocumentPath(documentPath);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new TypeError("Snapshot document data must be an object.");
@@ -867,7 +1114,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     }
   }
 
-  return { initialize, profile, getDocument, putDocument, mirrorFirestoreDocument, listDocuments, hasReader, listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord, commitDocuments, reviewLeaveRequest, appendSyncEvent, status, close: () => pool.end() };
+  return { initialize, profile, getDocument, putDocument, mirrorFirestoreDocument, listDocuments, hasReader, listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord, commitDocuments, reviewLeaveRequest, updateWorkOrder, appendSyncEvent, status, close: () => pool.end() };
 }
 
 module.exports = { createMysqlStore, validateDocumentPath, validateFieldPath, ownerOf, readerUids, sha256Hex };

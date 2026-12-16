@@ -103,12 +103,24 @@ function createMysqlPrimaryActions(store) {
     if (who.employee && !isSharedRootCollection(data.collectionPath) && !(parts.length === 1 && EMPLOYEE_QUERY_COLLECTIONS.has(collectionName)) && !allowedNestedMachineHistory) {
       throw new ApiError("permission-denied", "This list is not available to employee accounts.");
     }
+    let employeeMachineHistoryAccess = false;
+    if (who.employee && allowedNestedMachineHistory) {
+      const parentPath = `machines/${parts[1]}`;
+      const parent = await store.getDocument(parentPath);
+      employeeMachineHistoryAccess =
+        parent?.ownerUid === who.uid ||
+        (Array.isArray(parent?.data?.historyReaderUids) && parent.data.historyReaderUids.includes(who.uid)) ||
+        await store.hasReader(parentPath, who.uid);
+      if (!employeeMachineHistoryAccess) {
+        throw new ApiError("permission-denied", "This machine history is not assigned to your account.");
+      }
+    }
     if (parts.length % 2 !== 1 || parts.some((part) => !part || part === "." || part === "..")) {
       throw new ApiError("invalid-argument", "Choose a valid record list.");
     }
     const rows = await store.listDocuments(data.collectionPath, {
       actorUid: who.uid,
-      isAdmin: who.admin || isSharedRootCollection(data.collectionPath),
+      isAdmin: who.admin || isSharedRootCollection(data.collectionPath) || employeeMachineHistoryAccess,
       filters: data.filters || [],
       orderBy: data.orderBy || null,
       descending: data.descending === true,
@@ -172,6 +184,26 @@ function createMysqlPrimaryActions(store) {
       });
     } catch (error) {
       if (["permission-denied", "invalid-argument", "not-found", "failed-precondition", "already-exists", "aborted"].includes(error.code)) {
+        throw new ApiError(error.code, error.message);
+      }
+      throw error;
+    }
+  };
+
+  actions.updateWorkOrder = async ({ auth, data }) => {
+    const who = await actor(auth);
+    if (typeof data?.workOrderId !== "string" || !data.updates || typeof data.updates !== "object" || Array.isArray(data.updates)) {
+      throw new ApiError("invalid-argument", "Choose a work order and valid updates.");
+    }
+    try {
+      return await store.updateWorkOrder({
+        actorUid: who.uid,
+        actorUsername: who.profile.username || who.profile.fullName || who.uid,
+        workOrderId: data.workOrderId,
+        updates: data.updates,
+      });
+    } catch (error) {
+      if (["permission-denied", "invalid-argument", "not-found", "failed-precondition", "aborted"].includes(error.code)) {
         throw new ApiError(error.code, error.message);
       }
       throw error;

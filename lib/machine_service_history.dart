@@ -1,11 +1,20 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
+import 'primary_data_store.dart';
+
 import 'customer_directory.dart';
 import 'fsm_backend.dart';
 import 'work_order_policy.dart';
 
 String _clean(Object? value) => value is String ? value.trim() : '';
+DateTime? _historyDate(Object? value) {
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  if (value is String) return DateTime.tryParse(value);
+  return null;
+}
+
 String _first(Iterable<Object?> values) =>
     values.map(_clean).firstWhere((v) => v.isNotEmpty, orElse: () => '');
 Map<String, dynamic> _asMap(Object? value) =>
@@ -262,9 +271,6 @@ class _MachineHistory extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final machine = FirebaseFirestore.instance
-        .collection('machines')
-        .doc(machineId);
     final serial = _first([
       details['machineSerialNumber'],
       details['serialNumber'],
@@ -294,11 +300,13 @@ class _MachineHistory extends StatelessWidget {
           ),
           const Divider(height: 24),
           Expanded(
-            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: machine
-                  .collection('serviceHistory')
-                  .orderBy('completedAt', descending: true)
-                  .snapshots(),
+            child: StreamBuilder<List<Map<String, dynamic>>>(
+              stream: const PrimaryDataStore().watchQuery(
+                collectionPath: 'machines/$machineId/serviceHistory',
+                orderBy: 'completedAt',
+                descending: true,
+                limit: 500,
+              ),
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return const Center(
@@ -309,14 +317,19 @@ class _MachineHistory extends StatelessWidget {
                 }
                 if (!snapshot.hasData)
                   return const Center(child: CircularProgressIndicator());
-                final entries = snapshot.data!.docs.toList()
-                  ..sort(
-                    (a, b) =>
-                        _visitSortTime(b.data())
-                            .compareTo(_visitSortTime(a.data())),
-                  );
+                final entries = [...snapshot.data!]
+                  ..sort((a, b) {
+                    final aData = Map<String, dynamic>.from(
+                      (a['data'] as Map?) ?? const {},
+                    );
+                    final bData = Map<String, dynamic>.from(
+                      (b['data'] as Map?) ?? const {},
+                    );
+                    return _visitSortTime(bData)
+                        .compareTo(_visitSortTime(aData));
+                  });
                 final latestService = entries.indexWhere(
-                  (doc) => doc.data()['workType'] != 'installation',
+                  (doc) => (doc['data'] as Map?)?['workType'] != 'installation',
                 );
                 if (entries.isEmpty) {
                   return const Center(
@@ -328,7 +341,9 @@ class _MachineHistory extends StatelessWidget {
                 return ListView.builder(
                   itemCount: entries.length,
                   itemBuilder: (context, index) {
-                    final entry = entries[index].data();
+                    final entry = Map<String, dynamic>.from(
+                      (entries[index]['data'] as Map?) ?? const {},
+                    );
                     final type = entry['workType'] == 'installation'
                         ? 'Installation'
                         : 'Service visit';
@@ -339,7 +354,7 @@ class _MachineHistory extends StatelessWidget {
                     final time = _visitTime(context, entry);
                     return Card(
                       child: ExpansionTile(
-                        key: PageStorageKey(entries[index].id),
+                        key: PageStorageKey(entries[index]['id']),
                         initiallyExpanded: index == 0 || index == latestService,
                         title: Text(
                           index == latestService
@@ -412,7 +427,7 @@ class _MachineHistory extends StatelessWidget {
 
   DateTime _visitSortTime(Map<String, dynamic> entry) {
     final stamp = entry['completedAt'];
-    final fallback = stamp is Timestamp ? stamp.toDate() : DateTime(1970);
+    final fallback = _historyDate(stamp) ?? DateTime(1970);
     final match = RegExp(
       r'^(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})(?: (\d{1,2}):(\d{2}))?$',
     ).firstMatch(_clean(entry['reportedServiceTime']));
@@ -433,8 +448,8 @@ class _MachineHistory extends StatelessWidget {
     final reported = _clean(entry['reportedServiceTime']);
     if (reported.isNotEmpty) return reported;
     final stamp = entry['completedAt'];
-    if (stamp is! Timestamp) return 'Time unavailable';
-    final date = stamp.toDate();
+    final date = _historyDate(stamp);
+    if (date == null) return 'Time unavailable';
     final format = MaterialLocalizations.of(context);
     return '${format.formatShortDate(date)} ${format.formatTimeOfDay(TimeOfDay.fromDateTime(date))}';
   }

@@ -33,6 +33,7 @@ Future<Map<String, dynamic>> callFsmBackend(
     'reviewLateDeduction',
     'bulkAttendanceReview',
     'reviewLeaveRequest',
+    'updateWorkOrder',
     'machineUpsert',
     'machineBulkImport',
     'machineDirectory',

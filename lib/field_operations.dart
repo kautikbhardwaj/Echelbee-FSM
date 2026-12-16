@@ -18,11 +18,113 @@ import 'field_report_templates.dart';
 import 'firestore_error_messages.dart';
 import 'machine_service_history.dart';
 import 'fsm_backend.dart';
+import 'primary_data_store.dart';
 import 'pdf_download.dart';
 import 'work_order_policy.dart';
 import 'trash_center.dart';
 
 const _jaipurAutoAssignLimitKm = 80.0;
+
+class _WorkOrderRecord {
+  const _WorkOrderRecord({required this.id, required this.value});
+
+  factory _WorkOrderRecord.fromPrimaryRow(Map<String, dynamic> row) =>
+      _WorkOrderRecord(
+        id: row['id'] as String? ?? '',
+        value: Map<String, dynamic>.from((row['data'] as Map?) ?? const {}),
+      );
+
+  final String id;
+  final Map<String, dynamic> value;
+
+  Map<String, dynamic> data() => value;
+
+  DocumentReference<Map<String, dynamic>> get reference =>
+      FirebaseFirestore.instance.collection('serviceCalls').doc(id);
+}
+
+class _MachineRecord {
+  const _MachineRecord({required this.id, required this.value});
+
+  factory _MachineRecord.fromPrimaryRow(Map<String, dynamic> row) =>
+      _MachineRecord(
+        id: row['id'] as String? ?? '',
+        value: Map<String, dynamic>.from((row['data'] as Map?) ?? const {}),
+      );
+
+  final String id;
+  final Map<String, dynamic> value;
+
+  Map<String, dynamic> data() => value;
+
+  DocumentReference<Map<String, dynamic>> get reference =>
+      FirebaseFirestore.instance.collection('machines').doc(id);
+}
+
+class _EmployeeOption {
+  const _EmployeeOption({required this.id, required this.value});
+
+  factory _EmployeeOption.fromPrimaryRow(Map<String, dynamic> row) =>
+      _EmployeeOption(
+        id: row['id'] as String? ?? '',
+        value: Map<String, dynamic>.from((row['data'] as Map?) ?? const {}),
+      );
+
+  final String id;
+  final Map<String, dynamic> value;
+
+  Map<String, dynamic> data() => value;
+}
+
+Stream<List<_WorkOrderRecord>> _watchWorkOrders({String? employeeUid}) =>
+    _watchAllPrimary(collectionPath: 'serviceCalls').map(
+      (rows) => rows
+          .map(_WorkOrderRecord.fromPrimaryRow)
+          .where((job) => job.id.isNotEmpty && job.data()['isDeleted'] != true)
+          .where(
+            (job) =>
+                employeeUid == null ||
+                _fieldWorkEngineerUids(job.data()).contains(employeeUid),
+          )
+          .toList(growable: false),
+    );
+
+Stream<List<_MachineRecord>> _watchMachines() =>
+    _watchAllPrimary(collectionPath: 'machines').map(
+      (rows) => rows
+          .map(_MachineRecord.fromPrimaryRow)
+          .where(
+            (machine) =>
+                machine.id.isNotEmpty && machine.data()['isDeleted'] != true,
+          )
+          .toList(growable: false),
+    );
+
+Stream<List<Map<String, dynamic>>> _watchAllPrimary({
+  required String collectionPath,
+  Duration refreshInterval = const Duration(seconds: 15),
+}) async* {
+  while (true) {
+    try {
+      final rows = <Map<String, dynamic>>[];
+      var offset = 0;
+      while (true) {
+        final page = await const PrimaryDataStore().query(
+          collectionPath: collectionPath,
+          limit: 500,
+          offset: offset,
+        );
+        rows.addAll(page);
+        if (page.length < 500) break;
+        offset += page.length;
+      }
+      yield rows;
+    } catch (error, stackTrace) {
+      yield* Stream<List<Map<String, dynamic>>>.error(error, stackTrace);
+    }
+    await Future<void>.delayed(refreshInterval);
+  }
+}
 
 class AdminFieldOperationsPage extends StatefulWidget {
   const AdminFieldOperationsPage({
@@ -40,8 +142,6 @@ class AdminFieldOperationsPage extends StatefulWidget {
 }
 
 class _AdminFieldOperationsPageState extends State<AdminFieldOperationsPage> {
-  final _db = FirebaseFirestore.instance;
-
   Future<void> _createJob() async {
     await showDialog<void>(
       context: context,
@@ -50,7 +150,7 @@ class _AdminFieldOperationsPageState extends State<AdminFieldOperationsPage> {
     );
   }
 
-  Future<void> _openJob(QueryDocumentSnapshot<Map<String, dynamic>> job) async {
+  Future<void> _openJob(_WorkOrderRecord job) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -64,9 +164,7 @@ class _AdminFieldOperationsPageState extends State<AdminFieldOperationsPage> {
     );
   }
 
-  Future<void> _moveJobToTrash(
-    QueryDocumentSnapshot<Map<String, dynamic>> job,
-  ) async {
+  Future<void> _moveJobToTrash(_WorkOrderRecord job) async {
     final data = job.data();
     final title = data['title'] as String? ?? 'Work order';
     final confirmed = await showDialog<bool>(
@@ -112,12 +210,19 @@ class _AdminFieldOperationsPageState extends State<AdminFieldOperationsPage> {
 
   Future<void> _setAutoAssign(bool enabled) async {
     try {
-      await _db.collection('appSettings').doc('fieldOperations').set({
-        'autoAssignEnabled': enabled,
-        'autoAssignLimitKm': _jaipurAutoAssignLimitKm,
-        'updatedByUid': widget.administratorUid,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await const PrimaryDataStore().commitAdminChanges([
+        {
+          'path': 'appSettings/fieldOperations',
+          'operation': 'set',
+          'merge': true,
+          'data': {
+            'autoAssignEnabled': enabled,
+            'autoAssignLimitKm': _jaipurAutoAssignLimitKm,
+            'updatedByUid': widget.administratorUid,
+            'updatedAt': DateTime.now(),
+          },
+        },
+      ]);
     } on FirebaseException catch (error) {
       _message(firestoreActionError(error, 'Updating auto-assignment'));
     }
@@ -204,8 +309,8 @@ class _AdminWorkOrdersView extends StatefulWidget {
 
   final String administratorUid;
   final String initialFilter;
-  final ValueChanged<QueryDocumentSnapshot<Map<String, dynamic>>> onOpenJob;
-  final ValueChanged<QueryDocumentSnapshot<Map<String, dynamic>>> onMoveToTrash;
+  final ValueChanged<_WorkOrderRecord> onOpenJob;
+  final ValueChanged<_WorkOrderRecord> onMoveToTrash;
   final ValueChanged<bool> onAutoAssignChanged;
 
   @override
@@ -262,18 +367,13 @@ class _AdminWorkOrdersViewState extends State<_AdminWorkOrdersView> {
   }
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-    stream: FirebaseFirestore.instance
-        .collection('appSettings')
-        .doc('fieldOperations')
-        .snapshots(),
+  Widget build(BuildContext context) => StreamBuilder<Map<String, dynamic>?>(
+    stream: const PrimaryDataStore().watchDocument(
+      path: 'appSettings/fieldOperations',
+    ),
     builder: (context, settingsSnapshot) =>
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance
-              .collection('serviceCalls')
-              .snapshots(),
+        StreamBuilder<List<_WorkOrderRecord>>(
+          stream: _watchWorkOrders(),
           builder: (context, jobsSnapshot) {
             if (jobsSnapshot.hasError) {
               return const Center(
@@ -284,7 +384,7 @@ class _AdminWorkOrdersViewState extends State<_AdminWorkOrdersView> {
               return const Center(child: CircularProgressIndicator());
             }
             final allJobs =
-                jobsSnapshot.data!.docs
+                jobsSnapshot.data!
                     .where((job) => job.data()['isDeleted'] != true)
                     .toList()
                   ..sort(
@@ -316,7 +416,9 @@ class _AdminWorkOrdersViewState extends State<_AdminWorkOrdersView> {
                       _matchesSearch(job.data(), query),
                 )
                 .toList();
-            final settings = settingsSnapshot.data?.data() ?? const {};
+            final settings = Map<String, dynamic>.from(
+              (settingsSnapshot.data?['data'] as Map?) ?? const {},
+            );
             final autoAssign = settings['autoAssignEnabled'] == true;
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
@@ -428,7 +530,7 @@ class _AdminWorkOrdersViewState extends State<_AdminWorkOrdersView> {
 class _AdminReportsView extends StatefulWidget {
   const _AdminReportsView({required this.onOpenJob});
 
-  final ValueChanged<QueryDocumentSnapshot<Map<String, dynamic>>> onOpenJob;
+  final ValueChanged<_WorkOrderRecord> onOpenJob;
 
   @override
   State<_AdminReportsView> createState() => _AdminReportsViewState();
@@ -518,10 +620,7 @@ class _AdminReportsViewState extends State<_AdminReportsView> {
     return !date.isBefore(first) && date.isBefore(afterLast);
   }
 
-  bool _matchesSearch(
-    QueryDocumentSnapshot<Map<String, dynamic>> job,
-    String query,
-  ) {
+  bool _matchesSearch(_WorkOrderRecord job, String query) {
     if (query.isEmpty) return true;
     final data = job.data();
     final values = _templateValues(data);
@@ -562,9 +661,7 @@ class _AdminReportsViewState extends State<_AdminReportsView> {
     });
   }
 
-  Future<void> _downloadReport(
-    QueryDocumentSnapshot<Map<String, dynamic>> job,
-  ) async {
+  Future<void> _downloadReport(_WorkOrderRecord job) async {
     final data = job.data();
     final encoded = data['reportPdfBase64'] as String? ?? '';
     if (encoded.isEmpty) return;
@@ -591,10 +688,8 @@ class _AdminReportsViewState extends State<_AdminReportsView> {
       '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-    stream: FirebaseFirestore.instance.collection('serviceCalls').snapshots(),
+  Widget build(BuildContext context) => StreamBuilder<List<_WorkOrderRecord>>(
+    stream: _watchWorkOrders(),
     builder: (context, snapshot) {
       if (snapshot.hasError) {
         final message = snapshot.error is FirebaseException
@@ -610,7 +705,7 @@ class _AdminReportsViewState extends State<_AdminReportsView> {
       }
 
       final allReports =
-          snapshot.data!.docs.where((job) {
+          snapshot.data!.where((job) {
             final data = job.data();
             return data['isDeleted'] != true && data['reportData'] is Map;
           }).toList()..sort((a, b) {
@@ -986,7 +1081,7 @@ class _AdminEmployeeWorkView extends StatefulWidget {
   });
 
   final String administratorUid;
-  final ValueChanged<QueryDocumentSnapshot<Map<String, dynamic>>> onOpenJob;
+  final ValueChanged<_WorkOrderRecord> onOpenJob;
 
   @override
   State<_AdminEmployeeWorkView> createState() => _AdminEmployeeWorkViewState();
@@ -1036,13 +1131,16 @@ class _AdminEmployeeWorkViewState extends State<_AdminEmployeeWorkView> {
   }
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-    stream: FirebaseFirestore.instance
-        .collection('users')
-        .where('role', isEqualTo: 'employee')
-        .snapshots(),
+  Widget build(BuildContext context) => StreamBuilder<List<_EmployeeOption>>(
+    stream: const PrimaryDataStore()
+        .watchQuery(
+          collectionPath: 'users',
+          filters: const [
+            {'field': 'role', 'operator': '==', 'value': 'employee'},
+          ],
+          limit: 500,
+        )
+        .map((rows) => rows.map(_EmployeeOption.fromPrimaryRow).toList()),
     builder: (context, peopleSnapshot) {
       if (peopleSnapshot.hasError) {
         return const Center(
@@ -1052,16 +1150,14 @@ class _AdminEmployeeWorkViewState extends State<_AdminEmployeeWorkView> {
       if (!peopleSnapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
-      final people = peopleSnapshot.data!.docs;
+      final people = peopleSnapshot.data!;
       final names = {
         for (final person in people)
           person.id:
               '${person.data()['fullName'] ?? person.data()['username'] ?? 'Employee'}',
       };
-      return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: FirebaseFirestore.instance
-            .collection('serviceCalls')
-            .snapshots(),
+      return StreamBuilder<List<_WorkOrderRecord>>(
+        stream: _watchWorkOrders(),
         builder: (context, jobsSnapshot) {
           if (jobsSnapshot.hasError) {
             return Center(
@@ -1078,7 +1174,7 @@ class _AdminEmployeeWorkViewState extends State<_AdminEmployeeWorkView> {
           if (!jobsSnapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
-          final completed = jobsSnapshot.data!.docs.where((job) {
+          final completed = jobsSnapshot.data!.where((job) {
             final data = job.data();
             return data['isDeleted'] != true &&
                 data['status'] == 'completed' &&
@@ -1376,7 +1472,7 @@ class _CreateFieldJobDialogState extends State<_CreateFieldJobDialog> {
   String _workType = 'service';
   String _serviceMode = 'auto';
   bool _saving = false;
-  List<QueryDocumentSnapshot<Map<String, dynamic>>> _engineers = [];
+  List<_EmployeeOption> _engineers = [];
   final Set<String> _selected = {};
 
   @override
@@ -1387,14 +1483,18 @@ class _CreateFieldJobDialogState extends State<_CreateFieldJobDialog> {
 
   Future<void> _loadEngineers() async {
     try {
-      final snapshot = await FirebaseFirestore.instance
-          .collection('users')
-          .where('role', isEqualTo: 'employee')
-          .where('accountStatus', isEqualTo: 'active')
-          .get();
+      final rows = await const PrimaryDataStore().query(
+        collectionPath: 'users',
+        filters: const [
+          {'field': 'role', 'operator': '==', 'value': 'employee'},
+          {'field': 'accountStatus', 'operator': '==', 'value': 'active'},
+        ],
+        limit: 500,
+      );
       if (mounted)
         setState(
-          () => _engineers = snapshot.docs
+          () => _engineers = rows
+              .map(_EmployeeOption.fromPrimaryRow)
               .where((doc) => currentEmployee(doc.data()))
               .toList(),
         );
@@ -1404,19 +1504,18 @@ class _CreateFieldJobDialogState extends State<_CreateFieldJobDialog> {
   }
 
   Future<List<String>> _autoAssign(double distanceKm) async {
-    final settings = await FirebaseFirestore.instance
-        .collection('appSettings')
-        .doc('fieldOperations')
-        .get();
-    if (settings.data()?['autoAssignEnabled'] != true ||
+    final settingsRecord = await const PrimaryDataStore().getDocument(
+      'appSettings/fieldOperations',
+    );
+    final settings = Map<String, dynamic>.from(
+      (settingsRecord['data'] as Map?) ?? const {},
+    );
+    if (settings['autoAssignEnabled'] != true ||
         distanceKm > _jaipurAutoAssignLimitKm ||
         _engineers.isEmpty) {
       return const [];
     }
-    final onApprovedLeave = await _usersOnApprovedLeave(
-      FirebaseFirestore.instance,
-      DateTime.now(),
-    );
+    final onApprovedLeave = await _primaryUsersOnApprovedLeave(DateTime.now());
     final eligibleEngineers = _engineers
         .where(
           (engineer) =>
@@ -1425,20 +1524,22 @@ class _CreateFieldJobDialogState extends State<_CreateFieldJobDialog> {
         )
         .toList();
     if (eligibleEngineers.isEmpty) return const [];
-    final jobs = await FirebaseFirestore.instance
-        .collection('serviceCalls')
-        .get();
+    final jobs = await const PrimaryDataStore().query(
+      collectionPath: 'serviceCalls',
+      limit: 500,
+    );
     final loads = <String, int>{
       for (final engineer in eligibleEngineers) engineer.id: 0,
     };
-    for (final job in jobs.docs) {
-      if (job.data()['isDeleted'] == true || _closed(job.data()['status'])) {
+    for (final job in jobs) {
+      final data = Map<String, dynamic>.from((job['data'] as Map?) ?? const {});
+      if (data['isDeleted'] == true || _closed(data['status'])) {
         continue;
       }
-      final assigned = job.data()['assignedEngineerUids'];
+      final assigned = data['assignedEngineerUids'];
       final uids = assigned is List
           ? assigned.whereType<String>().toList()
-          : [job.data()['assignedToUid']].whereType<String>().toList();
+          : [data['assignedToUid']].whereType<String>().toList();
       for (final uid in uids) {
         if (loads.containsKey(uid)) loads[uid] = loads[uid]! + 1;
       }
@@ -1494,57 +1595,62 @@ class _CreateFieldJobDialogState extends State<_CreateFieldJobDialog> {
                 if (_serviceMode != 'auto') 'serviceMode': _serviceMode,
               },
             );
-      final batch = ref.firestore.batch();
       if (machine != null && assigned.isNotEmpty) {
-        batch.update(machine, {
+        await machine.update({
           'historyReaderUids': FieldValue.arrayUnion(assigned),
         });
       }
-      batch.set(ref, {
-        'workType': _workType,
-        'source': 'admin',
-        'isDeleted': false,
-        'title': _title.text.trim(),
-        'customerName': _customer.text.trim(),
-        'customerId': customerId,
-        'contactPerson': _contactPerson.text.trim(),
-        'location': _location.text.trim(),
-        'machineModel': _model.text.trim(),
-        'machineSerialNumber': serial,
-        if (_serviceMode != 'auto') 'serviceMode': _serviceMode,
-        if (machine != null) ...{
-          'machineId': machine.id,
-          'machineRegistrySynced': true,
+      await const PrimaryDataStore().commitAdminChanges([
+        {
+          'path': ref.path,
+          'operation': 'set',
+          'merge': false,
+          'data': {
+            'workType': _workType,
+            'source': 'admin',
+            'isDeleted': false,
+            'title': _title.text.trim(),
+            'customerName': _customer.text.trim(),
+            'customerId': customerId,
+            'contactPerson': _contactPerson.text.trim(),
+            'location': _location.text.trim(),
+            'machineModel': _model.text.trim(),
+            'machineSerialNumber': serial,
+            if (_serviceMode != 'auto') 'serviceMode': _serviceMode,
+            if (machine != null) ...{
+              'machineId': machine.id,
+              'machineRegistrySynced': true,
+            },
+            'customerPhone': _phone.text.trim(),
+            'customerEmail': _email.text.trim(),
+            'address': _address.text.trim(),
+            'description': _description.text.trim(),
+            'distanceFromJaipurKm': distanceKm,
+            'tatHours': tat,
+            'createdAt': now,
+            'dueAt': now.add(Duration(hours: tat)),
+            'createdByUid': widget.administratorUid,
+            'assignedEngineerUids': assigned,
+            'assignedToUid': assigned.isEmpty ? '' : assigned.first,
+            'assignedByUid': assigned.isEmpty ? '' : widget.administratorUid,
+            'assignedAt': assigned.isEmpty ? null : now,
+            'assignmentHistory': assigned.isEmpty
+                ? <Map<String, dynamic>>[]
+                : <Map<String, dynamic>>[
+                    {
+                      'engineerUids': assigned,
+                      'assignedByUid': widget.administratorUid,
+                      'assignedAt': now,
+                      'source': 'admin_create',
+                    },
+                  ],
+            'status': assigned.isEmpty ? 'unassigned' : 'assigned',
+            'statusUpdatedAt': now,
+            'updatedAt': now,
+            'holdReason': '',
+          },
         },
-        'customerPhone': _phone.text.trim(),
-        'customerEmail': _email.text.trim(),
-        'address': _address.text.trim(),
-        'description': _description.text.trim(),
-        'distanceFromJaipurKm': distanceKm,
-        'tatHours': tat,
-        'createdAt': FieldValue.serverTimestamp(),
-        'dueAt': Timestamp.fromDate(now.add(Duration(hours: tat))),
-        'createdByUid': widget.administratorUid,
-        'assignedEngineerUids': assigned,
-        'assignedToUid': assigned.isEmpty ? '' : assigned.first,
-        'assignedByUid': assigned.isEmpty ? '' : widget.administratorUid,
-        'assignedAt': assigned.isEmpty ? null : Timestamp.now(),
-        'assignmentHistory': assigned.isEmpty
-            ? <Map<String, dynamic>>[]
-            : <Map<String, dynamic>>[
-                {
-                  'engineerUids': assigned,
-                  'assignedByUid': widget.administratorUid,
-                  'assignedAt': Timestamp.now(),
-                  'source': 'admin_create',
-                },
-              ],
-        'status': assigned.isEmpty ? 'unassigned' : 'assigned',
-        'statusUpdatedAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-        'holdReason': '',
-      });
-      await batch.commit();
+      ]);
       if (mounted) Navigator.pop(context);
     } on FirebaseException catch (error) {
       if (mounted) {
@@ -1770,7 +1876,7 @@ class _AdminJobDetailsSheet extends StatefulWidget {
 
 class _AdminJobDetailsSheetState extends State<_AdminJobDetailsSheet> {
   Set<String> _selected = {};
-  List<QueryDocumentSnapshot<Map<String, dynamic>>> _engineers = [];
+  List<_EmployeeOption> _engineers = [];
   final List<Map<String, dynamic>> _assignmentHistory = [];
   late final TextEditingController _tatHours = TextEditingController(
     text: '${widget.job['tatHours'] ?? 4}',
@@ -1805,14 +1911,18 @@ class _AdminJobDetailsSheetState extends State<_AdminJobDetailsSheet> {
   }
 
   Future<void> _load() async {
-    final snapshot = await FirebaseFirestore.instance
-        .collection('users')
-        .where('role', isEqualTo: 'employee')
-        .where('accountStatus', isEqualTo: 'active')
-        .get();
+    final rows = await const PrimaryDataStore().query(
+      collectionPath: 'users',
+      filters: const [
+        {'field': 'role', 'operator': '==', 'value': 'employee'},
+        {'field': 'accountStatus', 'operator': '==', 'value': 'active'},
+      ],
+      limit: 500,
+    );
     if (mounted) {
       setState(
-        () => _engineers = snapshot.docs
+        () => _engineers = rows
+            .map(_EmployeeOption.fromPrimaryRow)
             .where((engineer) => currentEmployee(engineer.data()))
             .toList(),
       );
@@ -1823,49 +1933,26 @@ class _AdminJobDetailsSheetState extends State<_AdminJobDetailsSheet> {
     if (_saving || _selected.isEmpty) return;
     setState(() => _saving = true);
     try {
-      final latest = (await widget.jobRef.get()).data();
-      if (latest != null &&
-          latest['machineRegistrySynced'] != true &&
-          machineIdentity(latest)['machineSerialNumber'] != '') {
-        await indexWorkOrderMachine(
-          jobRef: widget.jobRef,
-          job: latest,
-          administratorUid: widget.administratorUid,
-        );
-      }
-      final added = await FirebaseFirestore.instance.runTransaction((
-        transaction,
-      ) async {
-        final data = (await transaction.get(widget.jobRef)).data();
-        if (data == null ||
-            data['isDeleted'] == true ||
-            _closed(data['status'])) {
-          throw StateError('This work order is closed.');
+      final prior = engineeringAssignees(widget.job);
+      final newEngineers = _selected.difference(prior);
+      if (newEngineers.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('These engineers are already assigned.'),
+            ),
+          );
         }
-        final prior = engineeringAssignees(data);
-        final newEngineers = _selected.difference(prior);
-        if (newEngineers.isEmpty) return 0;
-        final assigned = {...prior, ...newEngineers}.toList();
-        final status = data['status'];
-        final assignmentRecord = <String, dynamic>{
-          'engineerUids': newEngineers.toList(),
-          'assignedByUid': widget.administratorUid,
-          'assignedAt': Timestamp.now(),
-          'source': 'admin_assignment',
-        };
-        _grantMachineHistory(transaction, widget.jobRef, data, newEngineers);
-        transaction.update(widget.jobRef, {
-          'assignedEngineerUids': assigned,
-          'assignedToUid': assigned.first,
-          'isDeleted': false,
-          if (status == null || status == 'unassigned') 'status': 'assigned',
-          'assignedByUid': widget.administratorUid,
-          'assignedAt': FieldValue.serverTimestamp(),
-          'assignmentHistory': FieldValue.arrayUnion([assignmentRecord]),
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-        return newEngineers.length;
+        return;
+      }
+      final result = await callFsmBackend('updateWorkOrder', {
+        'workOrderId': widget.jobId,
+        'updates': {
+          'addEngineerUids': newEngineers.toList(),
+          'assignmentSource': 'admin_assignment',
+        },
       });
+      final added = result['addedCount'] as int? ?? newEngineers.length;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1911,15 +1998,10 @@ class _AdminJobDetailsSheetState extends State<_AdminJobDetailsSheet> {
       );
       return;
     }
-    final receivedAt = _timeValue(widget.job['createdAt']) ?? DateTime.now();
     try {
-      await widget.jobRef.update({
-        'tatHours': hours,
-        'distanceFromJaipurKm': distance,
-        'dueAt': Timestamp.fromDate(receivedAt.add(Duration(hours: hours))),
-        'tatSetByUid': widget.administratorUid,
-        'tatSetAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
+      await callFsmBackend('updateWorkOrder', {
+        'workOrderId': widget.jobId,
+        'updates': {'tatHours': hours, 'distanceFromJaipurKm': distance},
       });
       String message = 'Turnaround time and Jaipur distance saved.';
       if (distance <= _jaipurAutoAssignLimitKm &&
@@ -1927,21 +2009,15 @@ class _AdminJobDetailsSheetState extends State<_AdminJobDetailsSheet> {
           (widget.job['status'] == 'unassigned' ||
               widget.job['status'] == null)) {
         try {
-          final settings = await FirebaseFirestore.instance
-              .collection('appSettings')
-              .doc('fieldOperations')
-              .get();
-          if (settings.data()?['autoAssignEnabled'] == true) {
-            final engineers = _engineers.isNotEmpty
-                ? _engineers
-                : (await FirebaseFirestore.instance
-                          .collection('users')
-                          .where('role', isEqualTo: 'employee')
-                          .where('accountStatus', isEqualTo: 'active')
-                          .get())
-                      .docs;
-            final onApprovedLeave = await _usersOnApprovedLeave(
-              FirebaseFirestore.instance,
+          final settingsRecord = await const PrimaryDataStore().getDocument(
+            'appSettings/fieldOperations',
+          );
+          final settings = Map<String, dynamic>.from(
+            (settingsRecord['data'] as Map?) ?? const {},
+          );
+          if (settings['autoAssignEnabled'] == true) {
+            final engineers = _engineers;
+            final onApprovedLeave = await _primaryUsersOnApprovedLeave(
               DateTime.now(),
             );
             final eligibleEngineers = engineers
@@ -1951,21 +2027,24 @@ class _AdminJobDetailsSheetState extends State<_AdminJobDetailsSheet> {
                       !onApprovedLeave.contains(engineer.id),
                 )
                 .toList();
-            final allJobs = await FirebaseFirestore.instance
-                .collection('serviceCalls')
-                .get();
+            final allJobs = await const PrimaryDataStore().query(
+              collectionPath: 'serviceCalls',
+              limit: 500,
+            );
             final loads = <String, int>{
               for (final engineer in eligibleEngineers) engineer.id: 0,
             };
-            for (final call in allJobs.docs) {
-              if (call.data()['isDeleted'] == true ||
-                  _closed(call.data()['status'])) {
+            for (final call in allJobs) {
+              final data = Map<String, dynamic>.from(
+                (call['data'] as Map?) ?? const {},
+              );
+              if (data['isDeleted'] == true || _closed(data['status'])) {
                 continue;
               }
-              final ids = call.data()['assignedEngineerUids'];
+              final ids = data['assignedEngineerUids'];
               final assigned = ids is List
                   ? ids.whereType<String>()
-                  : [call.data()['assignedToUid']].whereType<String>();
+                  : [data['assignedToUid']].whereType<String>();
               for (final uid in assigned) {
                 if (loads.containsKey(uid)) loads[uid] = loads[uid]! + 1;
               }
@@ -1974,48 +2053,19 @@ class _AdminJobDetailsSheetState extends State<_AdminJobDetailsSheet> {
               ..sort((a, b) => (loads[a.id] ?? 0).compareTo(loads[b.id] ?? 0));
             if (ordered.isNotEmpty) {
               final engineer = ordered.first;
+              await callFsmBackend('updateWorkOrder', {
+                'workOrderId': widget.jobId,
+                'updates': {
+                  'addEngineerUids': [engineer.id],
+                  'assignmentSource': 'auto_assignment',
+                  'requireUnassigned': true,
+                },
+              });
               final assignmentRecord = <String, dynamic>{
                 'engineerUids': [engineer.id],
                 'assignedByUid': widget.administratorUid,
-                'assignedAt': Timestamp.now(),
                 'source': 'auto_assignment',
               };
-              final latest = (await widget.jobRef.get()).data();
-              if (latest != null &&
-                  latest['machineRegistrySynced'] != true &&
-                  machineIdentity(latest)['machineSerialNumber'] != '') {
-                await indexWorkOrderMachine(
-                  jobRef: widget.jobRef,
-                  job: latest,
-                  administratorUid: widget.administratorUid,
-                );
-              }
-              final assigned = await widget.jobRef.firestore.runTransaction((
-                transaction,
-              ) async {
-                final current = (await transaction.get(widget.jobRef)).data();
-                if (current == null ||
-                    current['isDeleted'] == true ||
-                    current['status'] != 'unassigned' ||
-                    engineeringAssignees(current).isNotEmpty)
-                  return false;
-                _grantMachineHistory(transaction, widget.jobRef, current, [
-                  engineer.id,
-                ]);
-                transaction.update(widget.jobRef, {
-                  'assignedEngineerUids': [engineer.id],
-                  'assignedToUid': engineer.id,
-                  'assignedByUid': widget.administratorUid,
-                  'assignedAt': FieldValue.serverTimestamp(),
-                  'assignmentHistory': FieldValue.arrayUnion([
-                    assignmentRecord,
-                  ]),
-                  'status': 'assigned',
-                  'updatedAt': FieldValue.serverTimestamp(),
-                });
-                return true;
-              });
-              if (!assigned) return;
               if (mounted) {
                 setState(() {
                   _selected = {engineer.id};
@@ -2058,27 +2108,22 @@ class _AdminJobDetailsSheetState extends State<_AdminJobDetailsSheet> {
 
   Future<void> _closeJob(String status) async {
     try {
-      if (status == 'closed') {
-        final latest = await widget.jobRef.get();
-        final latestData = latest.data() ?? const <String, dynamic>{};
-        if (!adminCanCloseWorkOrder(Map<String, Object?>.from(latestData))) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'This work order cannot be completed until the Engineer submits a report PDF.',
-                ),
+      if (status == 'closed' &&
+          !adminCanCloseWorkOrder(Map<String, Object?>.from(widget.job))) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'This work order cannot be completed until the Engineer submits a report PDF.',
               ),
-            );
-          }
-          return;
+            ),
+          );
         }
+        return;
       }
-      await widget.jobRef.update({
-        'status': status,
-        'statusUpdatedByUid': widget.administratorUid,
-        'statusUpdatedAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
+      await callFsmBackend('updateWorkOrder', {
+        'workOrderId': widget.jobId,
+        'updates': {'status': status},
       });
       if (mounted) Navigator.pop(context);
     } on FirebaseException catch (error) {
@@ -2413,7 +2458,7 @@ class _AdminJobCard extends StatelessWidget {
     required this.onTap,
     required this.onMoveToTrash,
   });
-  final QueryDocumentSnapshot<Map<String, dynamic>> job;
+  final _WorkOrderRecord job;
   final VoidCallback onTap;
   final VoidCallback onMoveToTrash;
 
@@ -2561,14 +2606,8 @@ class _EmployeeFieldWorkContentState extends State<_EmployeeFieldWorkContent> {
   }
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-    stream: FirebaseFirestore.instance
-        .collection('serviceCalls')
-        .where('assignedEngineerUids', arrayContains: widget.user.uid)
-        .where('isDeleted', isEqualTo: false)
-        .snapshots(),
+  Widget build(BuildContext context) => StreamBuilder<List<_WorkOrderRecord>>(
+    stream: _watchWorkOrders(employeeUid: widget.user.uid),
     builder: (context, snapshot) {
       if (snapshot.hasError)
         return Center(
@@ -2583,7 +2622,7 @@ class _EmployeeFieldWorkContentState extends State<_EmployeeFieldWorkContent> {
         );
       if (!snapshot.hasData)
         return const Center(child: CircularProgressIndicator());
-      final jobs = [...snapshot.data!.docs]
+      final jobs = [...snapshot.data!]
         ..sort((a, b) {
           final left = _timeValue(a.data()['dueAt']) ?? DateTime(2100);
           final right = _timeValue(b.data()['dueAt']) ?? DateTime(2100);
@@ -2731,7 +2770,7 @@ class _EmployeeFieldWorkContentState extends State<_EmployeeFieldWorkContent> {
 
 class _EmployeeCompletedWorkCard extends StatelessWidget {
   const _EmployeeCompletedWorkCard({required this.job});
-  final QueryDocumentSnapshot<Map<String, dynamic>> job;
+  final _WorkOrderRecord job;
 
   @override
   Widget build(BuildContext context) {
@@ -2818,7 +2857,7 @@ class _EmployeeCompletedWorkCard extends StatelessWidget {
 
 class _EmployeeJobCard extends StatelessWidget {
   const _EmployeeJobCard({required this.job, required this.user});
-  final QueryDocumentSnapshot<Map<String, dynamic>> job;
+  final _WorkOrderRecord job;
   final User user;
 
   @override
@@ -3403,34 +3442,20 @@ class _EngineerWorkReportPageState extends State<_EngineerWorkReportPage> {
   Future<bool> _writeUpdate(Map<String, dynamic> values) async {
     try {
       setState(() => _saving = true);
-      if (values['status'] == 'completed') {
-        await widget.jobRef.firestore.runTransaction((transaction) async {
-          final current = (await transaction.get(widget.jobRef)).data();
-          if (current == null ||
-              current['isDeleted'] == true ||
-              _closed(current['status'])) {
-            throw StateError('This work order has already been closed.');
-          }
-          final machine = _registeredMachine(widget.jobRef, current);
-          if (machine != null) {
-            transaction.set(
-              machine.collection('serviceHistory').doc(widget.jobId),
-              machineHistoryEntry(
-                job: current,
-                report: values['reportData'] as Map<String, dynamic>,
-                engineerUid: widget.user.uid,
-                completedAt: FieldValue.serverTimestamp(),
-              ),
-            );
-          }
-          transaction.update(widget.jobRef, {
-            ...values,
-            if (machine != null) 'machineHistoryIndexed': true,
-          });
-        });
-      } else {
-        await widget.jobRef.update(values);
-      }
+      final updates = <String, dynamic>{
+        if (values['status'] is String) 'status': values['status'],
+        if (values['holdReason'] is String) 'holdReason': values['holdReason'],
+        if (values['engineerNotes'] is String)
+          'engineerNotes': values['engineerNotes'],
+        if (values['reportData'] is Map<String, dynamic>)
+          'reportData': values['reportData'],
+        if (values['reportPdfBase64'] is String)
+          'reportPdfBase64': values['reportPdfBase64'],
+      };
+      await callFsmBackend('updateWorkOrder', {
+        'workOrderId': widget.jobId,
+        'updates': updates,
+      });
       if (mounted && values['status'] != 'completed') {
         _message(
           values['status'] == 'on_hold'
@@ -4141,20 +4166,6 @@ DocumentReference<Map<String, dynamic>>? _registeredMachine(
   return jobRef.firestore.collection('machines').doc(id);
 }
 
-void _grantMachineHistory(
-  Transaction transaction,
-  DocumentReference<Map<String, dynamic>> jobRef,
-  Map<String, dynamic> job,
-  Iterable<String> uids,
-) {
-  final machine = _registeredMachine(jobRef, job);
-  if (machine != null) {
-    transaction.update(machine, {
-      'historyReaderUids': FieldValue.arrayUnion(uids.toList()),
-    });
-  }
-}
-
 class _AdminMachinesView extends StatefulWidget {
   const _AdminMachinesView({required this.administratorUid});
   final String administratorUid;
@@ -4183,7 +4194,7 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
 
   Future<void> _changeServiceMode(
     BuildContext context,
-    QueryDocumentSnapshot<Map<String, dynamic>> machine,
+    _MachineRecord machine,
   ) async {
     final current = machine.data()['serviceMode'] == 'amc' ? 'amc' : 'on_call';
     final selected = await showDialog<String>(
@@ -4208,7 +4219,15 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
     );
     if (selected == null || selected == current) return;
     try {
-      await callFsmBackend('machineLifecycleEvent', {'machineId': machine.id, 'type': 'contract_updated', 'details': {'serviceMode': selected}, 'reason': 'Administrator changed service agreement', 'idempotencyKey': DateTime.now().microsecondsSinceEpoch.toRadixString(16)});
+      await callFsmBackend('machineLifecycleEvent', {
+        'machineId': machine.id,
+        'type': 'contract_updated',
+        'details': {'serviceMode': selected},
+        'reason': 'Administrator changed service agreement',
+        'idempotencyKey': DateTime.now().microsecondsSinceEpoch.toRadixString(
+          16,
+        ),
+      });
     } on FirebaseException catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -4224,7 +4243,7 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
 
   Future<void> _moveMachineToTrash(
     BuildContext context,
-    QueryDocumentSnapshot<Map<String, dynamic>> machine,
+    _MachineRecord machine,
   ) async {
     final data = machine.data();
     final confirmed = await showDialog<bool>(
@@ -4282,10 +4301,8 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
   }
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-    stream: FirebaseFirestore.instance.collection('machines').snapshots(),
+  Widget build(BuildContext context) => StreamBuilder<List<_MachineRecord>>(
+    stream: _watchMachines(),
     builder: (context, snapshot) {
       if (snapshot.hasError) {
         return const Center(
@@ -4295,7 +4312,7 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
-      final allMachines = snapshot.data!.docs
+      final allMachines = snapshot.data!
           .where((machine) => machine.data()['isDeleted'] != true)
           .toList();
       final query = _search.text.trim().toLowerCase();
@@ -4313,8 +4330,7 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
           data['customerId'],
         ].whereType<Object>().join(' ').toLowerCase().contains(query);
       }).toList();
-      final byOrganization =
-          <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+      final byOrganization = <String, List<_MachineRecord>>{};
       for (final machine in machines) {
         final data = machine.data();
         final name = '${data['customerName'] ?? 'Customer'}'.trim();
@@ -4745,7 +4761,7 @@ class _MachineAssetCard extends StatelessWidget {
     required this.onTrash,
   });
 
-  final QueryDocumentSnapshot<Map<String, dynamic>> machine;
+  final _MachineRecord machine;
   final VoidCallback onHistory;
   final VoidCallback onChangePlan;
   final VoidCallback onDownloadQr;
@@ -5343,11 +5359,15 @@ List<(String, String)> _fieldReportSummary(Map<String, dynamic> report) {
   return lines;
 }
 
-DateTime? _timeValue(Object? value) => value is Timestamp
-    ? value.toDate()
-    : value is DateTime
-    ? value
-    : null;
+DateTime? _timeValue(Object? value) {
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  if (value is String) return DateTime.tryParse(value);
+  if (value is Map && value['__fsmFirestoreType'] == 'timestamp') {
+    return DateTime.tryParse('${value['value'] ?? ''}');
+  }
+  return null;
+}
 
 String _formatTime(Object? value) {
   final date = _timeValue(value);
@@ -5357,23 +5377,27 @@ String _formatTime(Object? value) {
   return '${two(local.day)}/${two(local.month)}/${local.year} ${two(local.hour)}:${two(local.minute)}';
 }
 
-Future<Set<String>> _usersOnApprovedLeave(
-  FirebaseFirestore database,
-  DateTime date,
-) async {
+Future<Set<String>> _primaryUsersOnApprovedLeave(DateTime date) async {
   String two(int value) => value.toString().padLeft(2, '0');
   final dayKey = '${date.year}-${two(date.month)}-${two(date.day)}';
-  final requests = await database
-      .collection('leaveRequests')
-      .where('status', isEqualTo: 'approved')
-      .get();
+  final requests = await const PrimaryDataStore().query(
+    collectionPath: 'leaveRequests',
+    filters: const [
+      {'field': 'status', 'operator': '==', 'value': 'approved'},
+    ],
+    limit: 500,
+  );
   return {
-    for (final request in requests.docs)
-      if (request.data()['userId'] is String &&
-          request.data()['startDate'] is String &&
-          request.data()['endDate'] is String &&
-          (request.data()['startDate'] as String).compareTo(dayKey) <= 0 &&
-          (request.data()['endDate'] as String).compareTo(dayKey) >= 0)
-        request.data()['userId'] as String,
+    for (final request in requests)
+      if (((request['data'] as Map?)?['userId']) is String &&
+          ((request['data'] as Map?)?['startDate']) is String &&
+          ((request['data'] as Map?)?['endDate']) is String &&
+          (((request['data'] as Map)['startDate']) as String).compareTo(
+                dayKey,
+              ) <=
+              0 &&
+          (((request['data'] as Map)['endDate']) as String).compareTo(dayKey) >=
+              0)
+        ((request['data'] as Map)['userId']) as String,
   };
 }

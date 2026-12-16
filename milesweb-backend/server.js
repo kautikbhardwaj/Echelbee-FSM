@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { initializeApp, cert } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
-const { getFirestore } = require("firebase-admin/firestore");
+const { getFirestore, Timestamp, GeoPoint } = require("firebase-admin/firestore");
 const { createSessionService, ApiError } = require("./sessions");
 const { createMonitoringService } = require("./monitoring");
 const { createWorkflowContext } = require('./workflow-common');
@@ -17,6 +17,22 @@ const { createMysqlPrimaryActions } = require('./mysql-primary');
 const { createWorkflowEvents } = require('./workflow-events');
 const { createWorkflowNotifications } = require('./workflow-notifications');
 const { createWorker } = require("./worker");
+
+function decodeMysqlValue(value, db) {
+  if (Array.isArray(value)) return value.map((item) => decodeMysqlValue(item, db));
+  if (!value || typeof value !== "object") return value;
+  if (value.__fsmFirestoreType === "timestamp" && typeof value.value === "string") {
+    const date = new Date(value.value);
+    return Number.isFinite(date.getTime()) ? Timestamp.fromDate(date) : value;
+  }
+  if (value.__fsmFirestoreType === "geoPoint") {
+    const latitude = Number(value.latitude), longitude = Number(value.longitude);
+    if (Number.isFinite(latitude) && Number.isFinite(longitude)) return new GeoPoint(latitude, longitude);
+  }
+  if (value.__fsmFirestoreType === "reference" && typeof value.path === "string") return db.doc(value.path);
+  if (value.__fsmFirestoreType === "bytes" && typeof value.base64 === "string") return Buffer.from(value.base64, "base64");
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decodeMysqlValue(item, db)]));
+}
 
 function createHttpServer({ authApi, sessions, worker, relational, primaryStore = null, allowedOrigins = [] }) {
   const buckets = new Map();
@@ -78,8 +94,8 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
       const ready = !primary.configured || primary.ready;
       if (!ready) res.writeHead(503);
       return res.end(JSON.stringify({
-        build: 65,
-        version: "1.1.49",
+        build: 66,
+        version: "1.1.50",
         ready,
         ...worker.status(),
         relational: relational?.status(),
@@ -116,7 +132,7 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
       let body = "";
       for await (const chunk of req) {
         body += chunk;
-        if (Buffer.byteLength(body) > (name === 'machineAttachmentUpload' ? 11300000 : 262144))
+        if (Buffer.byteLength(body) > (name === 'machineAttachmentUpload' ? 11300000 : name === 'updateWorkOrder' ? 1250000 : 262144))
           throw new ApiError("invalid-argument", "Request is too large.");
       }
       let data;
@@ -243,10 +259,42 @@ async function main() {
       return result;
     };
   }
+  if (mysqlActions.updateWorkOrder) {
+    const mysqlUpdateWorkOrder = mysqlActions.updateWorkOrder;
+    sessions.updateWorkOrder = async (request) => {
+      const result = await mysqlUpdateWorkOrder(request);
+      try {
+        if (result.workOrder) {
+          await db.doc(`serviceCalls/${result.workOrderId}`).set(decodeMysqlValue(result.workOrder, db), { merge: false });
+        }
+      } catch (error) {
+        // MySQL is authoritative; this copy supports older screens while they are migrated.
+        console.error("Work order compatibility mirror failed", error.code || error.name);
+      }
+      return result;
+    };
+  }
+  if (mysqlActions.primaryCommitDocuments) {
+    const mysqlCommitDocuments = mysqlActions.primaryCommitDocuments;
+    sessions.primaryCommitDocuments = async (request) => {
+      const result = await mysqlCommitDocuments(request);
+      for (const mutation of request.data?.mutations || []) {
+        if (!mutation || mutation.operation === "delete" || typeof mutation.path !== "string") continue;
+        try {
+          const row = await primaryStore.getDocument(mutation.path);
+          if (row) await db.doc(mutation.path).set(decodeMysqlValue(row.data, db), { merge: false });
+        } catch (error) {
+          // MySQL is authoritative; keep legacy Firestore readers updated best-effort.
+          console.error("Primary record compatibility mirror failed", mutation.path, error.code || error.name);
+        }
+      }
+      return result;
+    };
+  }
   const server = createHttpServer({ authApi, sessions, worker, relational, primaryStore });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>
-    console.log("FSM backend build 64 listening on port " + port),
+    console.log("FSM backend build 66 listening on port " + port),
   );
   relational.start();
   await worker.start();
