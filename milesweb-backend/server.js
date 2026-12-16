@@ -96,8 +96,8 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
       const ready = !primary.configured || primary.ready;
       if (!ready) res.writeHead(503);
       return res.end(JSON.stringify({
-        build: 70,
-        version: "1.1.54",
+        build: 71,
+        version: "1.1.55",
         ...workerStatus,
         ready,
         workerReady: workerStatus.ready,
@@ -297,7 +297,7 @@ async function main() {
   const server = createHttpServer({ authApi, sessions, worker, relational, primaryStore });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>
-    console.log("FSM backend build 70 listening on port " + port),
+    console.log("FSM backend build 71 listening on port " + port),
   );
   relational.start();
   await worker.start();
