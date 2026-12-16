@@ -1,0 +1,82 @@
+# MilesWeb primary database migration
+
+## Target arrangement
+
+- **MilesWeb MySQL/MariaDB:** primary store for FSM business records.
+- **Firebase Authentication:** sign-in identity and token verification during the first migration stage. Firestore remains the current live record store until every app and portal screen has been moved and verified.
+- **Android offline queue:** keeps attendance, leave, and location events locally only while the device has no connection; event IDs make retries idempotent.
+- **Google Drive:** private recovery copy of an already encrypted database snapshot. Drive is not used as a live database.
+
+This repository now contains the MySQL schema, a restricted authenticated API foundation, encrypted Firestore export and MySQL import tools, and encrypted Drive backup upload. **It is not a production cutover.** The production app and portal still use Firestore directly. Turning `mysql.enabled` on today would make only the new `primary*` API actions use MySQL; existing workflows and screens would still use Firestore. Keep the setting off until the migration and client work below are complete.
+
+## Required hosting setup
+
+1. Create a dedicated MySQL/MariaDB database and a database user limited to that database. Use the database host/port shown in MilesWeb; prefer a private/local connection from the backend where the plan supports it. Do not put database credentials in the website's public directory, Git, or chat.
+2. Confirm the account supports the backend's Node runtime and outbound database connections. The schema uses InnoDB, JSON columns, and `utf8mb4_unicode_ci` for MySQL/MariaDB compatibility.
+3. Put the private runtime configuration outside the public web root and set its `mysql` values from `runtime.example.json`. Leave `enabled` false until the empty-database migration is ready.
+4. Place the Firebase service account only in the private migration directory for the one-time export. Keep the encryption key separately in a password manager. Generate a random 32-byte key and encode it as base64; never save it beside the encrypted snapshot or upload it to Drive.
+5. For Drive backup, authorize a dedicated OAuth client with the Drive file scope needed to create/access the backup folder. The existing Analytics/Search Console authorization does not automatically grant Drive access. Store its refresh token only in the private runtime file.
+
+## One-time migration
+
+Use a private directory outside `public_html` for the service-account file, encrypted snapshots, manifests, and temporary keys.
+
+1. Export the current Firestore documents to an AES-256-GCM encrypted JSONL snapshot. Set `FSM_PRIVATE_DIR`, `FSM_MIGRATION_OUTPUT`, and `FSM_MIGRATION_ENCRYPTION_KEY`, then run:
+
+   ```text
+   node scripts/export_firestore_snapshot.cjs
+   ```
+
+   The exporter walks root collections and nested subcollections. It does not export Firebase Authentication accounts or Firebase Storage objects; the initial plan intentionally keeps Firebase Authentication. Existing file attachments must remain available or be migrated separately before removing Firebase Storage dependencies.
+
+2. Install the schema on the new database. The backend can also initialize it at startup after MySQL is configured, but do this only against the new, empty database.
+3. First run a dry import with `FSM_RUNTIME_CONFIG` pointing to the private runtime file:
+
+   ```text
+   node scripts/import_mysql_snapshot.cjs --snapshot <private-encrypted-snapshot>
+   ```
+
+4. Review the dry-run count. Only then import into the empty MySQL database:
+
+   ```text
+   node scripts/import_mysql_snapshot.cjs --snapshot <private-encrypted-snapshot> --apply
+   ```
+
+   Conflicting records are reported and preserved for review; the importer never overwrites a different existing record. For a clean first import, start with an empty database and resolve any reported conflicts before cutover.
+
+## App and portal work still required before switching
+
+- Replace the remaining direct Firestore reads, queries, streams, and writes in both Flutter clients with API-backed repositories. The current app has many direct Firestore touchpoints; the added `PrimaryDataStore` is a starting client, not a completed screen migration.
+- Implement the full MilesWeb API operations for employees, sessions, admin edits, attendance correction/regularization, leave approvals, payroll, work orders, machine history, attachments, sales, trash/restore, and settings. The current API only provides scoped document reads, list queries, and a small idempotent sync-event set.
+- Move portal pages to the same API and remove direct Firestore access for business records. Keep role and record access checks on the server; never connect a mobile app directly to MySQL.
+- Make offline event queues persist until the API confirms the idempotent event. Preserve captured timestamps and server receive timestamps separately.
+- Migrate or replace Firebase Storage attachments before disabling Storage. Keep Firebase Auth for the first stage unless a separate identity migration is explicitly planned.
+- Validate all active employee/admin roles, current sessions, employee device claims, assignment readers, retention/trash, and date/time handling against an imported staging copy.
+- Prepare rollback: freeze writes, take encrypted snapshots, compare document counts and hashes, switch all clients together, and keep Firestore read-only until the agreed verification period ends.
+
+Do not point only one client at MySQL while the other continues writing Firestore. That creates two competing business-record stores and can lose updates.
+
+## Encrypted MySQL recovery snapshot
+
+After a verified MySQL cutover, set `FSM_PRIVATE_DIR`, `FSM_RUNTIME_CONFIG`, `FSM_MIGRATION_OUTPUT`, and the same separately secured 32-byte encryption key, then run:
+
+```text
+node scripts/export_mysql_snapshot.cjs
+```
+
+The output is encrypted before it leaves the backend process. It includes MySQL document rows, soft-delete flags, idempotent sync events, audit events, and open/resolved migration-conflict records. The export does not include a binary dump of the database engine's internal metadata. Upload an encrypted snapshot to the configured private Drive folder with:
+
+```text
+node scripts/upload_encrypted_backup_to_drive.cjs <private-encrypted-snapshot>
+```
+
+Drive upload verifies the encrypted file hash and records the private Drive file ID in a local sidecar. The backup scripts do not delete older backups. Set backup retention only after deciding how many recovery points to keep.
+
+## Current readiness
+
+- Local implementation foundation: present.
+- MySQL credentials/schema applied in production: not confirmed.
+- Firestore snapshot exported/imported: not run.
+- Google Drive backup authorization: not configured in this code's private runtime.
+- Flutter and portal fully migrated: not done.
+- Production cutover/deployment: not done.

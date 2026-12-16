@@ -59,6 +59,7 @@ __pycache__/
 
 # Installers and deployment archives belong in GitHub Releases, not Git history
 /outputs/
+/private-migration/
 *.apk
 *.aab
 *.zip
@@ -75,6 +76,7 @@ __pycache__/
 
 # Required relational schema is source; private OCR fixtures stay out of Git.
 !/milesweb-backend/db/schema.sql
+!/milesweb-backend/db/mysql-schema.sql
 /android/app/src/androidTest/assets/qa-private/
 
 /android/.kotlin/

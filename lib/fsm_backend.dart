@@ -52,6 +52,9 @@ Future<Map<String, dynamic>> callFsmBackend(
     'registerNotificationDevice',
     'acknowledgeNotification',
     'retryWorkflowNotification',
+    'primaryGetDocument',
+    'primaryQuery',
+    'primarySyncEvent',
   };
   if (!actions.contains(action)) {
     throw ArgumentError.value(action, 'action', 'Unknown backend action');

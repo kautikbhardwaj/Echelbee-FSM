@@ -27,7 +27,17 @@ const EMPLOYEE_QUERY_COLLECTIONS = new Set([
   "machines",
   "counterReadings",
   "counterTemplates",
+  "serviceHistory",
+  "timeline",
 ]);
+
+function isAdminRole(role) {
+  return typeof role === "string" && ["admin", "superadmin"].includes(role.toLowerCase().replace(/[_\s-]/g, ""));
+}
+
+function isSharedRootCollection(collectionPath) {
+  return typeof collectionPath === "string" && !collectionPath.includes("/") && SHARED_EMPLOYEE_COLLECTIONS.has(collectionPath);
+}
 
 function createMysqlPrimaryActions(store) {
   if (!store) throw new TypeError("MySQL primary store is required.");
@@ -38,7 +48,7 @@ function createMysqlPrimaryActions(store) {
     if (!profile || profile.accountStatus !== "active" || profile.isDeleted === true) {
       throw new ApiError("permission-denied", "This account is unavailable.");
     }
-    const admin = ["admin", "superAdmin"].includes(profile.role);
+    const admin = isAdminRole(profile.role);
     const employee = profile.role === "employee";
     if (!admin && !employee) throw new ApiError("permission-denied", "FSM access is required.");
     if (employee) {
@@ -70,7 +80,7 @@ function createMysqlPrimaryActions(store) {
     if (row.ownerUid === who.uid || documentPath === `users/${who.uid}`) return true;
     if (await store.hasReader(documentPath, who.uid)) return true;
     const { collectionName } = validateDocumentPath(documentPath);
-    return SHARED_EMPLOYEE_COLLECTIONS.has(collectionName);
+    return isSharedRootCollection(documentPath.split("/").slice(0, -1).join("/"));
   }
 
   const actions = {};
@@ -88,12 +98,17 @@ function createMysqlPrimaryActions(store) {
     const who = await actor(auth);
     if (typeof data?.collectionPath !== "string") throw new ApiError("invalid-argument", "Choose a record list.");
     const collectionName = data.collectionPath.split("/").at(-1);
-    if (who.employee && !EMPLOYEE_QUERY_COLLECTIONS.has(collectionName) && !SHARED_EMPLOYEE_COLLECTIONS.has(collectionName)) {
+    const parts = data.collectionPath.split("/");
+    const allowedNestedMachineHistory = parts.length === 3 && parts[0] === "machines" && ["serviceHistory", "timeline", "counterReadings"].includes(parts[2]);
+    if (who.employee && !isSharedRootCollection(data.collectionPath) && !(parts.length === 1 && EMPLOYEE_QUERY_COLLECTIONS.has(collectionName)) && !allowedNestedMachineHistory) {
       throw new ApiError("permission-denied", "This list is not available to employee accounts.");
+    }
+    if (parts.length % 2 !== 1 || parts.some((part) => !part || part === "." || part === "..")) {
+      throw new ApiError("invalid-argument", "Choose a valid record list.");
     }
     const rows = await store.listDocuments(data.collectionPath, {
       actorUid: who.uid,
-      isAdmin: who.admin || SHARED_EMPLOYEE_COLLECTIONS.has(collectionName),
+      isAdmin: who.admin || isSharedRootCollection(data.collectionPath),
       filters: data.filters || [],
       orderBy: data.orderBy || null,
       descending: data.descending === true,
@@ -129,4 +144,4 @@ function createMysqlPrimaryActions(store) {
   return actions;
 }
 
-module.exports = { createMysqlPrimaryActions, SHARED_EMPLOYEE_COLLECTIONS, EMPLOYEE_QUERY_COLLECTIONS };
+module.exports = { createMysqlPrimaryActions, SHARED_EMPLOYEE_COLLECTIONS, EMPLOYEE_QUERY_COLLECTIONS, isAdminRole, isSharedRootCollection };

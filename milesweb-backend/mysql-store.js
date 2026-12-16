@@ -7,6 +7,11 @@ const mysql = require("mysql2/promise");
 
 const MAX_QUERY_LIMIT = 500;
 const VALID_OPERATORS = new Set(["==", "!=", "<", "<=", ">", ">="]);
+const SNAPSHOT_LEDGERS = Object.freeze({
+  syncEvent: { table: "fsm_sync_events", cursor: "event_id", columns: "event_id,actor_uid,event_type,client_created_at,received_at,payload_json,result_path" },
+  auditEvent: { table: "fsm_audit_events", cursor: "audit_id", columns: "audit_id,actor_uid,action,target_path,before_json,after_json,reason,occurred_at" },
+  migrationConflict: { table: "fsm_migration_conflicts", cursor: "path_hash", columns: "HEX(path_hash) AS path_hash_hex,document_path,source_sha256,existing_sha256,detected_at,resolved_at" },
+});
 
 function sha256(value) {
   return createHash("sha256").update(value).digest();
@@ -63,21 +68,34 @@ function ownerOf(documentPath, value) {
 
 function readerUids(value) {
   const readers = new Set();
-  for (const key of ["assignedUserIds", "engineerUids", "historyReaderUids"]) {
+  for (const key of ["assignedUserIds", "assignedEngineerUids", "engineerUids", "historyReaderUids"]) {
     if (Array.isArray(value?.[key])) {
       for (const uid of value[key]) if (typeof uid === "string" && uid) readers.add(uid);
     }
   }
-  for (const key of ["userId", "ownerUid", "employeeUid", "recipientUid"]) {
+  for (const key of ["userId", "ownerUid", "employeeUid", "recipientUid", "assignedToUid"]) {
     if (typeof value?.[key] === "string" && value[key]) readers.add(value[key]);
   }
   return [...readers];
+}
+
+function isAdminRole(role) {
+  return typeof role === "string" && ["admin", "superadmin"].includes(role.toLowerCase().replace(/[_\s-]/g, ""));
 }
 
 function jsonValue(value) {
   const encoded = JSON.stringify(value);
   if (encoded === undefined) throw new TypeError("Document data must be JSON serializable.");
   return encoded;
+}
+
+function stableJson(value) {
+  if (value instanceof Date) return JSON.stringify(value.toISOString());
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
 }
 
 function mysqlDate(value) {
@@ -165,7 +183,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     return { id: pathInfo.documentId, path: documentPath, data, ownerUid: rows[0].owner_uid, revision: Number(rows[0].revision), updatedAt: rows[0].updated_at };
   }
 
-  async function putDocument(connection, documentPath, data, { expectedRevision = null, ownerUid = null } = {}) {
+  async function putDocument(connection, documentPath, data, { expectedRevision = null, ownerUid = null, isDeleted = false } = {}) {
     const pathInfo = validateDocumentPath(documentPath);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new TypeError("Document data must be an object.");
     const payload = jsonValue(data);
@@ -185,11 +203,11 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     await connection.execute(
       `INSERT INTO fsm_documents
         (path_hash,document_path,collection_path,collection_name,document_id,owner_uid,document_json,payload_sha256,revision,is_deleted)
-       VALUES (?,?,?,?,?,?,?,?,?,0)
+       VALUES (?,?,?,?,?,?,?,?,?,?)
        ON DUPLICATE KEY UPDATE owner_uid=VALUES(owner_uid),document_json=VALUES(document_json),
-        payload_sha256=VALUES(payload_sha256),revision=VALUES(revision),is_deleted=0,updated_at=CURRENT_TIMESTAMP(3)`,
+        payload_sha256=VALUES(payload_sha256),revision=VALUES(revision),is_deleted=VALUES(is_deleted),updated_at=CURRENT_TIMESTAMP(3)`,
       [pathInfo.pathHash, pathInfo.documentPath, pathInfo.collectionPath, pathInfo.collectionName,
-        pathInfo.documentId, resolvedOwner, payload, digest, nextRevision],
+        pathInfo.documentId, resolvedOwner, payload, digest, nextRevision, isDeleted ? 1 : 0],
     );
     await connection.execute("DELETE FROM fsm_document_readers WHERE path_hash=?", [pathInfo.pathHash]);
     for (const uid of readerUids(data)) {
@@ -263,7 +281,119 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     return rows.length > 0;
   }
 
-  async function importSnapshotDocument(documentPath, data, sourceHash) {
+  async function listSnapshotBatch(afterHash = null, limit = 250) {
+    const take = Math.max(1, Math.min(500, Number.isInteger(limit) ? limit : 250));
+    const [rows] = afterHash
+      ? await pool.execute(
+          "SELECT document_path,document_json,payload_sha256,is_deleted,HEX(path_hash) AS path_hash_hex FROM fsm_documents WHERE path_hash>? ORDER BY path_hash LIMIT ?",
+          [Buffer.from(afterHash, "hex"), take],
+        )
+      : await pool.execute(
+          "SELECT document_path,document_json,payload_sha256,is_deleted,HEX(path_hash) AS path_hash_hex FROM fsm_documents ORDER BY path_hash LIMIT ?",
+          [take],
+        );
+    return rows.map((row) => ({
+      path: row.document_path,
+      data: typeof row.document_json === "string" ? JSON.parse(row.document_json) : row.document_json,
+      sha256: row.payload_sha256,
+      deleted: Boolean(row.is_deleted),
+      cursor: String(row.path_hash_hex).toLowerCase(),
+    }));
+  }
+
+  async function listLedgerSnapshotBatch(kind, afterCursor = null, limit = 250) {
+    const definition = SNAPSHOT_LEDGERS[kind];
+    if (!definition) throw new TypeError("Unsupported snapshot ledger.");
+    const take = Math.max(1, Math.min(500, Number.isInteger(limit) ? limit : 250));
+    const cursorColumn = kind === "migrationConflict" ? "path_hash" : definition.cursor;
+    const query = kind === "migrationConflict"
+      ? afterCursor
+        ? `SELECT ${definition.columns} FROM ${definition.table} WHERE path_hash>UNHEX(?) ORDER BY path_hash LIMIT ?`
+        : `SELECT ${definition.columns} FROM ${definition.table} ORDER BY path_hash LIMIT ?`
+      : afterCursor
+        ? `SELECT ${definition.columns} FROM ${definition.table} WHERE ${cursorColumn}>? ORDER BY ${cursorColumn} LIMIT ?`
+        : `SELECT ${definition.columns} FROM ${definition.table} ORDER BY ${cursorColumn} LIMIT ?`;
+    const args = afterCursor ? [afterCursor, take] : [take];
+    const [rows] = await pool.execute(query, args);
+    return rows.map((row) => {
+      const data = Object.fromEntries(Object.entries(row).map(([key, value]) => {
+        if (value instanceof Date) return [key, value.toISOString()];
+        if (typeof value === "string" && ["payload_json", "before_json", "after_json"].includes(key)) {
+          try { return [key, JSON.parse(value)]; } catch { return [key, value]; }
+        }
+        return [key, value];
+      }));
+      const cursor = kind === "migrationConflict" ? String(row.path_hash_hex).toLowerCase() : String(row[definition.cursor]);
+      return { kind, data, cursor };
+    });
+  }
+
+  async function importLedgerSnapshotRecord(kind, data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new TypeError("Snapshot ledger record is invalid.");
+    let id;
+    let selectSql;
+    let insertSql;
+    let parameters;
+    let jsonFields = [];
+    let dateFields = [];
+    if (kind === "syncEvent") {
+      if (typeof data.event_id !== "string" || typeof data.actor_uid !== "string" || typeof data.event_type !== "string") throw new TypeError("Snapshot sync event is invalid.");
+      id = data.event_id;
+      selectSql = "SELECT event_id,actor_uid,event_type,client_created_at,received_at,payload_json,result_path FROM fsm_sync_events WHERE event_id=? LIMIT 1";
+      insertSql = "INSERT INTO fsm_sync_events(event_id,actor_uid,event_type,client_created_at,received_at,payload_json,result_path) VALUES (?,?,?,?,?,?,?)";
+      parameters = [data.event_id, data.actor_uid, data.event_type, mysqlDate(data.client_created_at), mysqlDate(data.received_at), jsonValue(data.payload_json || {}), data.result_path || null];
+      jsonFields = ["payload_json"];
+      dateFields = ["client_created_at", "received_at"];
+    } else if (kind === "auditEvent") {
+      if (typeof data.audit_id !== "string" || typeof data.actor_uid !== "string" || typeof data.action !== "string") throw new TypeError("Snapshot audit event is invalid.");
+      id = data.audit_id;
+      selectSql = "SELECT audit_id,actor_uid,action,target_path,before_json,after_json,reason,occurred_at FROM fsm_audit_events WHERE audit_id=? LIMIT 1";
+      insertSql = "INSERT INTO fsm_audit_events(audit_id,actor_uid,action,target_path,before_json,after_json,reason,occurred_at) VALUES (?,?,?,?,?,?,?,?)";
+      parameters = [data.audit_id, data.actor_uid, data.action, data.target_path || null, data.before_json == null ? null : jsonValue(data.before_json), data.after_json == null ? null : jsonValue(data.after_json), data.reason || null, mysqlDate(data.occurred_at)];
+      jsonFields = ["before_json", "after_json"];
+      dateFields = ["occurred_at"];
+    } else if (kind === "migrationConflict") {
+      if (!/^[a-f0-9]{64}$/i.test(data.path_hash_hex || "") || typeof data.document_path !== "string" || typeof data.source_sha256 !== "string") throw new TypeError("Snapshot migration conflict is invalid.");
+      id = data.path_hash_hex.toLowerCase();
+      selectSql = "SELECT HEX(path_hash) AS path_hash_hex,document_path,source_sha256,existing_sha256,detected_at,resolved_at FROM fsm_migration_conflicts WHERE path_hash=UNHEX(?) LIMIT 1";
+      insertSql = "INSERT INTO fsm_migration_conflicts(path_hash,document_path,source_sha256,existing_sha256,detected_at,resolved_at) VALUES (UNHEX(?),?,?,?,?,?)";
+      parameters = [id, data.document_path, data.source_sha256, data.existing_sha256 || null, mysqlDate(data.detected_at), mysqlDate(data.resolved_at)];
+      dateFields = ["detected_at", "resolved_at"];
+    } else {
+      throw new TypeError("Unsupported snapshot ledger.");
+    }
+
+    const [existingRows] = await pool.execute(selectSql, [id]);
+    const normalize = (row) => Object.fromEntries(Object.entries(row).map(([key, value]) => {
+      if (value instanceof Date) return [key, value.toISOString()];
+      if (dateFields.includes(key) && value) {
+        const parsed = new Date(value);
+        return [key, Number.isFinite(parsed.getTime()) ? parsed.toISOString() : value];
+      }
+      if (jsonFields.includes(key) && typeof value === "string") {
+        try { return [key, JSON.parse(value)]; } catch { return [key, value]; }
+      }
+      if (key === "path_hash_hex" && typeof value === "string") return [key, value.toLowerCase()];
+      return [key, value];
+    }));
+    if (existingRows.length) {
+      const existing = normalize(existingRows[0]);
+      const incoming = normalize(data);
+      if (stableJson(existing) === stableJson(incoming)) return { imported: false, conflict: false };
+      const conflictPath = `__ledger__/${kind}/${id}`;
+      const conflictHash = sha256(conflictPath);
+      await pool.execute(
+        `INSERT INTO fsm_migration_conflicts(path_hash,document_path,source_sha256,existing_sha256)
+         VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE source_sha256=VALUES(source_sha256),existing_sha256=VALUES(existing_sha256),detected_at=CURRENT_TIMESTAMP(3),resolved_at=NULL`,
+        [conflictHash, conflictPath, sha256Hex(stableJson(incoming)), sha256Hex(stableJson(existing))],
+      );
+      return { imported: false, conflict: true };
+    }
+    await pool.execute(insertSql, parameters);
+    return { imported: true, conflict: false };
+  }
+
+  async function importSnapshotDocument(documentPath, data, sourceHash, isDeleted = false) {
     const pathInfo = validateDocumentPath(documentPath);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new TypeError("Snapshot document data must be an object.");
     const payload = jsonValue(data);
@@ -273,10 +403,10 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     try {
       await connection.beginTransaction();
       const [rows] = await connection.execute(
-        "SELECT payload_sha256 FROM fsm_documents WHERE path_hash=? FOR UPDATE",
+        "SELECT payload_sha256,is_deleted FROM fsm_documents WHERE path_hash=? FOR UPDATE",
         [pathInfo.pathHash],
       );
-      if (rows.length && rows[0].payload_sha256 !== digest) {
+      if (rows.length && (rows[0].payload_sha256 !== digest || Boolean(rows[0].is_deleted) !== Boolean(isDeleted))) {
         await connection.execute(
           `INSERT INTO fsm_migration_conflicts(path_hash,document_path,source_sha256,existing_sha256)
            VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE source_sha256=VALUES(source_sha256),existing_sha256=VALUES(existing_sha256),detected_at=CURRENT_TIMESTAMP(3),resolved_at=NULL`,
@@ -285,7 +415,11 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
         await connection.commit();
         return { imported: false, conflict: true };
       }
-      await putDocument(connection, documentPath, data, { ownerUid: ownerOf(documentPath, data) });
+      if (rows.length) {
+        await connection.commit();
+        return { imported: false, conflict: false };
+      }
+      await putDocument(connection, documentPath, data, { ownerUid: ownerOf(documentPath, data), isDeleted });
       await connection.commit();
       return { imported: !rows.length, conflict: false };
     } catch (error) {
@@ -306,7 +440,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
         throw Object.assign(new Error("This account is unavailable."), { code: "permission-denied" });
       }
       const employee = actorProfile.role === "employee";
-      const administrator = ["admin", "superAdmin"].includes(actorProfile.role);
+      const administrator = isAdminRole(actorProfile.role);
       if (!employee && !administrator) throw Object.assign(new Error("FSM access is required."), { code: "permission-denied" });
       const allowed = new Set(["location_capture", "attendance_check_in", "attendance_check_out", "leave_request"]);
       if (!allowed.has(eventType)) throw Object.assign(new Error("Unsupported offline event."), { code: "invalid-argument" });
@@ -369,7 +503,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     }
   }
 
-  return { initialize, profile, getDocument, putDocument, listDocuments, hasReader, importSnapshotDocument, appendSyncEvent, status, close: () => pool.end() };
+  return { initialize, profile, getDocument, putDocument, listDocuments, hasReader, listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord, appendSyncEvent, status, close: () => pool.end() };
 }
 
 module.exports = { createMysqlStore, validateDocumentPath, validateFieldPath, ownerOf, readerUids, sha256Hex };

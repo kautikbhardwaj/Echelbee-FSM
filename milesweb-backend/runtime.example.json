@@ -15,5 +15,12 @@
     "connectionLimit": 5,
     "queueLimit": 40,
     "ssl": false
+  },
+  "googleDrive": {
+    "enabled": false,
+    "clientId": "",
+    "clientSecret": "",
+    "refreshToken": "",
+    "folderId": ""
   }
 }
