@@ -116,19 +116,26 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
   // Keep this inventory aligned with top-level collections used by the clients.
   // Collections are paged sequentially: opening 70 full Firestore listeners at
   // once retains every initial snapshot in memory and can restart small hosts.
+  // Prioritize identity and operational data. If Firestore quota permits only
+  // a partial first pass, the records needed for MySQL-backed sign-in and
+  // day-to-day work are copied before marketing and archive collections.
   const roots=[
-    'activeEmployeeSessions','adminCommunicationSettings','adminEmailRecords','adminPhoneCalls','appReleases','appSettings',
-    'attendance','attendanceArchives','attendanceChangeRequests','attendanceDays','attendanceViolationReviews','attendanceViolations','attendancePolicyVersions',
-    'auditLogs','callEvents','counterDefinitions','counterOcrTemplates','counterReadings','counterSubmissions','crawlRuns','currentLocations',
-    'customers','employeeCodes','employeeSessionEvents','holidayChanges','holidays','lateArrivalPenaltyLedger','lateArrivalPenaltyRequests','latePenaltyReversals',
-    'leadSources','leaveAdjustmentLedger','leaveRequests','locationAttemptEvents','locationFailureStates','locationOverrides','locationRequestEvents','locationRequests','locations',
-    'loginDirectory','machineAttachments','machineImportRows','machineMergeJobs','machineReviewQueue','machines','monthlyAttendance','monitoringPreferences',
-    'notifications','payrollAdjustments','payrollClarifications','payrollDeductionApprovals','payrollEntries','passwordResetRequests','payslipTemplates',
-    'salesLeadEvents','salesLeads','salesProductEvents','salesProducts','salesQuotationEvents','salesQuotationVersions','salesQuotations','salesTenderEvents','salesTenders',
-    'salaryRecords','serviceCalls','serviceHistory','supportAlerts','systemIssues','timeline','trash','users',
+    'users','loginDirectory','employeeCodes','activeEmployeeSessions','employeeSessionEvents','passwordResetRequests',
+    'appSettings','attendancePolicyVersions','holidays','holidayChanges','attendance','attendanceDays',
+    'attendanceArchives','attendanceChangeRequests','attendanceViolationReviews','attendanceViolations','monthlyAttendance',
+    'leaveRequests','leaveAdjustmentLedger','lateArrivalPenaltyLedger','lateArrivalPenaltyRequests','latePenaltyReversals',
+    'payrollEntries','payrollAdjustments','payrollClarifications','payrollDeductionApprovals','salaryRecords','payslipTemplates',
+    'serviceCalls','machines','customers','serviceHistory','timeline','counterDefinitions','counterOcrTemplates',
+    'counterReadings','counterSubmissions','machineAttachments','machineImportRows','machineMergeJobs','machineReviewQueue',
+    'locations','currentLocations','locationAttemptEvents','locationFailureStates','locationOverrides','locationRequestEvents','locationRequests','monitoringPreferences',
+    'notifications','supportAlerts','systemIssues','auditLogs','trash','appReleases',
+    'salesLeads','salesLeadEvents','salesProducts','salesProductEvents','salesTenders','salesTenderEvents',
+    'salesQuotations','salesQuotationEvents','salesQuotationVersions','leadSources','crawlRuns',
+    'adminCommunicationSettings','adminEmailRecords','adminPhoneCalls','callEvents',
   ];
   const pageSize=10,mirrorConcurrency=3;
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  let lastFailedCollection=null;
   const retryableReadError=error=>['8','resource-exhausted','unavailable','deadline-exceeded','aborted','ECONNRESET','ETIMEDOUT'].includes(String(error?.code||''));
   async function readPage(query,name){
     let attempt=0;
@@ -140,6 +147,10 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
         lastError=code;
         lastErrorDetail=String(error?.message||'').slice(0,240);
         log('Firestore reconciliation',name,code,attempt,lastErrorDetail);
+        // A project quota wall will not clear through a few seconds of local
+        // retries. Save the collection cursor and let the normal minute retry
+        // schedule resume it without sending more reads into the same limit.
+        if(code==='8'&&/quota exceeded/i.test(lastErrorDetail))throw error;
         if(!retryableReadError(error)||attempt>=5)throw error;
         await delay(Math.min(60000,5000*2**(attempt-1)));
       }
@@ -178,7 +189,7 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
       if(cursor)query=query.startAfter(cursor);
       let snapshot;
       try{snapshot=await readPage(query,name);lastError=null;lastErrorDetail=null;}
-      catch(error){succeeded=false;lastError=error?.code||error?.name||'firestore-read-error';lastErrorDetail=String(error?.message||'').slice(0,240);break;}
+    catch(error){succeeded=false;lastFailedCollection=name;lastError=error?.code||error?.name||'firestore-read-error';lastErrorDetail=String(error?.message||'').slice(0,240);break;}
       if(!snapshot){break;}
       if(snapshot.empty){store.saveMigrationCheckpoint(name,null,true);break;}
       const documents=[];
@@ -209,10 +220,19 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
   }
   async function syncSweep(){
     if(syncBusy||closed)return;
-    syncBusy=true;mirrorLastError=null;lastError=null;ready.clear();
+    syncBusy=true;mirrorLastError=null;lastError=null;
+    const checkpointByCollection = new Map(store.migrationCheckpointStatus().map(row => [row.collectionPath, row]));
+    const baselineComplete = roots.every(name => checkpointByCollection.get(name)?.complete === true);
+    ready.clear();
+    for(const name of roots){if(checkpointByCollection.get(name)?.complete===true)ready.add(name);}
     try{
       for(const name of roots){
         if(closed)return;
+        // While the first copy is incomplete, retain completed roots and
+        // resume at the first unfinished one instead of rereading good pages
+        // on every quota retry. Once all roots have a baseline, periodic full
+        // sweeps resume so later Firestore changes are reconciled too.
+        if(!baselineComplete&&checkpointByCollection.get(name)?.complete===true)continue;
         const completed=await syncCollection(db.collection(name),name,{includeMachineChildren:name==='machines'});
         if(!completed&&['8','resource-exhausted'].includes(String(lastError)))break;
       }
@@ -221,7 +241,7 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
       log('Relational migration sweep',syncCollectionName,lastError);
     }finally{
       syncPagePending=0;syncCollectionName=null;syncBusy=false;
-      if(ready.size===expected.size){lastError=null;lastErrorDetail=null;mirrorLastError=null;}
+      if(ready.size===expected.size&&!lastError&&!mirrorLastError){lastErrorDetail=null;lastFailedCollection=null;}
       if(!closed){syncTimer=setTimeout(syncSweep,ready.size===expected.size?5*60*1000:60*1000);syncTimer.unref();}
     }
   }
@@ -230,6 +250,6 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
     backupBusy=true;try{const directory=path.join(path.dirname(filename),'database-backups');fs.mkdirSync(directory,{recursive:true,mode:0o700});const destination=path.join(directory,'fsm-'+date+'.sqlite');await store.backup(destination);fs.chmodSync(destination,0o600);backupDate=date;}finally{backupBusy=false;}
   }
   let backupTimer;
-  return {...store,start(){roots.forEach(name=>expected.add(name));syncSweep();backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,lastErrorDetail,backupDate,mysqlMirror:{configured:Boolean(primaryStore),queued:syncPagePending,synchronizedChangesSinceStart:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt,watchedCollections:expected.size,readyCollections:ready.size,rootCollections:roots.length,completedCollections:store.migrationCheckpointStatus().filter(row=>row.complete).length,checkpointCollections:store.migrationCheckpointStatus().length,caughtUp:Boolean(primaryStore)&&!syncBusy&&expected.size>0&&ready.size===expected.size&&!mirrorLastError,currentCollection:syncCollectionName}}),stop(){closed=true;clearTimeout(syncTimer);clearInterval(backupTimer);store.close();}};
+  return {...store,start(){roots.forEach(name=>expected.add(name));syncSweep();backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,lastErrorDetail,backupDate,mysqlMirror:{configured:Boolean(primaryStore),queued:syncPagePending,synchronizedChangesSinceStart:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt,watchedCollections:expected.size,readyCollections:ready.size,rootCollections:roots.length,completedCollections:store.migrationCheckpointStatus().filter(row=>row.complete).length,checkpointCollections:store.migrationCheckpointStatus().length,caughtUp:Boolean(primaryStore)&&!syncBusy&&expected.size>0&&ready.size===expected.size&&!lastError&&!mirrorLastError,currentCollection:syncCollectionName,pausedCollection:lastFailedCollection}}),stop(){closed=true;clearTimeout(syncTimer);clearInterval(backupTimer);store.close();}};
 }
 module.exports={openRelationalStore,createRelationalProjection,encode};
