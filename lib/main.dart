@@ -40,7 +40,7 @@ part 'password_sign_in.dart';
 const _supportEmail = 'support@echelbee.in';
 const _secureStorage = FlutterSecureStorage();
 const _employeeSessionLease = Duration(hours: 24);
-const _employeeAppVersion = '1.1.49+65';
+const _employeeAppVersion = '1.1.53+69';
 
 String _createSessionId() {
   final random = math.Random.secure();
@@ -5744,7 +5744,7 @@ class _LeaveTabState extends State<LeaveTab> {
               return _InfoStrip(
                 text: error is FirebaseException
                     ? firestoreActionError(error, 'Loading leave requests')
-                    : 'Leave requests could not be loaded (${error.runtimeType}). Check your connection and retry.',
+                    : 'Leave requests could not be loaded (${error?.runtimeType ?? 'unknown error'}). Check your connection and retry.',
               );
             }
             if (!snapshot.hasData) {
