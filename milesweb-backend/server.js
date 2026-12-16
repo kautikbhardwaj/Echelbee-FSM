@@ -78,8 +78,8 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
       const ready = !primary.configured || primary.ready;
       if (!ready) res.writeHead(503);
       return res.end(JSON.stringify({
-        build: 64,
-        version: "1.1.48",
+        build: 65,
+        version: "1.1.49",
         ready,
         ...worker.status(),
         relational: relational?.status(),
@@ -179,13 +179,34 @@ async function main() {
   });
   const db = getFirestore(app),
     authApi = getAuth(app);
+  const mysqlConfigPath = process.env.FSM_MYSQL_CONFIG || path.join(path.dirname(configPath), "mysql-primary.json");
+  let mysqlConfig = config.mysql || null;
+  if (fs.existsSync(mysqlConfigPath)) {
+    mysqlConfig = JSON.parse(fs.readFileSync(mysqlConfigPath, "utf8"));
+  }
   let primaryStore = null;
-  if (config.mysql?.enabled === true) {
-    primaryStore = createMysqlStore({ config: config.mysql });
-    await primaryStore.initialize();
+  let mysqlInitTimer = null;
+  if (mysqlConfig?.enabled === true) {
+    primaryStore = createMysqlStore({ config: mysqlConfig });
+    try {
+      await primaryStore.initialize();
+    } catch (error) {
+      console.error("MySQL mirror initialization deferred", error.code || error.name);
+      mysqlInitTimer = setInterval(async () => {
+        try {
+          await primaryStore.initialize();
+          clearInterval(mysqlInitTimer);
+          mysqlInitTimer = null;
+          console.log("MySQL mirror initialized");
+        } catch (retryError) {
+          console.error("MySQL mirror retry deferred", retryError.code || retryError.name);
+        }
+      }, 30000);
+      mysqlInitTimer.unref();
+    }
   }
   const context = createWorkflowContext({ db, authApi, config });
-  const relational = createRelationalProjection({ db, filename: path.join(path.dirname(configPath), 'fsm-relational.sqlite') });
+  const relational = createRelationalProjection({ db, filename: path.join(path.dirname(configPath), 'fsm-relational.sqlite'), primaryStore });
   context.relational = relational;
   const attendance = createAttendanceWorkflows(context);
   const machines = createMachineWorkflows(context);
@@ -220,6 +241,7 @@ async function main() {
     events.stop();
     siteHealth.stop();
     worker.stop();
+    clearInterval(mysqlInitTimer);
     server.close(async () => {
       try { await primaryStore?.close(); } finally { process.exit(0); }
     });

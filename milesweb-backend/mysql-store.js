@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 const mysql = require("mysql2/promise");
+const { encodeFirestoreValue } = require("./firestore-json");
 
 const MAX_QUERY_LIMIT = 500;
 const VALID_OPERATORS = new Set(["==", "!=", "<", "<=", ">", ">="]);
@@ -279,7 +280,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     for (const uid of readerUids(data)) {
       await connection.execute("INSERT IGNORE INTO fsm_document_readers(path_hash,reader_uid) VALUES (?,?)", [pathInfo.pathHash, uid]);
     }
-    if (pathInfo.collectionName === "locations") {
+    if (pathInfo.collectionName === "locations" && !isDeleted) {
       const columns = locationColumns(data);
       const uid = resolvedOwner || data.userId;
       const eventId = String(data.eventId || pathInfo.documentId).slice(0, 180);
@@ -297,6 +298,28 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
       }
     }
     return { path: documentPath, revision: nextRevision, payloadSha256: digest };
+  }
+
+  async function mirrorFirestoreDocument(documentPath, firestoreData, isDeleted = false) {
+    const data = encodeFirestoreValue(firestoreData);
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new TypeError("Firestore mirror data must be an object.");
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const saved = await putDocument(connection, documentPath, data, {
+        ownerUid: ownerOf(documentPath, data),
+        isDeleted: isDeleted === true,
+      });
+      await connection.commit();
+      return saved;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
   }
 
   async function listDocuments(collectionPath, { actorUid, isAdmin = false, filters = [], orderBy = null, descending = false, limit = 100, offset = 0 } = {}) {
@@ -664,16 +687,16 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
   }
 
   async function status() {
-    if (!initialized) return { configured: true, ready: false };
+    if (!initialized) return { configured: true, ready: false, lastError: "not-initialized" };
     try {
       await pool.execute("SELECT 1");
       return { configured: true, ready: true };
     } catch {
-      return { configured: true, ready: false };
+      return { configured: true, ready: false, lastError: "database-unavailable" };
     }
   }
 
-  return { initialize, profile, getDocument, putDocument, listDocuments, hasReader, listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord, commitDocuments, appendSyncEvent, status, close: () => pool.end() };
+  return { initialize, profile, getDocument, putDocument, mirrorFirestoreDocument, listDocuments, hasReader, listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord, commitDocuments, appendSyncEvent, status, close: () => pool.end() };
 }
 
 module.exports = { createMysqlStore, validateDocumentPath, validateFieldPath, ownerOf, readerUids, sha256Hex };

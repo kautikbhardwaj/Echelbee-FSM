@@ -107,25 +107,70 @@ function openRelationalStore(filename){
   }
   return {sql,project,listMachines,statistics,integrity:()=>({foreignKeyErrors:sql.prepare('PRAGMA foreign_key_check').all(),check:sql.prepare('PRAGMA quick_check').get(),records:get('SELECT COUNT(*) n FROM source_records').n,conflicts:get('SELECT COUNT(*) n FROM integrity_conflicts WHERE resolved=0').n}),backup:target=>sqlite.backup(sql,target),close:()=>sql.close()};
 }
-function createRelationalProjection({db,filename,log=console.error}){
-  const store=openRelationalStore(filename),subscriptions=[],expected=new Set(),ready=new Set(),machineWatches=new Set();let lastError=null,backupDate=null,backupBusy=false,closed=false;
+function createRelationalProjection({db,filename,primaryStore=null,log=console.error}){
+  const store=openRelationalStore(filename),subscriptions=[],expected=new Set(),ready=new Set(),watchedCollections=new Set(),mirrorQueue=new Map();let lastError=null,backupDate=null,backupBusy=false,closed=false,mirrorBusy=false,mirrorLastError=null,mirrorLastSuccessAt=null,mirrorTotal=0;
   const roots=['machineImportRows','systemIssues','machineMergeJobs','counterDefinitions','users','customers','machines','machineAttachments','machineReviewQueue','counterOcrTemplates','counterSubmissions','serviceCalls','attendance','attendanceArchives','attendanceChangeRequests','attendanceViolations','attendanceViolationReviews','attendancePolicyVersions','leaveRequests','lateArrivalPenaltyRequests','lateArrivalPenaltyLedger','latePenaltyReversals','leaveAdjustmentLedger','monthlyAttendance','payrollEntries','payrollDeductionApprovals','payrollAdjustments','payrollClarifications','salaryRecords','notifications','supportAlerts','locationAttemptEvents','locations','appSettings','holidays','auditLogs'];
   function watch(query,name){
-    if(closed)return;expected.add(name);
+    if(closed||watchedCollections.has(name))return;watchedCollections.add(name);expected.add(name);
     const stop=query.onSnapshot(snapshot=>{
-      try{for(const change of snapshot.docChanges()){
+      const changes=snapshot.docChanges();
+      const newDocumentRefs=[];
+      try{for(const change of changes){
         store.project(change.doc.ref.path,change.doc.data(),change.type==='removed');
-        if(name==='machines'&&!machineWatches.has(change.doc.id)&&change.type!=='removed'){
-          machineWatches.add(change.doc.id);for(const child of ['counterReadings','serviceHistory','timeline'])watch(change.doc.ref.collection(child),'machines/'+change.doc.id+'/'+child);
-        }
+        if(primaryStore)mirrorQueue.set(change.doc.ref.path,{data:change.doc.data(),removed:change.type==='removed'});
+        if(name==='machines'&&change.type!=='removed')for(const child of ['counterReadings','serviceHistory','timeline'])watch(change.doc.ref.collection(child),'machines/'+change.doc.id+'/'+child);
+        if(primaryStore&&change.type==='added')newDocumentRefs.push(change.doc.ref);
       }ready.add(name);lastError=null;}catch(error){ready.delete(name);lastError=error.code||error.name;log('Relational projection',name,lastError);}
-    },error=>{ready.delete(name);lastError=error.code||error.name;log('Relational listener',name,lastError);if(!closed)setTimeout(()=>watch(query,name),30000).unref();});subscriptions.push(stop);
+      if(newDocumentRefs.length)discoverSubcollections(newDocumentRefs);
+    },error=>{ready.delete(name);watchedCollections.delete(name);lastError=error.code||error.name;log('Relational listener',name,lastError);if(!closed)setTimeout(()=>watch(query,name),30000).unref();});subscriptions.push(stop);
+  }
+  async function discoverSubcollections(documentRefs){
+    for(let offset=0;offset<documentRefs.length&&!closed;offset+=10){
+      const batch=documentRefs.slice(offset,offset+10);
+      const results=await Promise.allSettled(batch.map(ref=>ref.listCollections()));
+      for(let index=0;index<results.length;index++){
+        const result=results[index];
+        if(result.status!=='fulfilled'){lastError=result.reason?.code||result.reason?.name||'subcollection-list-error';continue;}
+        for(const child of result.value)watch(child,child.path);
+      }
+    }
+  }
+  async function discoverRootCollections(){
+    if(closed)return;
+    try{for(const collection of await db.listCollections())watch(collection,collection.id);}
+    catch(error){lastError=error.code||error.name;log('Firestore collection discovery',lastError);}
   }
   async function dailyBackup(){
     const date=new Date().toISOString().slice(0,10);if(backupDate===date||backupBusy||ready.size!==expected.size)return;
     backupBusy=true;try{const directory=path.join(path.dirname(filename),'database-backups');fs.mkdirSync(directory,{recursive:true,mode:0o700});const destination=path.join(directory,'fsm-'+date+'.sqlite');await store.backup(destination);fs.chmodSync(destination,0o600);backupDate=date;}finally{backupBusy=false;}
   }
+  async function syncMysqlMirror(){
+    if(!primaryStore||mirrorBusy||closed||mirrorQueue.size===0)return;
+    const primaryStatus=await primaryStore.status();
+    if(!primaryStatus.ready){mirrorLastError=primaryStatus.lastError||'mysql-not-ready';return;}
+    mirrorBusy=true;
+    try{
+      while(mirrorQueue.size&&!closed){
+        const batch=[...mirrorQueue.entries()].slice(0,20);
+        const results=await Promise.allSettled(batch.map(([documentPath,item])=>primaryStore.mirrorFirestoreDocument(documentPath,item.data,item.removed)));
+        let failed=false;
+        for(let index=0;index<batch.length;index++){
+          const [documentPath,item]=batch[index];
+          if(results[index].status==='fulfilled'){
+            if(mirrorQueue.get(documentPath)===item)mirrorQueue.delete(documentPath);
+            mirrorTotal++;
+          }else{
+            failed=true;mirrorLastError=results[index].reason?.code||results[index].reason?.name||'mirror-error';
+            log('MySQL mirror',documentPath,mirrorLastError);
+          }
+        }
+        if(failed)break;
+        mirrorLastError=null;mirrorLastSuccessAt=new Date().toISOString();
+      }
+    }finally{mirrorBusy=false;}
+  }
   let backupTimer;
-  return {...store,start(){roots.forEach(name=>watch(db.collection(name),name));backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,backupDate}),stop(){closed=true;clearInterval(backupTimer);subscriptions.forEach(stop=>stop());store.close();}};
+  let mirrorTimer,rootRefreshTimer;
+  return {...store,start(){roots.forEach(name=>watch(db.collection(name),name));if(primaryStore){void discoverRootCollections();rootRefreshTimer=setInterval(()=>void discoverRootCollections(),300000);rootRefreshTimer.unref();mirrorTimer=setInterval(()=>syncMysqlMirror().catch(e=>{mirrorLastError=e.code||e.name;log('MySQL mirror worker',mirrorLastError);}),5000);mirrorTimer.unref();}backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,backupDate,mysqlMirror:{configured:Boolean(primaryStore),queued:mirrorQueue.size,synchronizedChanges:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt}}),stop(){closed=true;clearInterval(backupTimer);clearInterval(mirrorTimer);clearInterval(rootRefreshTimer);subscriptions.forEach(stop=>stop());store.close();}};
 }
 module.exports={openRelationalStore,createRelationalProjection,encode};

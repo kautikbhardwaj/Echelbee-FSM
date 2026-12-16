@@ -1,0 +1,11 @@
+{
+  "enabled": false,
+  "host": "MILESWEB_MYSQL_HOST",
+  "port": 3306,
+  "database": "MILESWEB_FSM_DATABASE",
+  "user": "MILESWEB_RESTRICTED_USER",
+  "password": "SET_IN_PRIVATE_RUNTIME_ONLY",
+  "connectionLimit": 5,
+  "queueLimit": 40,
+  "ssl": false
+}
