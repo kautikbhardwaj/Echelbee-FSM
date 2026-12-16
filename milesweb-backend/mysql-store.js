@@ -229,6 +229,28 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
       for (const statement of schema.split(";").map((part) => part.trim()).filter(Boolean)) {
         await connection.query(statement);
       }
+      const [profiles] = await connection.execute(
+        "SELECT document_id,document_json FROM fsm_documents WHERE collection_path='users' AND is_deleted=0",
+      );
+      for (const profileRow of profiles) {
+        const profileData = typeof profileRow.document_json === "string"
+          ? JSON.parse(profileRow.document_json)
+          : profileRow.document_json;
+        const username = String(profileData?.username || "").trim().toLowerCase();
+        if (!profileData?.isDeleted && username && username.length <= 100) {
+          await connection.execute(
+            "INSERT IGNORE INTO fsm_username_index(user_uid,username_key) VALUES (?,?)",
+            [profileRow.document_id, username],
+          );
+        }
+        const employeeCode = String(profileData?.employeeId || "").trim().toUpperCase();
+        if (!profileData?.isDeleted && profileData?.role === "employee" && employeeCode && employeeCode.length <= 64) {
+          await connection.execute(
+            "INSERT IGNORE INTO fsm_employee_code_index(user_uid,employee_code_key) VALUES (?,?)",
+            [profileRow.document_id, employeeCode],
+          );
+        }
+      }
       await connection.ping();
       initialized = true;
     } finally {
@@ -261,14 +283,14 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     return { id: pathInfo.documentId, path: documentPath, data, ownerUid: rows[0].owner_uid, revision: Number(rows[0].revision), updatedAt: rows[0].updated_at };
   }
 
-  async function putDocument(connection, documentPath, data, { expectedRevision = null, ownerUid = null, isDeleted = false } = {}) {
+  async function putDocument(connection, documentPath, data, { expectedRevision = null, ownerUid = null, isDeleted = false, allowIndexConflicts = false } = {}) {
     const pathInfo = validateDocumentPath(documentPath);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new TypeError("Document data must be an object.");
     const payload = jsonValue(data);
     const digest = sha256Hex(payload);
     const resolvedOwner = ownerUid || ownerOf(documentPath, data);
     const [current] = await connection.execute(
-      "SELECT revision FROM fsm_documents WHERE path_hash=? FOR UPDATE",
+      "SELECT revision,payload_sha256,is_deleted FROM fsm_documents WHERE path_hash=? FOR UPDATE",
       [pathInfo.pathHash],
     );
     const priorRevision = current.length ? Number(current[0].revision) : 0;
@@ -276,6 +298,9 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
       const error = new Error("This record changed on another device. Refresh and retry.");
       error.code = "aborted";
       throw error;
+    }
+    if (current.length && current[0].payload_sha256 === digest && Number(current[0].is_deleted) === (isDeleted ? 1 : 0)) {
+      return { path: documentPath, revision: priorRevision, payloadSha256: digest, unchanged: true };
     }
     const nextRevision = priorRevision + 1;
     await connection.execute(
@@ -287,6 +312,24 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
       [pathInfo.pathHash, pathInfo.documentPath, pathInfo.collectionPath, pathInfo.collectionName,
         pathInfo.documentId, resolvedOwner, payload, digest, nextRevision, isDeleted ? 1 : 0],
     );
+    if (pathInfo.collectionName === "users" && pathInfo.documentPath.split("/").length === 2) {
+      await connection.execute("DELETE FROM fsm_username_index WHERE user_uid=?", [pathInfo.documentId]);
+      await connection.execute("DELETE FROM fsm_employee_code_index WHERE user_uid=?", [pathInfo.documentId]);
+      const username = String(data.username || "").trim().toLowerCase();
+      if (!isDeleted && data.isDeleted !== true && username && username.length <= 100) {
+        await connection.execute(
+          `${allowIndexConflicts ? "INSERT IGNORE" : "INSERT"} INTO fsm_username_index(user_uid,username_key) VALUES (?,?)`,
+          [pathInfo.documentId, username],
+        );
+      }
+      const employeeCode = String(data.employeeId || "").trim().toUpperCase();
+      if (!isDeleted && data.isDeleted !== true && data.role === "employee" && employeeCode && employeeCode.length <= 64) {
+        await connection.execute(
+          `${allowIndexConflicts ? "INSERT IGNORE" : "INSERT"} INTO fsm_employee_code_index(user_uid,employee_code_key) VALUES (?,?)`,
+          [pathInfo.documentId, employeeCode],
+        );
+      }
+    }
     await connection.execute("DELETE FROM fsm_document_readers WHERE path_hash=?", [pathInfo.pathHash]);
     for (const uid of readerUids(data)) {
       await connection.execute("INSERT IGNORE INTO fsm_document_readers(path_hash,reader_uid) VALUES (?,?)", [pathInfo.pathHash, uid]);
@@ -322,6 +365,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
       const saved = await putDocument(connection, documentPath, data, {
         ownerUid: ownerOf(documentPath, data),
         isDeleted: isDeleted === true,
+        allowIndexConflicts: true,
       });
       await connection.commit();
       return saved;

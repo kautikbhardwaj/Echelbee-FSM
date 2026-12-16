@@ -54,6 +54,7 @@ Future<Map<String, dynamic>> callFsmBackend(
     'acknowledgeNotification',
     'retryWorkflowNotification',
     'primaryGetDocument',
+    'primaryGetOwnProfile',
     'primaryQuery',
     'primaryCommitDocuments',
     'primarySyncEvent',

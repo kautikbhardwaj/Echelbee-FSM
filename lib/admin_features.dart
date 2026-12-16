@@ -66,45 +66,54 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
   }
 
   Future<_AdminDashboardData> _load() async {
-    final db = FirebaseFirestore.instance;
+    final store = const PrimaryDataStore();
     final results = await Future.wait([
-      db.collection('users').get(),
-      db
-          .collection('attendance')
-          .where('workDate', isEqualTo: _todayKey())
-          .get(),
-      db
-          .collection('leaveRequests')
-          .where('status', isEqualTo: 'pending')
-          .get(),
-      db
-          .collection('lateArrivalPenaltyRequests')
-          .where('status', isEqualTo: 'pending')
-          .get(),
+      _allPrimaryDocuments(store, 'users'),
+      _allPrimaryDocuments(
+        store,
+        'attendance',
+        filters: [
+          {'field': 'workDate', 'operator': '==', 'value': _todayKey()},
+        ],
+      ),
+      _allPrimaryDocuments(
+        store,
+        'leaveRequests',
+        filters: [
+          {'field': 'status', 'operator': '==', 'value': 'pending'},
+        ],
+      ),
+      _allPrimaryDocuments(
+        store,
+        'lateArrivalPenaltyRequests',
+        filters: [
+          {'field': 'status', 'operator': '==', 'value': 'pending'},
+        ],
+      ),
     ]);
     final users = results[0];
     final attendance = results[1];
     final leave = results[2];
     int? supportAlertCount;
     try {
-      supportAlertCount =
-          (await db
-                  .collection('supportAlerts')
-                  .where('status', isEqualTo: 'open')
-                  .get())
-              .size;
+      supportAlertCount = (await _allPrimaryDocuments(
+        store,
+        'supportAlerts',
+        filters: [
+          {'field': 'status', 'operator': '==', 'value': 'open'},
+        ],
+      )).length;
     } catch (_) {
-      // Support alerts were added after the initial ruleset. Keep the core
-      // dashboard available while an older deployed ruleset is still active.
+      // Keep the core dashboard available if the optional alert list is down.
     }
-    final employees = users.docs.where((doc) {
-      final data = doc.data();
+    final employees = users.where((doc) {
+      final data = doc['data'] as Map<String, dynamic>? ?? const {};
       return currentEmployee(data) && data['accountStatus'] == 'active';
     }).toList();
     final checkIns = <String>{};
     final checkOuts = <String>{};
-    for (final event in attendance.docs) {
-      final data = event.data();
+    for (final event in attendance) {
+      final data = event['data'] as Map<String, dynamic>? ?? const {};
       final uid = data['userId'] as String?;
       if (uid == null) continue;
       if (data['eventType'] == 'checkIn') checkIns.add(uid);
@@ -114,9 +123,8 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
       employees: employees.length,
       checkedIn: checkIns.length,
       stillCheckedIn: checkIns.difference(checkOuts).length,
-      pendingLeave: leave.size,
-      pendingLatePenalties:
-          (results[3] as QuerySnapshot<Map<String, dynamic>>).size,
+      pendingLeave: leave.length,
+      pendingLatePenalties: results[3].length,
       supportAlerts: supportAlertCount ?? 0,
       supportAlertsAvailable: supportAlertCount != null,
     );
@@ -169,13 +177,15 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
               const Center(child: CircularProgressIndicator()),
             ],
             if (data != null) ...[
-              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                stream: FirebaseFirestore.instance
-                    .collection('lateArrivalPenaltyRequests')
-                    .where('status', isEqualTo: 'pending')
-                    .snapshots(),
+              StreamBuilder<List<Map<String, dynamic>>>(
+                stream: const PrimaryDataStore().watchQuery(
+                  collectionPath: 'lateArrivalPenaltyRequests',
+                  filters: [
+                    {'field': 'status', 'operator': '==', 'value': 'pending'},
+                  ],
+                ),
                 builder: (context, pendingSnapshot) {
-                  final count = pendingSnapshot.data?.size ?? 0;
+                  final count = pendingSnapshot.data?.length ?? 0;
                   if (count == 0) return const SizedBox.shrink();
                   return Card(
                     color: Theme.of(context).colorScheme.tertiaryContainer,
@@ -238,6 +248,26 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
       );
     },
   );
+}
+
+Future<List<Map<String, dynamic>>> _allPrimaryDocuments(
+  PrimaryDataStore store,
+  String collectionPath, {
+  List<Map<String, dynamic>> filters = const [],
+}) async {
+  final rows = <Map<String, dynamic>>[];
+  var offset = 0;
+  while (true) {
+    final page = await store.query(
+      collectionPath: collectionPath,
+      filters: filters,
+      limit: 500,
+      offset: offset,
+    );
+    rows.addAll(page);
+    if (page.length < 500) return rows;
+    offset += page.length;
+  }
 }
 
 class _AdminDashboardData {

@@ -91,14 +91,17 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
       .pop();
     if (req.method === "GET" && name === "health") {
       const primary = primaryStore ? await primaryStore.status() : { configured: false, ready: false };
+      const workerStatus = worker.status();
+      const relationalStatus = relational?.status();
       const ready = !primary.configured || primary.ready;
       if (!ready) res.writeHead(503);
       return res.end(JSON.stringify({
         build: 66,
         version: "1.1.50",
+        ...workerStatus,
         ready,
-        ...worker.status(),
-        relational: relational?.status(),
+        workerReady: workerStatus.ready,
+        relational: relationalStatus,
         primaryStore: primary,
       }));
     }

@@ -85,6 +85,16 @@ function createMysqlPrimaryActions(store) {
 
   const actions = {};
 
+  // The employee app needs its own profile before it can claim its device
+  // session. Restrict this bootstrap read to the authenticated user's profile;
+  // all other employee data calls still require the active device session.
+  actions.primaryGetOwnProfile = async ({ auth }) => {
+    if (!auth?.uid) throw new ApiError("unauthenticated", "Sign in again.");
+    const row = await store.getDocument(`users/${auth.uid}`);
+    if (!row) throw new ApiError("not-found", "Account profile not found.");
+    return { document: row };
+  };
+
   actions.primaryGetDocument = async ({ auth, data }) => {
     const who = await actor(auth);
     if (typeof data?.path !== "string") throw new ApiError("invalid-argument", "Choose a record.");
@@ -139,6 +149,9 @@ function createMysqlPrimaryActions(store) {
     try {
       return await store.commitDocuments(who.uid, data.mutations);
     } catch (error) {
+      if (error?.code === "ER_DUP_ENTRY") {
+        throw new ApiError("already-exists", "That username or employee code is already in use.");
+      }
       if (["permission-denied", "invalid-argument", "not-found", "failed-precondition", "aborted"].includes(error.code)) {
         throw new ApiError(error.code, error.message);
       }

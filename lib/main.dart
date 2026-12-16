@@ -775,11 +775,8 @@ class AuthGate extends StatelessWidget {
         final user = authSnapshot.data;
         if (user == null) return const AuthPage();
 
-        return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance
-              .collection('users')
-              .doc(user.uid)
-              .snapshots(),
+        return StreamBuilder<Map<String, dynamic>?>(
+          stream: const PrimaryDataStore().watchOwnProfile(),
           builder: (context, profileSnapshot) {
             if (profileSnapshot.connectionState == ConnectionState.waiting &&
                 !profileSnapshot.hasData) {
@@ -793,7 +790,10 @@ class AuthGate extends StatelessWidget {
                 onAction: () => FirebaseAuth.instance.signOut(),
               );
             }
-            final profile = profileSnapshot.data?.data();
+            final profileValue = profileSnapshot.data?['data'];
+            final profile = profileValue is Map
+                ? Map<String, dynamic>.from(profileValue)
+                : null;
             if (profile == null) {
               return _MessagePage(
                 title: 'Registration is still syncing',
@@ -1275,6 +1275,60 @@ class _AdminShellState extends State<AdminShell> {
   }
 }
 
+class _AdminUserRecord {
+  const _AdminUserRecord({
+    required this.id,
+    required this.value,
+    required this.revision,
+  });
+
+  factory _AdminUserRecord.fromPrimaryRow(Map<String, dynamic> row) =>
+      _AdminUserRecord(
+        id: row['id'] as String? ?? '',
+        value: Map<String, dynamic>.from((row['data'] as Map?) ?? const {}),
+        revision: (row['revision'] as num?)?.toInt() ?? 0,
+      );
+
+  final String id;
+  final Map<String, dynamic> value;
+  final int revision;
+
+  Map<String, dynamic> data() => value;
+
+  DocumentReference<Map<String, dynamic>> get reference =>
+      FirebaseFirestore.instance.collection('users').doc(id);
+}
+
+Stream<List<_AdminUserRecord>> _watchAdminUserRecords() async* {
+  while (true) {
+    try {
+      yield await _loadPrimaryUserRecords();
+    } catch (error, stackTrace) {
+      yield* Stream<List<_AdminUserRecord>>.error(error, stackTrace);
+    }
+    await Future<void>.delayed(const Duration(seconds: 15));
+  }
+}
+
+Future<List<_AdminUserRecord>> _loadPrimaryUserRecords() async {
+  final rows = <Map<String, dynamic>>[];
+  var offset = 0;
+  while (true) {
+    final page = await const PrimaryDataStore().query(
+      collectionPath: 'users',
+      limit: 500,
+      offset: offset,
+    );
+    rows.addAll(page);
+    if (page.length < 500) break;
+    offset += page.length;
+  }
+  return rows
+      .map(_AdminUserRecord.fromPrimaryRow)
+      .where((record) => record.id.isNotEmpty)
+      .toList(growable: false);
+}
+
 class AdminUsersPage extends StatelessWidget {
   const AdminUsersPage({super.key, required this.currentUid});
 
@@ -1285,13 +1339,12 @@ class AdminUsersPage extends StatelessWidget {
     String employeeUid,
   ) async {
     try {
-      final employee = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(employeeUid)
-          .get()
+      final employee = await const PrimaryDataStore()
+          .getDocument('users/$employeeUid')
           .timeout(const Duration(seconds: 12));
-      if (employee.data()?['role'] != 'employee' ||
-          employee.data()?['accountStatus'] != 'active') {
+      final profile = employee['data'] as Map<String, dynamic>? ?? const {};
+      if (profile['role'] != 'employee' ||
+          profile['accountStatus'] != 'active') {
         throw StateError('This employee account is not active.');
       }
       final receipt = await requestEmployeeLocationFix(
@@ -1354,9 +1407,9 @@ class AdminUsersPage extends StatelessWidget {
 
   Future<void> _signOutEmployeeEverywhere(
     BuildContext context,
-    DocumentSnapshot<Map<String, dynamic>> employee,
+    _AdminUserRecord employee,
   ) async {
-    final data = employee.data() ?? const <String, dynamic>{};
+    final data = employee.data();
     if (data['role'] != 'employee' || employee.id == currentUid) return;
     final name = data['fullName'] as String? ?? 'this employee';
     final confirmed = await showDialog<bool>(
@@ -1401,9 +1454,9 @@ class AdminUsersPage extends StatelessWidget {
 
   Future<void> _moveEmployeeToTrash(
     BuildContext context,
-    DocumentSnapshot<Map<String, dynamic>> doc,
+    _AdminUserRecord doc,
   ) async {
-    final data = doc.data() ?? const <String, dynamic>{};
+    final data = doc.data();
     if (doc.id == currentUid || data['role'] != 'employee') return;
     final name = data['fullName'] as String? ?? 'This employee';
     final confirmed = await showDialog<bool>(
@@ -1462,12 +1515,9 @@ class AdminUsersPage extends StatelessWidget {
     }
   }
 
-  Future<void> _changeStatus(
-    BuildContext context,
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) async {
+  Future<void> _changeStatus(BuildContext context, _AdminUserRecord doc) async {
     if (doc.id == currentUid) return;
-    final data = doc.data()!;
+    final data = doc.data();
     final next = data['accountStatus'] == 'active' ? 'disabled' : 'active';
     try {
       final username = '${data['username'] ?? ''}'.trim().toLowerCase();
@@ -1504,7 +1554,7 @@ class AdminUsersPage extends StatelessWidget {
 
   Future<void> _changeRole(
     BuildContext context,
-    DocumentSnapshot<Map<String, dynamic>> doc,
+    _AdminUserRecord doc,
     String role,
   ) async {
     if (doc.id == currentUid) return;
@@ -1524,10 +1574,7 @@ class AdminUsersPage extends StatelessWidget {
     }
   }
 
-  Future<void> _editAccount(
-    BuildContext context,
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) async {
+  Future<void> _editAccount(BuildContext context, _AdminUserRecord doc) async {
     await showDialog<void>(
       context: context,
       builder: (context) => _EditAccountDialog(document: doc),
@@ -1536,9 +1583,9 @@ class AdminUsersPage extends StatelessWidget {
 
   Future<void> _resetPassword(
     BuildContext context,
-    DocumentSnapshot<Map<String, dynamic>> doc,
+    _AdminUserRecord doc,
   ) async {
-    final username = '${doc.data()?['username'] ?? ''}';
+    final username = '${doc.data()['username'] ?? ''}';
     final passwordController = TextEditingController();
     final confirmController = TextEditingController();
     final formKey = GlobalKey<FormState>();
@@ -1665,8 +1712,8 @@ class AdminUsersPage extends StatelessWidget {
         ),
       ),
       Expanded(
-        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance.collection('users').snapshots(),
+        child: StreamBuilder<List<_AdminUserRecord>>(
+          stream: _watchAdminUserRecords(),
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return const Center(child: Text('Could not load accounts.'));
@@ -1675,7 +1722,7 @@ class AdminUsersPage extends StatelessWidget {
               return const Center(child: CircularProgressIndicator());
             }
             final docs =
-                snapshot.data!.docs
+                snapshot.data!
                     .where(
                       (doc) =>
                           doc.data()['isDeleted'] != true &&
@@ -1960,33 +2007,17 @@ String? _employeeCodeError(String? input) {
       : 'Use up to 40 letters, numbers, dots, dashes, or underscores.';
 }
 
-Future<void> _checkExistingEmployeeCode(
-  FirebaseFirestore db,
-  String code,
-  String uid,
-) async {
-  final snapshot = await db.collection('users').get();
-  if (snapshot.docs.any(
+Future<void> _checkExistingEmployeeCode(String code, String uid) async {
+  final profiles = await _loadPrimaryUserRecords();
+  if (profiles.any(
     (profile) =>
         profile.id != uid &&
+        profile.data()['role'] == 'employee' &&
+        profile.data()['isDeleted'] != true &&
         '${profile.data()['employeeId'] ?? ''}'.trim().toUpperCase() == code,
   )) {
     throw StateError('That employee code is already in use.');
   }
-}
-
-Future<void> _reserveEmployeeCode(
-  Transaction transaction,
-  FirebaseFirestore db,
-  String code,
-  String uid,
-) async {
-  final ref = db.collection('employeeCodes').doc(code);
-  final existing = await transaction.get(ref);
-  if (existing.exists && existing.data()?['uid'] != uid) {
-    throw StateError('That employee code is already in use.');
-  }
-  if (!existing.exists) transaction.set(ref, {'uid': uid});
 }
 
 class AdminEmployeeAttendancePage extends StatefulWidget {
@@ -2392,7 +2423,7 @@ class _AttendanceRegularizationPageState
 class _EditAccountDialog extends StatefulWidget {
   const _EditAccountDialog({required this.document});
 
-  final DocumentSnapshot<Map<String, dynamic>> document;
+  final _AdminUserRecord document;
 
   @override
   State<_EditAccountDialog> createState() => _EditAccountDialogState();
@@ -2400,7 +2431,7 @@ class _EditAccountDialog extends StatefulWidget {
 
 class _EditAccountDialogState extends State<_EditAccountDialog> {
   final _formKey = GlobalKey<FormState>();
-  late final Map<String, dynamic> _initial = widget.document.data()!;
+  late final Map<String, dynamic> _initial = widget.document.data();
   late final TextEditingController _name = TextEditingController(
     text: _initial['fullName'] as String? ?? '',
   );
@@ -2454,48 +2485,64 @@ class _EditAccountDialogState extends State<_EditAccountDialog> {
       final code = _employeeCode(_employeeId.text, widget.document.id);
       if (_employeeCodeError(_employeeId.text) case final String error)
         throw StateError(error);
-      if (_role == 'employee')
-        await _checkExistingEmployeeCode(db, code, widget.document.id);
-      await db.runTransaction((transaction) async {
+      final updatedAt = DateTime.now().toUtc();
+      final profileChanges = <String, dynamic>{
+        'fullName': _name.text.trim(),
+        'employeeId': _role == 'employee' ? code : _employeeId.text.trim(),
+        'email': _email.text.trim().isEmpty
+            ? const {'__fsmOp': 'delete'}
+            : _email.text.trim(),
+        'mobileNumber': _mobile.text.trim(),
+        'department': _department.text.trim(),
+        'designation': _designation.text.trim(),
+        'dateOfJoining': employeeDateKey(_dateOfJoining),
+        'employmentStartDate': employeeDateKey(_dateOfJoining),
+        'exitDate': _exitDate == null
+            ? const {'__fsmOp': 'delete'}
+            : employeeDateKey(_exitDate!),
+        'employmentEndDate': _exitDate == null
+            ? const {'__fsmOp': 'delete'}
+            : employeeDateKey(_exitDate!),
+        'exitDateAt': _exitDate == null
+            ? const {'__fsmOp': 'delete'}
+            : employeeExitDateBoundary(_exitDate!),
+        'exitAccessUntil': _exitDate == null
+            ? const {'__fsmOp': 'delete'}
+            : employeeExitAccessBoundary(_exitDate!),
+        'updatedAt': updatedAt,
+      };
+      await const PrimaryDataStore().commitAdminChanges([
+        {
+          'path': 'users/${widget.document.id}',
+          'operation': 'update',
+          'expectedRevision': widget.document.revision,
+          'data': profileChanges,
+        },
         if (_role == 'employee')
-          await _reserveEmployeeCode(transaction, db, code, widget.document.id);
-        transaction.update(widget.document.reference, {
-          'fullName': _name.text.trim(),
-          'employeeId': _role == 'employee' ? code : _employeeId.text.trim(),
-          'email': _email.text.trim().isEmpty
-              ? FieldValue.delete()
-              : _email.text.trim(),
-          'mobileNumber': _mobile.text.trim(),
-          'department': _department.text.trim(),
-          'designation': _designation.text.trim(),
+          {
+            'path': 'employeeCodes/$code',
+            'operation': 'set',
+            'merge': false,
+            'data': {'uid': widget.document.id, 'updatedAt': updatedAt},
+          },
+      ]);
+      if (_role != _initial['role'] || _status != _initial['accountStatus']) {
+        final batch = db.batch();
+        batch.update(widget.document.reference, {
           'role': _role,
           'accountStatus': _status,
-          'dateOfJoining': employeeDateKey(_dateOfJoining),
-          'employmentStartDate': employeeDateKey(_dateOfJoining),
-          'exitDate': _exitDate == null
-              ? FieldValue.delete()
-              : employeeDateKey(_exitDate!),
-          'employmentEndDate': _exitDate == null
-              ? FieldValue.delete()
-              : employeeDateKey(_exitDate!),
-          'exitDateAt': _exitDate == null
-              ? FieldValue.delete()
-              : employeeExitDateBoundary(_exitDate!),
-          'exitAccessUntil': _exitDate == null
-              ? FieldValue.delete()
-              : employeeExitAccessBoundary(_exitDate!),
-          'updatedAt': FieldValue.serverTimestamp(),
         });
         if (_status == 'active') {
-          transaction.set(directoryRef, {
+          batch.set(directoryRef, {
             'uid': widget.document.id,
             'authEmail': authEmail,
             'updatedAt': FieldValue.serverTimestamp(),
           });
         } else {
-          transaction.delete(directoryRef);
+          batch.delete(directoryRef);
         }
-      });
+        await batch.commit();
+      }
       if (mounted) Navigator.of(context).pop();
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -2720,10 +2767,8 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
     User? createdUser;
     try {
       await TrashArchiveService.releaseArchivedUsername(username);
-      final existingProfiles = await FirebaseFirestore.instance
-          .collection('users')
-          .get();
-      final activeDuplicate = existingProfiles.docs.any((profile) {
+      final existingProfiles = await _loadPrimaryUserRecords();
+      final activeDuplicate = existingProfiles.any((profile) {
         final data = profile.data();
         return '${data['username'] ?? ''}'.trim().toLowerCase() == username &&
             data['isDeleted'] != true;
@@ -2749,45 +2794,52 @@ class _CreateAccountDialogState extends State<_CreateAccountDialog> {
           password: _password.text,
         );
       }
-      createdUser = credential.user;
-      final database = FirebaseFirestore.instance;
-      final employeeRef = database.collection('users').doc(createdUser!.uid);
-      final loginDirectoryRef = database
-          .collection('loginDirectory')
-          .doc(username);
-      final uid = createdUser.uid;
+      final accountUser = credential.user;
+      if (accountUser == null) {
+        throw StateError('The new sign-in account could not be verified.');
+      }
+      createdUser = accountUser;
+      final uid = accountUser.uid;
       final code = _employeeCode(_employeeId.text, uid);
-      if (_role == 'employee')
-        await _checkExistingEmployeeCode(database, code, uid);
-      await database.runTransaction((transaction) async {
-        final assignedUsername = await transaction.get(loginDirectoryRef);
-        if (assignedUsername.exists && assignedUsername.data()?['uid'] != uid) {
-          throw StateError('That username is already in use.');
-        }
+      if (_role == 'employee') await _checkExistingEmployeeCode(code, uid);
+      final now = DateTime.now().toUtc();
+      final profile = <String, dynamic>{
+        'fullName': _name.text.trim(),
+        'username': username,
+        'authLoginEmail': authEmail,
+        'employeeId': _role == 'employee' ? code : _employeeId.text.trim(),
+        'mobileNumber': _mobile.text.trim(),
+        'department': _department.text.trim(),
+        'designation': _designation.text.trim(),
+        'role': _role,
+        'accountStatus': 'active',
+        'dateOfJoining': employeeDateKey(_dateOfJoining),
+        'employmentStartDate': employeeDateKey(_dateOfJoining),
+        'createdByUid': widget.createdByUid,
+        'createdAt': now,
+        'updatedAt': now,
+      };
+      await const PrimaryDataStore().commitAdminChanges([
+        {
+          'path': 'users/$uid',
+          'operation': 'set',
+          'merge': false,
+          'data': profile,
+        },
+        {
+          'path': 'loginDirectory/$username',
+          'operation': 'set',
+          'merge': false,
+          'data': {'uid': uid, 'authEmail': authEmail, 'updatedAt': now},
+        },
         if (_role == 'employee')
-          await _reserveEmployeeCode(transaction, database, code, uid);
-        transaction.set(employeeRef, {
-          'fullName': _name.text.trim(),
-          'username': username,
-          'authLoginEmail': authEmail,
-          'employeeId': _role == 'employee' ? code : _employeeId.text.trim(),
-          'mobileNumber': _mobile.text.trim(),
-          'department': _department.text.trim(),
-          'designation': _designation.text.trim(),
-          'role': _role,
-          'accountStatus': 'active',
-          'dateOfJoining': employeeDateKey(_dateOfJoining),
-          'employmentStartDate': employeeDateKey(_dateOfJoining),
-          'createdByUid': widget.createdByUid,
-          'createdAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-        transaction.set(loginDirectoryRef, {
-          'uid': uid,
-          'authEmail': authEmail,
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-      });
+          {
+            'path': 'employeeCodes/$code',
+            'operation': 'set',
+            'merge': false,
+            'data': {'uid': uid, 'updatedAt': now},
+          },
+      ]);
       await provisioner.signOut();
       if (mounted) Navigator.of(context).pop();
     } on FirebaseAuthException catch (error) {

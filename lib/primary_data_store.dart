@@ -92,6 +92,15 @@ class PrimaryDataStore {
     return Map<String, dynamic>.from(_decodeValue(document) as Map);
   }
 
+  Future<Map<String, dynamic>> getOwnProfile() async {
+    final result = await callFsmBackend('primaryGetOwnProfile', const {});
+    final document = result['document'];
+    if (document is! Map) {
+      throw const FormatException('Invalid account response.');
+    }
+    return Map<String, dynamic>.from(_decodeValue(document) as Map);
+  }
+
   Stream<Map<String, dynamic>?> watchDocument({
     required String path,
     Duration refreshInterval = const Duration(seconds: 15),
@@ -99,6 +108,19 @@ class PrimaryDataStore {
     while (true) {
       try {
         yield await getDocument(path);
+      } catch (error, stackTrace) {
+        yield* Stream<Map<String, dynamic>?>.error(error, stackTrace);
+      }
+      await Future<void>.delayed(refreshInterval);
+    }
+  }
+
+  Stream<Map<String, dynamic>?> watchOwnProfile({
+    Duration refreshInterval = const Duration(seconds: 15),
+  }) async* {
+    while (true) {
+      try {
+        yield await getOwnProfile();
       } catch (error, stackTrace) {
         yield* Stream<Map<String, dynamic>?>.error(error, stackTrace);
       }

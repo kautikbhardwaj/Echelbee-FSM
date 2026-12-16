@@ -34,6 +34,19 @@ CREATE TABLE IF NOT EXISTS fsm_document_readers (
     REFERENCES fsm_documents(path_hash) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Active and archived account names remain unique in the primary store.
+CREATE TABLE IF NOT EXISTS fsm_username_index (
+  user_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
+  username_key VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  UNIQUE KEY uq_fsm_username_key (username_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS fsm_employee_code_index (
+  user_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
+  employee_code_key VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  UNIQUE KEY uq_fsm_employee_code_key (employee_code_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Durable idempotency ledger. A phone event is acknowledged only after this
 -- row and its materialized document have committed in the same transaction.
 CREATE TABLE IF NOT EXISTS fsm_sync_events (
