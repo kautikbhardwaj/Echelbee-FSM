@@ -2,10 +2,9 @@
 
 Source repository for the Ech El Bee Field Management System, its administration portal, Android employee app, MilesWeb backend and supporting website tools.
 
-Current deployed release: **1.1.44, Build 60**.
+Verified production state on **2026-12-17**: the web portal reports **1.1.52, Build 68** at `version.json`; the MilesWeb backend reports **1.1.56, Build 72** and is healthy. MySQL is configured and responding, but Firestore-to-MySQL reconciliation is paused by the Firebase no-cost read quota, with zero of 70 collections copied. Keep Firestore enabled until the migration and cutover checks in the runbook are complete.
 
 - [FSM web portal](https://echelbee.in/fsm-portal/)
-- [Direct Android APK](https://echelbee.in/fsm-portal/app-updates/EchElBeeFSM_build_60.apk)
 - [GitHub release downloads](https://github.com/kautikbhardwaj/Echelbee-FSM/releases)
 - [Deployment and validation report](docs/build60-fix-report.md)
 - [Automatic Git backup](docs/GITHUB_AUTO_SYNC.md)

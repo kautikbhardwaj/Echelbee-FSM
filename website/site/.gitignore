@@ -8,3 +8,8 @@ wp-content/
 wp-includes/
 wp-*.php
 xmlrpc.php
+
+# Local runtime credentials; keep private and outside public deployment paths
+.env
+.env.*
+!.env.example

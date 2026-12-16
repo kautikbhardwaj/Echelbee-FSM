@@ -84,4 +84,12 @@ Drive upload verifies the encrypted file hash and records the private Drive file
 - Encrypted point-in-time Firestore snapshot/export: not run. The live mirror is not a substitute for the encrypted, immutable cutover snapshot.
 - Google Drive backup authorization: not configured in this code's private runtime.
 - Flutter and portal fully migrated: not done; payroll, sales/marketing, trash/restore, attachments, account access/session management, and several HR/settings screens still use Firestore-backed paths.
-- Production deployment: build 68 is live; build 69 is prepared for deployment. The MySQL-first location, attendance, leave, work-order, customer, dashboard, and employee-profile paths remain in place. The production database copy has not completed verification. Full business-data cutover is not done; do not disable Firestore yet.
+- Production deployment: the web portal `version.json` reports build 68 and backend health reports build 72. The MySQL-first location, attendance, leave, work-order, customer, dashboard, and employee-profile paths remain in place. The production database copy has not completed verification. Full business-data cutover is not done; do not disable Firestore yet.
+
+## Verification update — 2026-12-17
+
+- The latest health check at 01:22 Asia/Kolkata confirms backend build 72 is ready and the MySQL primary connection is ready.
+- The automatic retry ran at 01:21 Asia/Kolkata. Firestore still returned `RESOURCE_EXHAUSTED` on `users`; zero of 70 collections are complete, no MySQL mirror checkpoint exists, and no data-copy success has been recorded. The next retry is scheduled for 02:21 Asia/Kolkata.
+- The Firebase project remains on Spark at $0/month. Its current quota window is expected to end at 13:30 Asia/Kolkata. Do not enable billing as part of this zero-additional-cost deployment.
+- The portal's live `version.json` reports build 68. This page/API status is independent of the APK release registry; do not describe the APK as current based only on the existence of an APK download URL.
+- Query Insights showed relatively low counts for the top ordinary queries during the observed day. This does not account for every realtime listener read, so investigate stream fan-out and client listener volume before the next quota window if the mirror continues to fail after reset.
