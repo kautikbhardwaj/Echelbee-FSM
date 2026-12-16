@@ -18,7 +18,7 @@ Firestore rules deny client access to private session proofs, backend job state 
 
 ## Durable event handling
 
-When the optional MySQL mirror is enabled, Firestore root collections and nested subcollections are discovered and watched. Changes queue for MySQL writes with retry while Firestore remains the source of truth. The path-preserving `fsm_documents` copy encodes Firestore timestamps, GeoPoints, references, and byte arrays with explicit JSON markers. Health reports queue depth, completed writes, last success, and mirror errors.
+When the optional MySQL mirror is enabled, it reuses the existing curated Firestore projection streams (currently 42 root collections plus machine history) rather than opening extra Firestore listeners. Changes queue for MySQL writes with retry while Firestore remains the source of truth. The path-preserving `fsm_documents` copy encodes Firestore timestamps, GeoPoints, references, and byte arrays with explicit JSON markers. Health reports queue depth, completed writes, last success, and mirror errors. New app collections must be added to the curated stream list before they are mirrored.
 
 Eight snapshot streams observe pending/running jobs, pending location requests, pending support email, immutable location attempts, location history, device connectivity health and attendance. Timed jobs live in `backendTasks`; event cursors live in `backendState`. A process restart reattaches listeners, resumes pending work and recovers expired two-minute execution leases. Failed jobs retry up to nine times with increasing delay. Duplicate executions are handled idempotently.
 

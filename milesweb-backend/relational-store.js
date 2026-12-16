@@ -114,31 +114,12 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
     if(closed||watchedCollections.has(name))return;watchedCollections.add(name);expected.add(name);
     const stop=query.onSnapshot(snapshot=>{
       const changes=snapshot.docChanges();
-      const newDocumentRefs=[];
       try{for(const change of changes){
         store.project(change.doc.ref.path,change.doc.data(),change.type==='removed');
         if(primaryStore)mirrorQueue.set(change.doc.ref.path,{data:change.doc.data(),removed:change.type==='removed'});
         if(name==='machines'&&change.type!=='removed')for(const child of ['counterReadings','serviceHistory','timeline'])watch(change.doc.ref.collection(child),'machines/'+change.doc.id+'/'+child);
-        if(primaryStore&&change.type==='added')newDocumentRefs.push(change.doc.ref);
       }ready.add(name);lastError=null;}catch(error){ready.delete(name);lastError=error.code||error.name;log('Relational projection',name,lastError);}
-      if(newDocumentRefs.length)discoverSubcollections(newDocumentRefs);
     },error=>{ready.delete(name);watchedCollections.delete(name);lastError=error.code||error.name;log('Relational listener',name,lastError);if(!closed)setTimeout(()=>watch(query,name),30000).unref();});subscriptions.push(stop);
-  }
-  async function discoverSubcollections(documentRefs){
-    for(let offset=0;offset<documentRefs.length&&!closed;offset+=10){
-      const batch=documentRefs.slice(offset,offset+10);
-      const results=await Promise.allSettled(batch.map(ref=>ref.listCollections()));
-      for(let index=0;index<results.length;index++){
-        const result=results[index];
-        if(result.status!=='fulfilled'){lastError=result.reason?.code||result.reason?.name||'subcollection-list-error';continue;}
-        for(const child of result.value)watch(child,child.path);
-      }
-    }
-  }
-  async function discoverRootCollections(){
-    if(closed)return;
-    try{for(const collection of await db.listCollections())watch(collection,collection.id);}
-    catch(error){lastError=error.code||error.name;log('Firestore collection discovery',lastError);}
   }
   async function dailyBackup(){
     const date=new Date().toISOString().slice(0,10);if(backupDate===date||backupBusy||ready.size!==expected.size)return;
@@ -170,7 +151,7 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
     }finally{mirrorBusy=false;}
   }
   let backupTimer;
-  let mirrorTimer,rootRefreshTimer;
-  return {...store,start(){roots.forEach(name=>watch(db.collection(name),name));if(primaryStore){void discoverRootCollections();rootRefreshTimer=setInterval(()=>void discoverRootCollections(),300000);rootRefreshTimer.unref();mirrorTimer=setInterval(()=>syncMysqlMirror().catch(e=>{mirrorLastError=e.code||e.name;log('MySQL mirror worker',mirrorLastError);}),5000);mirrorTimer.unref();}backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,backupDate,mysqlMirror:{configured:Boolean(primaryStore),queued:mirrorQueue.size,synchronizedChanges:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt}}),stop(){closed=true;clearInterval(backupTimer);clearInterval(mirrorTimer);clearInterval(rootRefreshTimer);subscriptions.forEach(stop=>stop());store.close();}};
+  let mirrorTimer;
+  return {...store,start(){roots.forEach(name=>watch(db.collection(name),name));backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();if(primaryStore){mirrorTimer=setInterval(()=>syncMysqlMirror().catch(e=>{mirrorLastError=e.code||e.name;log('MySQL mirror worker',mirrorLastError);}),5000);mirrorTimer.unref();}},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,backupDate,mysqlMirror:{configured:Boolean(primaryStore),queued:mirrorQueue.size,synchronizedChanges:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt}}),stop(){closed=true;clearInterval(backupTimer);clearInterval(mirrorTimer);subscriptions.forEach(stop=>stop());store.close();}};
 }
 module.exports={openRelationalStore,createRelationalProjection,encode};
