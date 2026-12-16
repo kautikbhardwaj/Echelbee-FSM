@@ -73,9 +73,11 @@ Future<AttendanceWriteResult> recordEmployeeAttendance(
   Future<AttendanceWriteResult> queueOffline() async {
     final cached = await reference
         .get(const GetOptions(source: Source.cache))
-        .catchError((Object _) => throw StateError(
-          'Attendance could not be checked on this device. Reconnect and try again.',
-        ));
+        .catchError(
+          (Object _) => throw StateError(
+            'Attendance could not be checked on this device. Reconnect and try again.',
+          ),
+        );
     final existing = cached.data();
     if (existing != null) {
       if (isSamePunch(existing)) {
@@ -103,16 +105,20 @@ Future<AttendanceWriteResult> recordEmployeeAttendance(
       'eventAt': capturedAt,
     };
     final pendingWrite = reference.set(offlineValues);
-    unawaited(pendingWrite.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
+    unawaited(
+      pendingWrite.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+    );
     try {
       await pendingWrite.timeout(const Duration(seconds: 4));
       return AttendanceWriteResult.queuedOffline;
     } on TimeoutException {
       final local = await reference
           .get(const GetOptions(source: Source.cache))
-          .catchError((Object _) => throw StateError(
-            'The punch is queued on this device but could not be confirmed. Keep the app installed and reconnect.',
-          ));
+          .catchError(
+            (Object _) => throw StateError(
+              'The punch is queued on this device but could not be confirmed. Keep the app installed and reconnect.',
+            ),
+          );
       if (isSamePunch(local.data())) {
         return local.metadata.hasPendingWrites
             ? AttendanceWriteResult.queuedOffline
@@ -125,26 +131,33 @@ Future<AttendanceWriteResult> recordEmployeeAttendance(
   try {
     if (values['networkStatus'] == 'offline') return await queueOffline();
     try {
-      return await reference.firestore.runTransaction((transaction) async {
-        final previous = await transaction.get(reference);
-        if (previous.exists) {
-          if (previous.data()?['voided'] != true) {
-            return AttendanceWriteResult.alreadyRecorded;
-          }
-          await archiveAttendancePunch(
-            transaction,
-            previous,
-            actorUid: values['userId'] as String,
-            clearRequestId:
-                previous.data()?['voidRequestId'] as String? ?? 'legacy_clear',
-          );
-        }
-        transaction.set(reference, values);
-        return AttendanceWriteResult.recorded;
-      }).timeout(const Duration(seconds: 15));
+      return await reference.firestore
+          .runTransaction((transaction) async {
+            final previous = await transaction.get(reference);
+            if (previous.exists) {
+              if (previous.data()?['voided'] != true) {
+                return AttendanceWriteResult.alreadyRecorded;
+              }
+              await archiveAttendancePunch(
+                transaction,
+                previous,
+                actorUid: values['userId'] as String,
+                clearRequestId:
+                    previous.data()?['voidRequestId'] as String? ??
+                    'legacy_clear',
+              );
+            }
+            transaction.set(reference, values);
+            return AttendanceWriteResult.recorded;
+          })
+          .timeout(const Duration(seconds: 15));
     } on FirebaseException catch (error) {
-      if (!{'unavailable', 'deadline-exceeded', 'network-request-failed'}
-          .contains(error.code)) rethrow;
+      if (!{
+        'unavailable',
+        'deadline-exceeded',
+        'network-request-failed',
+      }.contains(error.code))
+        rethrow;
       return await queueOffline();
     } on TimeoutException {
       // A transaction timeout can occur while the phone is switching
@@ -157,7 +170,9 @@ Future<AttendanceWriteResult> recordEmployeeAttendance(
     // A prior attempt may have succeeded, or an older admin build may have
     // cleared the slot by marking it voided. Keep any existing punch intact.
     try {
-        return await reference.firestore.runTransaction<AttendanceWriteResult>((transaction) async {
+      return await reference.firestore.runTransaction<AttendanceWriteResult>((
+        transaction,
+      ) async {
         final existing = await transaction.get(reference);
         final data = existing.data();
         if (data == null ||

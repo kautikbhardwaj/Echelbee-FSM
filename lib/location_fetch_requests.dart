@@ -103,63 +103,64 @@ Future<LocationFetchReceipt> requestEmployeeLocationFix({
       .collection('appSettings')
       .doc('organization');
 
-  final result = await firestore.runTransaction<(int, int, Duration)>((
-    transaction,
-  ) async {
-    final snapshot = await transaction.get(reference);
-    final settingsSnapshot = await transaction.get(settingsReference);
-    final data = snapshot.data() ?? const <String, dynamic>{};
-    final settings = settingsSnapshot.data() ?? const <String, dynamic>{};
-    final failureThreshold =
-        ((settings['locationFailureThreshold'] as num?)?.toInt() ?? 3)
-            .clamp(1, 10)
-            .toInt();
-    final responseSeconds =
-        ((settings['locationRequestTimeoutSeconds'] as num?)?.toInt() ?? 45)
-            .clamp(5, 300)
-            .toInt();
-    final previousDate = data['attemptDate'] as String?;
-    if (data['status'] == 'pending') {
-      throw StateError(
-        'A location request is already waiting for this employee’s phone.',
-      );
-    }
-    final previousCount = data['attemptCount'] as int? ?? 0;
-    final attempt = previousDate == date ? previousCount + 1 : 1;
-    final failureCount = data['consecutiveFailureCount'] as int? ?? 0;
+  final result = await firestore
+      .runTransaction<(int, int, Duration)>((transaction) async {
+        final snapshot = await transaction.get(reference);
+        final settingsSnapshot = await transaction.get(settingsReference);
+        final data = snapshot.data() ?? const <String, dynamic>{};
+        final settings = settingsSnapshot.data() ?? const <String, dynamic>{};
+        final failureThreshold =
+            ((settings['locationFailureThreshold'] as num?)?.toInt() ?? 3)
+                .clamp(1, 10)
+                .toInt();
+        final responseSeconds =
+            ((settings['locationRequestTimeoutSeconds'] as num?)?.toInt() ?? 45)
+                .clamp(5, 300)
+                .toInt();
+        final previousDate = data['attemptDate'] as String?;
+        if (data['status'] == 'pending') {
+          throw StateError(
+            'A location request is already waiting for this employee’s phone.',
+          );
+        }
+        final previousCount = data['attemptCount'] as int? ?? 0;
+        final attempt = previousDate == date ? previousCount + 1 : 1;
+        final failureCount = data['consecutiveFailureCount'] as int? ?? 0;
 
-    final history = firestore
-        .collection('locationRequestEvents')
-        .doc(requestId);
+        final history = firestore
+            .collection('locationRequestEvents')
+            .doc(requestId);
 
-    transaction.set(reference, {
-      'userId': employeeUid,
-      'requestId': requestId,
-      'status': 'pending',
-      'requestedByUid': administratorUid,
-      'requestedAt': FieldValue.serverTimestamp(),
-      'attemptCount': attempt,
-      'attemptDate': date,
-      'timeoutSeconds': responseSeconds,
-      'consecutiveFailureCount': failureCount.clamp(0, 10),
-      'failureThreshold': failureThreshold,
-      'failureSequence': failureCount > 0 && data['failureSequence'] is String
-          ? data['failureSequence']
-          : '${date}_$requestId',
-    });
-    transaction.set(history, {
-      'userId': employeeUid,
-      'requestId': requestId,
-      'requestedByUid': administratorUid,
-      'attemptNumber': attempt,
-      'attemptDate': date,
-      'timeoutSeconds': responseSeconds,
-      'status': 'pending',
-      'requestedAt': FieldValue.serverTimestamp(),
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    return (attempt, failureThreshold, Duration(seconds: responseSeconds));
-  }).timeout(const Duration(seconds: 15));
+        transaction.set(reference, {
+          'userId': employeeUid,
+          'requestId': requestId,
+          'status': 'pending',
+          'requestedByUid': administratorUid,
+          'requestedAt': FieldValue.serverTimestamp(),
+          'attemptCount': attempt,
+          'attemptDate': date,
+          'timeoutSeconds': responseSeconds,
+          'consecutiveFailureCount': failureCount.clamp(0, 10),
+          'failureThreshold': failureThreshold,
+          'failureSequence':
+              failureCount > 0 && data['failureSequence'] is String
+              ? data['failureSequence']
+              : '${date}_$requestId',
+        });
+        transaction.set(history, {
+          'userId': employeeUid,
+          'requestId': requestId,
+          'requestedByUid': administratorUid,
+          'attemptNumber': attempt,
+          'attemptDate': date,
+          'timeoutSeconds': responseSeconds,
+          'status': 'pending',
+          'requestedAt': FieldValue.serverTimestamp(),
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        return (attempt, failureThreshold, Duration(seconds: responseSeconds));
+      })
+      .timeout(const Duration(seconds: 15));
   return LocationFetchReceipt(
     attempt: result.$1,
     requestId: requestId,

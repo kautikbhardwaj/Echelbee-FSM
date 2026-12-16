@@ -3486,7 +3486,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _startScheduledWorkMonitoring() async {
-    if (kIsWeb || widget.profile['role'] != 'employee' || _monitoringStartRunning) return;
+    if (kIsWeb ||
+        widget.profile['role'] != 'employee' ||
+        _monitoringStartRunning)
+      return;
     _monitoringStartRunning = true;
     var refreshAfterSetup = false;
     try {
@@ -3522,9 +3525,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         await _recordPermissionDenial('calls');
       }
 
-      if (!_backgroundSetupShown && mounted && defaultTargetPlatform == TargetPlatform.android) {
+      if (!_backgroundSetupShown &&
+          mounted &&
+          defaultTargetPlatform == TargetPlatform.android) {
         _backgroundSetupShown = true;
-        refreshAfterSetup = await showBackgroundAccessSetup(context, onlyIfIncomplete: true);
+        refreshAfterSetup = await showBackgroundAccessSetup(
+          context,
+          onlyIfIncomplete: true,
+        );
       }
 
       if (state?['started'] != true) {
@@ -3547,7 +3555,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // Sign-in remains available if a permission or network request fails.
     } finally {
       _monitoringStartRunning = false;
-      if (refreshAfterSetup && mounted) unawaited(_startScheduledWorkMonitoring());
+      if (refreshAfterSetup && mounted)
+        unawaited(_startScheduledWorkMonitoring());
     }
   }
 
@@ -4328,14 +4337,11 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
           permission = await Geolocator.requestPermission();
         }
         if (permission == LocationPermission.deniedForever) {
-          locationCaptureNotice =
-              ' This punch has no location because location access is blocked in Android settings.';
+          locationCaptureNotice = ' This punch has no location because location access is blocked in Android settings.';
         } else if (permission == LocationPermission.denied) {
-          locationCaptureNotice =
-              ' This punch has no location because location permission was denied.';
+          locationCaptureNotice = ' This punch has no location because location permission was denied.';
         } else if (!await Geolocator.isLocationServiceEnabled()) {
-          locationCaptureNotice =
-              ' This punch has no location because device location is turned off.';
+          locationCaptureNotice = ' This punch has no location because device location is turned off.';
         } else {
           position = await Geolocator.getCurrentPosition(
             locationSettings: const LocationSettings(
@@ -4440,7 +4446,8 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
               : networkStatus,
           'locationServicesEnabled': true,
           'trackingStatus': action == 'checkIn' ? 'active' : 'stopped',
-          'syncStatus': writeResult == AttendanceWriteResult.queuedOffline ||
+          'syncStatus':
+              writeResult == AttendanceWriteResult.queuedOffline ||
                   networkStatus == 'offline'
               ? 'pending'
               : 'synced',
@@ -5453,10 +5460,7 @@ class _LeaveTabState extends State<LeaveTab> {
       };
       final pendingWrite = request.set(requestValues);
       unawaited(
-        pendingWrite.then<void>(
-          (_) {},
-          onError: (Object _, StackTrace __) {},
-        ),
+        pendingWrite.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
       );
       var queuedOffline = false;
       try {
@@ -5465,8 +5469,11 @@ class _LeaveTabState extends State<LeaveTab> {
         queuedOffline = await _leaveRequestIsQueued(request, requestValues);
         if (!queuedOffline) rethrow;
       } on FirebaseException catch (error) {
-        if (!{'unavailable', 'deadline-exceeded', 'network-request-failed'}
-            .contains(error.code)) {
+        if (!{
+          'unavailable',
+          'deadline-exceeded',
+          'network-request-failed',
+        }.contains(error.code)) {
           rethrow;
         }
         queuedOffline = await _leaveRequestIsQueued(request, requestValues);
@@ -5492,8 +5499,7 @@ class _LeaveTabState extends State<LeaveTab> {
     } on TimeoutException {
       if (mounted) {
         setState(
-          () => _message =
-              'The request timed out before it could be confirmed. Check your connection and try again.',
+          () => _message = 'The request timed out before it could be confirmed. Check your connection and try again.',
         );
       }
     } catch (error) {
@@ -5608,8 +5614,8 @@ class _LeaveTabState extends State<LeaveTab> {
                       final specialEnabled =
                           !settingsSnapshot.hasError &&
                           settingsSnapshot.data
-                              ?.data()?['specialLeaveEnabled'] !=
-                          false;
+                                  ?.data()?['specialLeaveEnabled'] !=
+                              false;
                       final types = <String>[
                         'Casual Leave',
                         'Sick Leave',
@@ -5625,8 +5631,7 @@ class _LeaveTabState extends State<LeaveTab> {
                             const Padding(
                               padding: EdgeInsets.only(bottom: 8),
                               child: _InfoStrip(
-                                text:
-                                    'Leave settings could not be loaded. Special paid leave is hidden until the connection is restored.',
+                                text: 'Leave settings could not be loaded. Special paid leave is hidden until the connection is restored.',
                               ),
                             ),
                           DropdownButtonFormField<String>(
@@ -5703,8 +5708,9 @@ class _LeaveTabState extends State<LeaveTab> {
                     Text(
                       _message!,
                       style: TextStyle(
-                      color: (_message!.contains('sent') ||
-                              _message!.contains('saved'))
+                        color:
+                            (_message!.contains('sent') ||
+                                _message!.contains('saved'))
                             ? Theme.of(context).colorScheme.primary
                             : Theme.of(context).colorScheme.error,
                       ),
@@ -5984,14 +5990,20 @@ class ProfileTab extends StatelessWidget {
       ),
       const SizedBox(height: 14),
       _ChangePasswordCard(user: user),
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android && profile['role'] == 'employee')
-        Card(child: ListTile(
-          leading: const Icon(Icons.settings_suggest_outlined),
-          title: const Text('Background access setup'),
-          subtitle: const Text('Check permissions, battery and background data.'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => showBackgroundAccessSetup(context),
-        )),
+      if (!kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          profile['role'] == 'employee')
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.settings_suggest_outlined),
+            title: const Text('Background access setup'),
+            subtitle: const Text(
+              'Check permissions, battery and background data.',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => showBackgroundAccessSetup(context),
+          ),
+        ),
       const SizedBox(height: 14),
       Card(
         child: ListTile(
