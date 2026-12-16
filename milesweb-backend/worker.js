@@ -7,8 +7,32 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
     unsubscribers = [],
     ready = new Set(),
     chains = new Map();
+  const listenerRetryCounts = new Map();
   let closed = false;
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  function retryListener(key, retry, error) {
+    if (closed) return;
+    const count = (listenerRetryCounts.get(key) || 0) + 1;
+    listenerRetryCounts.set(key, count);
+    const detail = `${error?.code || error?.name || ''} ${error?.message || ''}`;
+    const quota = error?.code === 8 || /resource.?exhausted|quota exceeded/i.test(detail);
+    const initial = quota ? 5 * 60 * 1000 : 30 * 1000;
+    const maximum = quota ? 60 * 60 * 1000 : 5 * 60 * 1000;
+    const wait = Math.min(maximum, initial * 2 ** Math.min(count - 1, 8));
+    const timerKey = `listener-retry:${key}`;
+    clearTimeout(timers.get(timerKey));
+    timers.set(timerKey, setTimeout(() => {
+      timers.delete(timerKey);
+      retry();
+    }, wait));
+    timers.get(timerKey).unref();
+  }
+  function listenerReady(key) {
+    listenerRetryCounts.delete(key);
+    const timerKey = `listener-retry:${key}`;
+    clearTimeout(timers.get(timerKey));
+    timers.delete(timerKey);
+  }
   const hash = (name, data) =>
     createHash("sha256")
       .update(name + JSON.stringify(data))
@@ -88,6 +112,7 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
     const query = db.collection("backendTasks").where("state", "==", state);
     const unsubscribe = query.onSnapshot(
       (snapshot) => {
+        listenerReady(`tasks-${state}`);
         ready.add("tasks-" + state);
         for (const change of snapshot.docChanges()) {
           const row = change.doc.data(),
@@ -119,7 +144,7 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
       (error) => {
         ready.delete("tasks-" + state);
         log("Task listener " + state, error.code || error.name);
-        if (!closed) setTimeout(() => watchJobs(state), 30000).unref();
+        retryListener(`tasks-${state}`, () => watchJobs(state), error);
       },
     );
     unsubscribers.push(unsubscribe);
@@ -142,6 +167,7 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
     chains.set(collection, Promise.resolve());
     const unsubscribe = query.onSnapshot(
       (snapshot) => {
+        listenerReady(collection);
         ready.add(collection);
         const changes = snapshot
           .docChanges()
@@ -175,28 +201,14 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
             ready.delete(collection);
             log("Event processing " + collection, error.code || error.name);
             unsubscribe();
-            if (!closed)
-              setTimeout(
-                () =>
-                  watchEvents(collection, field, handler).catch((e) =>
-                    log(collection, e.code || e.name),
-                  ),
-                30000,
-              ).unref();
+            retryListener(collection, () => watchEvents(collection, field, handler).catch((e) => log(collection, e.code || e.name)), error);
           }),
         );
       },
       (error) => {
         ready.delete(collection);
         log("Event listener " + collection, error.code || error.name);
-        if (!closed)
-          setTimeout(
-            () =>
-              watchEvents(collection, field, handler).catch((e) =>
-                log(collection, e.code || e.name),
-              ),
-            30000,
-          ).unref();
+        retryListener(collection, () => watchEvents(collection, field, handler).catch((e) => log(collection, e.code || e.name)), error);
       },
     );
     unsubscribers.push(unsubscribe);
@@ -207,6 +219,7 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
       .where(field, "==", value)
       .onSnapshot(
         (snapshot) => {
+          listenerReady(collection);
           ready.add(collection);
           for (const change of snapshot.docChanges()) {
             if (change.type === "removed") continue;
@@ -223,22 +236,14 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
               ready.delete(collection);
               log("Pending processing " + collection, error.code || error.name);
               unsubscribe();
-              if (!closed)
-                setTimeout(
-                  () => watchPending(collection, field, value, handler),
-                  30000,
-                ).unref();
+              retryListener(collection, () => watchPending(collection, field, value, handler), error);
             });
           }
         },
         (error) => {
           ready.delete(collection);
           log("Pending listener " + collection, error.code || error.name);
-          if (!closed)
-            setTimeout(
-              () => watchPending(collection, field, value, handler),
-              30000,
-            ).unref();
+          retryListener(collection, () => watchPending(collection, field, value, handler), error);
         },
       );
     unsubscribers.push(unsubscribe);
@@ -271,14 +276,11 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
         await watchEvents(collection, field, handler);
       } catch (error) {
         log("Event listener setup " + collection, error.code || error.name);
-        if (!closed) {
-          const timer = setTimeout(() => {
-            registerWithRetry([collection, field, handler]).catch((retryError) =>
-              log("Event listener retry " + collection, retryError.code || retryError.name),
-            );
-          }, 30000);
-          timer.unref();
-        }
+        retryListener(`registration:${collection}`, () => {
+          registerWithRetry([collection, field, handler]).catch((retryError) =>
+            log("Event listener retry " + collection, retryError.code || retryError.name),
+          );
+        }, error);
       }
     };
     // Open one Firestore listener at a time. The compatibility path runs on a

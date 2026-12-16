@@ -135,7 +135,7 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
   ];
   const pageSize=10,mirrorConcurrency=3;
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-  let lastFailedCollection=null,lastAttemptAt=null,lastSweepCompletedAt=null,nextRetryAt=null,lastSweepDurationMs=null,sweepCount=0,syncPhase='idle';
+  let lastFailedCollection=null,lastAttemptAt=null,lastSweepCompletedAt=null,nextRetryAt=null,lastSweepDurationMs=null,sweepCount=0,quotaRetryCount=0,syncPhase='idle';
   const retryableReadError=error=>['8','resource-exhausted','unavailable','deadline-exceeded','aborted','ECONNRESET','ETIMEDOUT'].includes(String(error?.code||''));
   async function readPage(query,name){
     let attempt=0;
@@ -244,8 +244,10 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
       lastSweepDurationMs=Math.max(0,Date.now()-Date.parse(lastAttemptAt||lastSweepCompletedAt));
       syncPagePending=0;syncCollectionName=null;syncBusy=false;
       if(ready.size===expected.size&&!lastError&&!mirrorLastError){lastErrorDetail=null;lastFailedCollection=null;}
-      const retryDelay=ready.size===expected.size?5*60*1000:60*1000;
-      syncPhase=ready.size===expected.size&&!lastError&&!mirrorLastError?'caught-up':lastError==='8'?'quota-paused':'waiting-to-retry';
+      const quotaLimited=lastError==='8'||lastError==='resource-exhausted'||/quota exceeded/i.test(lastErrorDetail||'');
+      if(quotaLimited)quotaRetryCount++;else if(!lastError)quotaRetryCount=0;
+      const retryDelay=ready.size===expected.size?5*60*1000:quotaLimited?Math.min(60*60*1000,5*60*1000*2**Math.min(quotaRetryCount-1,8)):60*1000;
+      syncPhase=ready.size===expected.size&&!lastError&&!mirrorLastError?'caught-up':quotaLimited?'quota-paused':'waiting-to-retry';
       if(!closed){nextRetryAt=new Date(Date.now()+retryDelay).toISOString();syncTimer=setTimeout(syncSweep,retryDelay);syncTimer.unref();}
     }
   }
@@ -254,6 +256,6 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
     backupBusy=true;try{const directory=path.join(path.dirname(filename),'database-backups');fs.mkdirSync(directory,{recursive:true,mode:0o700});const destination=path.join(directory,'fsm-'+date+'.sqlite');await store.backup(destination);fs.chmodSync(destination,0o600);backupDate=date;}finally{backupBusy=false;}
   }
   let backupTimer;
-  return {...store,start(){roots.forEach(name=>expected.add(name));syncSweep();backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,lastErrorDetail,backupDate,mysqlMirror:{configured:Boolean(primaryStore),phase:syncPhase,sweepCount,lastAttemptAt,lastSweepCompletedAt,lastSweepDurationMs,nextRetryAt,queued:syncPagePending,synchronizedChangesSinceStart:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt,watchedCollections:expected.size,readyCollections:ready.size,rootCollections:roots.length,completedCollections:store.migrationCheckpointStatus().filter(row=>row.complete).length,checkpointCollections:store.migrationCheckpointStatus().length,caughtUp:Boolean(primaryStore)&&!syncBusy&&expected.size>0&&ready.size===expected.size&&!lastError&&!mirrorLastError,currentCollection:syncCollectionName,pausedCollection:lastFailedCollection}}),stop(){closed=true;clearTimeout(syncTimer);clearInterval(backupTimer);store.close();}};
+  return {...store,start(){roots.forEach(name=>expected.add(name));syncSweep();backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,lastErrorDetail,backupDate,mysqlMirror:{configured:Boolean(primaryStore),phase:syncPhase,sweepCount,quotaRetryCount,lastAttemptAt,lastSweepCompletedAt,lastSweepDurationMs,nextRetryAt,queued:syncPagePending,synchronizedChangesSinceStart:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt,watchedCollections:expected.size,readyCollections:ready.size,rootCollections:roots.length,completedCollections:store.migrationCheckpointStatus().filter(row=>row.complete).length,checkpointCollections:store.migrationCheckpointStatus().length,caughtUp:Boolean(primaryStore)&&!syncBusy&&expected.size>0&&ready.size===expected.size&&!lastError&&!mirrorLastError,currentCollection:syncCollectionName,pausedCollection:lastFailedCollection}}),stop(){closed=true;clearTimeout(syncTimer);clearInterval(backupTimer);store.close();}};
 }
 module.exports={openRelationalStore,createRelationalProjection,encode};
