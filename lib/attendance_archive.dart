@@ -54,7 +54,9 @@ void writeAttendanceArchive(
   });
 }
 
-Future<bool> recordEmployeeAttendance(
+enum AttendanceWriteResult { recorded, alreadyRecorded, queuedOffline }
+
+Future<AttendanceWriteResult> recordEmployeeAttendance(
   DocumentReference<Map<String, dynamic>> reference,
   Map<String, dynamic> values,
 ) async {
@@ -68,7 +70,7 @@ Future<bool> recordEmployeeAttendance(
       data['voided'] != true &&
       data['capturedAt'] == expectedCapture;
 
-  Future<bool> queueOffline() async {
+  Future<AttendanceWriteResult> queueOffline() async {
     final cached = await reference
         .get(const GetOptions(source: Source.cache))
         .catchError((Object _) => throw StateError(
@@ -76,8 +78,10 @@ Future<bool> recordEmployeeAttendance(
         ));
     final existing = cached.data();
     if (existing != null) {
-      if (isSamePunch(existing)) return true;
-      if (existing['voided'] != true) return false;
+      if (isSamePunch(existing)) return AttendanceWriteResult.alreadyRecorded;
+      if (existing['voided'] != true) {
+        return AttendanceWriteResult.alreadyRecorded;
+      }
       throw StateError(
         'This attendance entry was cleared by Admin. Reconnect before recording it again.',
       );
@@ -98,14 +102,14 @@ Future<bool> recordEmployeeAttendance(
     unawaited(pendingWrite.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
     try {
       await pendingWrite.timeout(const Duration(seconds: 4));
-      return true;
+      return AttendanceWriteResult.queuedOffline;
     } on TimeoutException {
       final local = await reference
           .get(const GetOptions(source: Source.cache))
           .catchError((Object _) => throw StateError(
             'The punch is queued on this device but could not be confirmed. Keep the app installed and reconnect.',
           ));
-      if (isSamePunch(local.data())) return true;
+      if (isSamePunch(local.data())) return AttendanceWriteResult.queuedOffline;
       rethrow;
     }
   }
@@ -116,7 +120,9 @@ Future<bool> recordEmployeeAttendance(
       return await reference.firestore.runTransaction((transaction) async {
         final previous = await transaction.get(reference);
         if (previous.exists) {
-          if (previous.data()?['voided'] != true) return false;
+          if (previous.data()?['voided'] != true) {
+            return AttendanceWriteResult.alreadyRecorded;
+          }
           await archiveAttendancePunch(
             transaction,
             previous,
@@ -126,7 +132,7 @@ Future<bool> recordEmployeeAttendance(
           );
         }
         transaction.set(reference, values);
-        return true;
+        return AttendanceWriteResult.recorded;
       }).timeout(const Duration(seconds: 15));
     } on FirebaseException catch (error) {
       if (!{'unavailable', 'deadline-exceeded', 'network-request-failed'}
@@ -143,7 +149,7 @@ Future<bool> recordEmployeeAttendance(
     // A prior attempt may have succeeded, or an older admin build may have
     // cleared the slot by marking it voided. Keep any existing punch intact.
     try {
-      return await reference.firestore.runTransaction((transaction) async {
+        return await reference.firestore.runTransaction<AttendanceWriteResult>((transaction) async {
         final existing = await transaction.get(reference);
         final data = existing.data();
         if (data == null ||
@@ -152,7 +158,9 @@ Future<bool> recordEmployeeAttendance(
             data['eventType'] != values['eventType']) {
           throw error;
         }
-        if (data['voided'] != true) return false;
+        if (data['voided'] != true) {
+          return AttendanceWriteResult.alreadyRecorded;
+        }
         await archiveAttendancePunch(
           transaction,
           existing,
@@ -160,7 +168,7 @@ Future<bool> recordEmployeeAttendance(
           clearRequestId: data['voidRequestId'] as String? ?? 'legacy_clear',
         );
         transaction.set(reference, values);
-        return true;
+        return AttendanceWriteResult.recorded;
       });
     } on FirebaseException {
       throw error;
