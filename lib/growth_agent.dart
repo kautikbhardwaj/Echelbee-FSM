@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'primary_data_store.dart';
+
 class GrowthAgentPage extends StatefulWidget {
   const GrowthAgentPage({
     super.key,
@@ -258,41 +260,50 @@ class _GrowthAgentPageState extends State<GrowthAgentPage> {
     final pages = _maps(report['pages']);
     int count(String priority) =>
         issues.where((issue) => issue['priority'] == priority).length;
-    await FirebaseFirestore.instance.collection('crawlRuns').add({
-      'runType': 'website_audit',
-      'status': 'complete',
-      'site': report['site'] ?? 'https://echelbee.in',
-      'requestedByUid': actorUid,
-      'createdAt': FieldValue.serverTimestamp(),
-      'completedAt': FieldValue.serverTimestamp(),
-      'score': report['score'] ?? 0,
-      'pagesScanned': report['pagesScanned'] ?? 0,
-      'pagesLimit': report['pagesLimit'] ?? 18,
-      'highIssueCount': count('high'),
-      'mediumIssueCount': count('medium'),
-      'lowIssueCount': count('low'),
-      'issueSamples': issues
-          .take(40)
-          .map(
-            (issue) => {
-              'priority': issue['priority'] ?? 'low',
-              'title': issue['title'] ?? '',
-              'url': issue['url'] ?? '',
-              'fix': issue['fix'] ?? '',
-            },
-          )
-          .toList(),
-      'pageSummaries': pages
-          .map(
-            (page) => {
-              'url': page['url'] ?? '',
-              'status': page['status'] ?? 0,
-              'title': page['title'] ?? '',
-              'wordCount': page['wordCount'] ?? 0,
-            },
-          )
-          .toList(),
-    });
+    final now = DateTime.now().toUtc();
+    final id = 'website_audit_${now.microsecondsSinceEpoch}';
+    await const PrimaryDataStore().commitAdminChanges([
+      {
+        'path': 'crawlRuns/$id',
+        'operation': 'set',
+        'merge': false,
+        'data': {
+          'runType': 'website_audit',
+          'status': 'complete',
+          'site': report['site'] ?? 'https://echelbee.in',
+          'requestedByUid': actorUid,
+          'createdAt': now,
+          'completedAt': now,
+          'score': report['score'] ?? 0,
+          'pagesScanned': report['pagesScanned'] ?? 0,
+          'pagesLimit': report['pagesLimit'] ?? 18,
+          'highIssueCount': count('high'),
+          'mediumIssueCount': count('medium'),
+          'lowIssueCount': count('low'),
+          'issueSamples': issues
+              .take(40)
+              .map(
+                (issue) => {
+                  'priority': issue['priority'] ?? 'low',
+                  'title': issue['title'] ?? '',
+                  'url': issue['url'] ?? '',
+                  'fix': issue['fix'] ?? '',
+                },
+              )
+              .toList(),
+          'pageSummaries': pages
+              .map(
+                (page) => {
+                  'url': page['url'] ?? '',
+                  'status': page['status'] ?? 0,
+                  'title': page['title'] ?? '',
+                  'wordCount': page['wordCount'] ?? 0,
+                },
+              )
+              .toList(),
+        },
+      },
+    ]);
     if (mounted) setState(() => _historyNote = null);
   }
 
@@ -303,12 +314,13 @@ class _GrowthAgentPageState extends State<GrowthAgentPage> {
       children: [
         _sectionHeading(context, 'Recent agent runs', 'Website audit history'),
         const SizedBox(height: 8),
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance
-              .collection('crawlRuns')
-              .orderBy('createdAt', descending: true)
-              .limit(30)
-              .snapshots(),
+        StreamBuilder<List<Map<String, dynamic>>>(
+          stream: const PrimaryDataStore().watchQuery(
+            collectionPath: 'crawlRuns',
+            orderBy: 'createdAt',
+            descending: true,
+            limit: 30,
+          ),
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return Text(
@@ -318,11 +330,15 @@ class _GrowthAgentPageState extends State<GrowthAgentPage> {
               );
             }
             final runs =
-                snapshot.data?.docs
-                    .where((doc) => doc.data()['runType'] == 'website_audit')
+                snapshot.data
+                    ?.where(
+                      (row) =>
+                          row['data'] is Map &&
+                          row['data']['runType'] == 'website_audit',
+                    )
                     .take(5)
                     .toList() ??
-                const <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+                const <Map<String, dynamic>>[];
             if (runs.isEmpty) {
               return Card(
                 margin: EdgeInsets.zero,
@@ -337,12 +353,15 @@ class _GrowthAgentPageState extends State<GrowthAgentPage> {
               );
             }
             return Column(
-              children: runs.map((doc) {
-                final data = doc.data();
+              children: runs.map((row) {
+                final data = Map<String, dynamic>.from(row['data'] as Map);
                 final createdAt = data['createdAt'];
-                final date = createdAt is Timestamp
-                    ? _dateLabel(createdAt.toDate().toIso8601String())
-                    : 'Saved';
+                final dateValue = createdAt is Timestamp
+                    ? createdAt.toDate().toIso8601String()
+                    : DateTime.tryParse('$createdAt')?.toIso8601String();
+                final date = dateValue == null
+                    ? 'Saved'
+                    : _dateLabel(dateValue);
                 return Card(
                   margin: const EdgeInsets.only(bottom: 7),
                   child: ListTile(
