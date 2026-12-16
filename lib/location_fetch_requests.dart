@@ -35,7 +35,8 @@ Future<LocationFetchReceipt> requestEmployeeLocationFix({
   final overrideSnapshot = await firestore
       .collection('locationOverrides')
       .doc(employeeUid)
-      .get();
+      .get()
+      .timeout(const Duration(seconds: 12));
   final overrideValues = overrideSnapshot.data() ?? const <String, dynamic>{};
   final enabled = overrideValues['enabledAt'];
   final expires = overrideValues['expiresAt'];
@@ -54,7 +55,8 @@ Future<LocationFetchReceipt> requestEmployeeLocationFix({
       .collection('attendance')
       .where('userId', isEqualTo: employeeUid)
       .where('workDate', isEqualTo: date)
-      .get();
+      .get()
+      .timeout(const Duration(seconds: 12));
   final activeCheckIn = attendance.docs.any(
     (doc) =>
         doc.data()['eventType'] == 'checkIn' && doc.data()['voided'] != true,
@@ -157,7 +159,7 @@ Future<LocationFetchReceipt> requestEmployeeLocationFix({
       'createdAt': FieldValue.serverTimestamp(),
     });
     return (attempt, failureThreshold, Duration(seconds: responseSeconds));
-  });
+  }).timeout(const Duration(seconds: 15));
   return LocationFetchReceipt(
     attempt: result.$1,
     requestId: requestId,

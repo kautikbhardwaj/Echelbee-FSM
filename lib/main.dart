@@ -5368,6 +5368,7 @@ class _LeaveTabState extends State<LeaveTab> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     if (!_formKey.currentState!.validate()) return;
     final joining = employeeJoiningDate(widget.profile);
     if (joining != null && _start.isBefore(joining)) {
@@ -5383,25 +5384,31 @@ class _LeaveTabState extends State<LeaveTab> {
       );
       return;
     }
-    if (_leaveType == 'Special Paid Leave') {
-      final settings = await FirebaseFirestore.instance
-          .collection('appSettings')
-          .doc('organization')
-          .get();
-      if (settings.data()?['specialLeaveEnabled'] == false) {
-        setState(
-          () =>
-              _message = 'Special paid leave is not available. Contact Admin.',
-        );
-        return;
-      }
-    }
     setState(() {
       _busy = true;
       _message = null;
     });
     try {
-      await FirebaseFirestore.instance.collection('leaveRequests').add({
+      if (_leaveType == 'Special Paid Leave') {
+        final settings = await FirebaseFirestore.instance
+            .collection('appSettings')
+            .doc('organization')
+            .get()
+            .timeout(const Duration(seconds: 10));
+        if (settings.data()?['specialLeaveEnabled'] == false) {
+          if (mounted) {
+            setState(
+              () => _message =
+                  'Special paid leave is not available. Contact Admin.',
+            );
+          }
+          return;
+        }
+      }
+      final request = FirebaseFirestore.instance
+          .collection('leaveRequests')
+          .doc();
+      final requestValues = <String, dynamic>{
         'userId': widget.user.uid,
         'employeeName': widget.profile['fullName'] ?? '',
         'employeeId': widget.profile['employeeId'] ?? '',
@@ -5413,9 +5420,36 @@ class _LeaveTabState extends State<LeaveTab> {
         'status': 'pending',
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      };
+      final pendingWrite = request.set(requestValues);
+      unawaited(
+        pendingWrite.then<void>(
+          (_) {},
+          onError: (Object _, StackTrace __) {},
+        ),
+      );
+      var queuedOffline = false;
+      try {
+        await pendingWrite.timeout(const Duration(seconds: 8));
+      } on TimeoutException {
+        queuedOffline = await _leaveRequestIsQueued(request, requestValues);
+        if (!queuedOffline) rethrow;
+      } on FirebaseException catch (error) {
+        if (!{'unavailable', 'deadline-exceeded', 'network-request-failed'}
+            .contains(error.code)) {
+          rethrow;
+        }
+        queuedOffline = await _leaveRequestIsQueued(request, requestValues);
+        if (!queuedOffline) rethrow;
+      }
       _reason.clear();
-      if (mounted) setState(() => _message = 'Leave request sent for review.');
+      if (mounted) {
+        setState(
+          () => _message = queuedOffline
+              ? 'Leave request saved on this device and will sync when internet returns. Check its status after reconnecting.'
+              : 'Leave request sent for review.',
+        );
+      }
     } on FirebaseException catch (error) {
       if (mounted) {
         setState(
@@ -5425,8 +5459,41 @@ class _LeaveTabState extends State<LeaveTab> {
           ),
         );
       }
+    } on TimeoutException {
+      if (mounted) {
+        setState(
+          () => _message =
+              'The request timed out before it could be confirmed. Check your connection and try again.',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _message =
+              'Leave request could not be confirmed (${error.runtimeType}). Check your connection and retry.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<bool> _leaveRequestIsQueued(
+    DocumentReference<Map<String, dynamic>> request,
+    Map<String, dynamic> expected,
+  ) async {
+    try {
+      final local = await request
+          .get(const GetOptions(source: Source.cache))
+          .timeout(const Duration(seconds: 2));
+      final data = local.data();
+      return data != null &&
+          data['userId'] == expected['userId'] &&
+          data['startDate'] == expected['startDate'] &&
+          data['endDate'] == expected['endDate'] &&
+          data['status'] == 'pending';
+    } catch (_) {
+      return false;
     }
   }
 
