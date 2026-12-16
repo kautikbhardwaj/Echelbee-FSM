@@ -58,8 +58,61 @@ Future<bool> recordEmployeeAttendance(
   DocumentReference<Map<String, dynamic>> reference,
   Map<String, dynamic> values,
 ) async {
+  final expectedCapture = values['capturedAt'];
+
+  bool isSamePunch(Map<String, dynamic>? data) =>
+      data != null &&
+      data['userId'] == values['userId'] &&
+      data['workDate'] == values['workDate'] &&
+      data['eventType'] == values['eventType'] &&
+      data['voided'] != true &&
+      data['capturedAt'] == expectedCapture;
+
+  Future<bool> queueOffline() async {
+    final cached = await reference
+        .get(const GetOptions(source: Source.cache))
+        .catchError((Object _) => throw StateError(
+          'Attendance could not be checked on this device. Reconnect and try again.',
+        ));
+    final existing = cached.data();
+    if (existing != null) {
+      if (isSamePunch(existing)) return true;
+      if (existing['voided'] != true) return false;
+      throw StateError(
+        'This attendance entry was cleared by Admin. Reconnect before recording it again.',
+      );
+    }
+
+    final capturedAt = values['capturedAt'];
+    if (capturedAt is! Timestamp) {
+      throw StateError('The punch time could not be saved. Please try again.');
+    }
+    final offlineValues = <String, dynamic>{
+      ...values,
+      'networkStatus': 'offline',
+      // Firestore rules accept a device timestamp only for a queued offline
+      // punch. Server timestamps are still used for createdAt on sync.
+      'eventAt': capturedAt,
+    };
+    final pendingWrite = reference.set(offlineValues);
+    unawaited(pendingWrite.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
+    try {
+      await pendingWrite.timeout(const Duration(seconds: 4));
+      return true;
+    } on TimeoutException {
+      final local = await reference
+          .get(const GetOptions(source: Source.cache))
+          .catchError((Object _) => throw StateError(
+            'The punch is queued on this device but could not be confirmed. Keep the app installed and reconnect.',
+          ));
+      if (isSamePunch(local.data())) return true;
+      rethrow;
+    }
+  }
+
   try {
-    if (values['networkStatus'] != 'offline') {
+    if (values['networkStatus'] == 'offline') return await queueOffline();
+    try {
       return await reference.firestore.runTransaction((transaction) async {
         final previous = await transaction.get(reference);
         if (previous.exists) {
@@ -74,34 +127,16 @@ Future<bool> recordEmployeeAttendance(
         }
         transaction.set(reference, values);
         return true;
-      });
-    }
-    final pendingWrite = reference.set(values);
-    unawaited(
-      pendingWrite.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
-    );
-    try {
-      await pendingWrite.timeout(const Duration(seconds: 2));
-      return true;
+      }).timeout(const Duration(seconds: 15));
+    } on FirebaseException catch (error) {
+      if (!{'unavailable', 'deadline-exceeded', 'network-request-failed'}
+          .contains(error.code)) rethrow;
+      return await queueOffline();
     } on TimeoutException {
-      // Firestore's persistent Android cache accepts the write locally and
-      // queues it for idempotent server synchronization after reconnect.
-      final cached = await reference
-          .get(const GetOptions(source: Source.cache))
-          .catchError(
-            (_) => throw TimeoutException(
-              'Local attendance write was not available.',
-            ),
-          );
-      final data = cached.data();
-      if (data != null &&
-          data['userId'] == values['userId'] &&
-          data['workDate'] == values['workDate'] &&
-          data['eventType'] == values['eventType'] &&
-          data['voided'] != true) {
-        return true;
-      }
-      rethrow;
+      // A transaction timeout can occur while the phone is switching
+      // networks. The deterministic punch slot makes this queued retry
+      // idempotent; its captured time remains the original tap time.
+      return await queueOffline();
     }
   } on FirebaseException catch (error) {
     if (error.code != 'permission-denied') rethrow;
