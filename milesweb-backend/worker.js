@@ -8,6 +8,7 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
     ready = new Set(),
     chains = new Map();
   let closed = false;
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const hash = (name, data) =>
     createHash("sha256")
       .update(name + JSON.stringify(data))
@@ -243,22 +244,16 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
     unsubscribers.push(unsubscribe);
   }
   async function start() {
-    watchJobs("pending");
-    watchJobs("running");
+    const initializers = [
+      () => watchJobs("pending"),
+      () => watchJobs("running"),
+    ];
     const service = monitoring();
-    watchPending(
-      "locationRequests",
-      "status",
-      "pending",
-      service.watchLocationRequest,
+    initializers.push(
+      () => watchPending("locationRequests", "status", "pending", service.watchLocationRequest),
+      () => watchPending("supportAlerts", "emailStatus", "pending", service.queueMonitoringMail),
     );
-    watchPending(
-      "supportAlerts",
-      "emailStatus",
-      "pending",
-      service.queueMonitoringMail,
-    );
-    if (notifications) watchPending('notifications', 'deliveryStatus', 'pending', event => schedule('deliverWorkflowNotification', { id: event.params.id }));
+    if (notifications) initializers.push(() => watchPending("notifications", "deliveryStatus", "pending", event => schedule("deliverWorkflowNotification", { id: event.params.id })));
     const registrations = [
       ["locationAttemptEvents", "createdAt", service.recordMonitoringFailure],
       ["locations", "createdAt", service.resetLocationFailures],
@@ -286,7 +281,18 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
         }
       }
     };
-    await Promise.all(registrations.map(registerWithRetry));
+    // Open one Firestore listener at a time. The compatibility path runs on a
+    // shared hosting plan and must not compete with migration reads in a burst.
+    for (const initialize of initializers) {
+      if (closed) return;
+      try { initialize(); } catch (error) { log("Worker listener setup", error.code || error.name); }
+      await delay(1500);
+    }
+    for (const registration of registrations) {
+      if (closed) return;
+      await registerWithRetry(registration);
+      await delay(2500);
+    }
   }
   function stop() {
     closed = true;

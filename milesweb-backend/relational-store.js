@@ -17,6 +17,9 @@ function openRelationalStore(filename){
   if(filename!==':memory:')fs.chmodSync(filename,0o600);
   const run=(query,...args)=>sql.prepare(query).run(...args);
   const get=(query,...args)=>sql.prepare(query).get(...args);
+  const getMigrationCheckpoint=collectionPath=>get('SELECT last_document_id AS lastDocumentId,complete,updated_at AS updatedAt FROM migration_checkpoints WHERE collection_path=?',collectionPath)||null;
+  const saveMigrationCheckpoint=(collectionPath,lastDocumentId,complete=false)=>run('INSERT INTO migration_checkpoints(collection_path,last_document_id,complete,updated_at) VALUES(?,?,?,?) ON CONFLICT(collection_path) DO UPDATE SET last_document_id=excluded.last_document_id,complete=excluded.complete,updated_at=excluded.updated_at',collectionPath,lastDocumentId||null,complete?1:0,new Date().toISOString());
+  const migrationCheckpointStatus=()=>sql.prepare('SELECT collection_path AS collectionPath,last_document_id AS lastDocumentId,complete,updated_at AS updatedAt FROM migration_checkpoints ORDER BY collection_path').all();
   const uid=value=>{if(!value)return null;run('INSERT OR IGNORE INTO principals(uid) VALUES(?)',String(value));return String(value);};
   const machine=value=>{if(!value)return null;run("INSERT OR IGNORE INTO machines(id,manufacturer_id) VALUES(?,'UNIDENTIFIED')",String(value));return String(value);};
   const customer=value=>{if(!value)return null;run('INSERT OR IGNORE INTO customers(id) VALUES(?)',String(value));return String(value);};
@@ -106,7 +109,7 @@ function openRelationalStore(filename){
     for(const row of sql.prepare('SELECT manufacturer_id,service_mode,needs_review,model_id,serial_key,organization FROM machines m WHERE '+where).all(...args)){counts.all++;counts[row.manufacturer_id]++;counts[row.service_mode==='amc'?'amc':'on_call']++;if(row.needs_review||!row.model_id||!row.serial_key||!row.organization)counts.incomplete++;}
     return counts;
   }
-  return {sql,project,listMachines,statistics,integrity:()=>({foreignKeyErrors:sql.prepare('PRAGMA foreign_key_check').all(),check:sql.prepare('PRAGMA quick_check').get(),records:get('SELECT COUNT(*) n FROM source_records').n,conflicts:get('SELECT COUNT(*) n FROM integrity_conflicts WHERE resolved=0').n}),backup:target=>sqlite.backup(sql,target),close:()=>sql.close()};
+  return {sql,project,listMachines,statistics,getMigrationCheckpoint,saveMigrationCheckpoint,migrationCheckpointStatus,integrity:()=>({foreignKeyErrors:sql.prepare('PRAGMA foreign_key_check').all(),check:sql.prepare('PRAGMA quick_check').get(),records:get('SELECT COUNT(*) n FROM source_records').n,conflicts:get('SELECT COUNT(*) n FROM integrity_conflicts WHERE resolved=0').n}),backup:target=>sqlite.backup(sql,target),close:()=>sql.close()};
 }
 function createRelationalProjection({db,filename,primaryStore=null,log=console.error}){
   const store=openRelationalStore(filename),expected=new Set(),ready=new Set();let lastError=null,backupDate=null,backupBusy=false,closed=false,syncBusy=false,syncTimer=null,syncCollectionName=null,syncPagePending=0,mirrorLastError=null,mirrorLastSuccessAt=null,mirrorTotal=0;
@@ -125,6 +128,23 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
     'salaryRecords','serviceCalls','serviceHistory','supportAlerts','systemIssues','timeline','trash','users',
   ];
   const pageSize=10,mirrorConcurrency=3;
+  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const retryableReadError=error=>['8','resource-exhausted','unavailable','deadline-exceeded','aborted','ECONNRESET','ETIMEDOUT'].includes(String(error?.code||''));
+  async function readPage(query,name){
+    let attempt=0;
+    while(!closed){
+      try{return await query.get();}
+      catch(error){
+        attempt++;
+        const code=String(error?.code||error?.name||'firestore-read-error');
+        lastError=code;
+        log('Firestore reconciliation',name,code,attempt);
+        if(!retryableReadError(error)||attempt>=5)throw error;
+        await delay(Math.min(60000,5000*2**(attempt-1)));
+      }
+    }
+    return null;
+  }
   async function mirrorPage(documents){
     if(!primaryStore||documents.length===0)return true;
     let succeeded=true;
@@ -149,14 +169,17 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
   }
   async function syncCollection(collectionRef,name,{includeMachineChildren=false,trackReadiness=true}={}){
     if(trackReadiness)expected.add(name);syncCollectionName=name;
-    let cursor=null,succeeded=true;
+    const checkpoint=store.getMigrationCheckpoint(name);
+    let cursor=checkpoint&&!checkpoint.complete?checkpoint.lastDocumentId:null,succeeded=true;
     do{
       if(closed)return;
       let query=collectionRef.orderBy(FieldPath.documentId()).limit(pageSize);
       if(cursor)query=query.startAfter(cursor);
       let snapshot;
-      try{snapshot=await query.get();}
-      catch(error){succeeded=false;lastError=error?.code||error?.name||'firestore-read-error';log('Firestore reconciliation',name,lastError);break;}
+      try{snapshot=await readPage(query,name);}
+      catch(error){succeeded=false;lastError=error?.code||error?.name||'firestore-read-error';break;}
+      if(!snapshot){break;}
+      if(snapshot.empty){store.saveMigrationCheckpoint(name,null,true);break;}
       const documents=[];
       for(const document of snapshot.docs){
         const data=document.data();
@@ -172,10 +195,15 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
           }
         }
       }
-      cursor=snapshot.docs.at(-1)||null;
+      const lastDocument=snapshot.docs.at(-1)||null;
+      if(!lastDocument){store.saveMigrationCheckpoint(name,null,true);break;}
+      if(succeeded)store.saveMigrationCheckpoint(name,lastDocument.id,snapshot.size<pageSize);
+      cursor=lastDocument.id;
       if(snapshot.size<pageSize)break;
+      await delay(150);
     }while(!closed);
-    if(trackReadiness&&succeeded)ready.add(name);else if(trackReadiness)ready.delete(name);
+    const finalCheckpoint=store.getMigrationCheckpoint(name);
+    if(trackReadiness&&succeeded&&finalCheckpoint?.complete)ready.add(name);else if(trackReadiness)ready.delete(name);
     return succeeded;
   }
   async function syncSweep(){
@@ -191,7 +219,8 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
       log('Relational migration sweep',syncCollectionName,lastError);
     }finally{
       syncPagePending=0;syncCollectionName=null;syncBusy=false;
-      if(!closed){syncTimer=setTimeout(syncSweep,5*60*1000);syncTimer.unref();}
+      if(ready.size===expected.size){lastError=null;mirrorLastError=null;}
+      if(!closed){syncTimer=setTimeout(syncSweep,ready.size===expected.size?5*60*1000:60*1000);syncTimer.unref();}
     }
   }
   async function dailyBackup(){
@@ -199,6 +228,6 @@ function createRelationalProjection({db,filename,primaryStore=null,log=console.e
     backupBusy=true;try{const directory=path.join(path.dirname(filename),'database-backups');fs.mkdirSync(directory,{recursive:true,mode:0o700});const destination=path.join(directory,'fsm-'+date+'.sqlite');await store.backup(destination);fs.chmodSync(destination,0o600);backupDate=date;}finally{backupBusy=false;}
   }
   let backupTimer;
-  return {...store,start(){roots.forEach(name=>expected.add(name));syncSweep();backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,backupDate,mysqlMirror:{configured:Boolean(primaryStore),queued:syncPagePending,synchronizedChangesSinceStart:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt,watchedCollections:expected.size,readyCollections:ready.size,rootCollections:roots.length,caughtUp: Boolean(primaryStore)&&!syncBusy&&expected.size>0&&ready.size===expected.size&&!mirrorLastError,currentCollection:syncCollectionName}}),stop(){closed=true;clearTimeout(syncTimer);clearInterval(backupTimer);store.close();}};
+  return {...store,start(){roots.forEach(name=>expected.add(name));syncSweep();backupTimer=setInterval(()=>dailyBackup().catch(e=>log('Database backup',e.code||e.name)),60000);backupTimer.unref();},status:()=>({ready:expected.size>0&&ready.size===expected.size,streams:ready.size,expected:expected.size,lastError,backupDate,mysqlMirror:{configured:Boolean(primaryStore),queued:syncPagePending,synchronizedChangesSinceStart:mirrorTotal,lastError:mirrorLastError,lastSuccessAt:mirrorLastSuccessAt,watchedCollections:expected.size,readyCollections:ready.size,rootCollections:roots.length,completedCollections:store.migrationCheckpointStatus().filter(row=>row.complete).length,checkpointCollections:store.migrationCheckpointStatus().length,caughtUp:Boolean(primaryStore)&&!syncBusy&&expected.size>0&&ready.size===expected.size&&!mirrorLastError,currentCollection:syncCollectionName}}),stop(){closed=true;clearTimeout(syncTimer);clearInterval(backupTimer);store.close();}};
 }
 module.exports={openRelationalStore,createRelationalProjection,encode};

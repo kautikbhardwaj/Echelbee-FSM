@@ -44,4 +44,5 @@ CREATE TABLE IF NOT EXISTS lifecycle_events(id TEXT PRIMARY KEY, machine_id TEXT
 CREATE TABLE IF NOT EXISTS source_records(path TEXT PRIMARY KEY, revision_hash TEXT NOT NULL, payload TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, synchronized_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS source_revisions(path TEXT NOT NULL, revision_hash TEXT NOT NULL, payload TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, synchronized_at TEXT NOT NULL, PRIMARY KEY(path,revision_hash));
 CREATE TABLE IF NOT EXISTS integrity_conflicts(id TEXT PRIMARY KEY, source_path TEXT NOT NULL, description TEXT NOT NULL, payload TEXT NOT NULL, detected_at TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS migration_checkpoints(collection_path TEXT PRIMARY KEY, last_document_id TEXT, complete INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
 INSERT OR IGNORE INTO schema_versions VALUES(1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
