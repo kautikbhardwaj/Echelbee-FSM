@@ -259,22 +259,34 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
       service.queueMonitoringMail,
     );
     if (notifications) watchPending('notifications', 'deliveryStatus', 'pending', event => schedule('deliverWorkflowNotification', { id: event.params.id }));
-    await Promise.all([
-      watchEvents(
-        "locationAttemptEvents",
-        "createdAt",
-        service.recordMonitoringFailure,
-      ),
-      watchEvents("locations", "createdAt", service.resetLocationFailures),
-      watchEvents(
-        "monitoringHealth",
-        "reportedAt",
-        service.resetConnectivityFailures,
-      ),
-      watchEvents('attendance', 'createdAt', async event => { await service.saveAttendanceLocation(event); if (attendance) await attendance.recordAttendanceEvent(event); }),
-      ...(machines ? [watchEvents('serviceCalls', 'updatedAt', events ? events.workOrder : machines.indexWorkOrder)] : []),
-      ...(events ? [watchEvents('leaveRequests','updatedAt',events.leave),watchEvents('machineReviewQueue','updatedAt',events.machineReview)] : []),
-    ]);
+    const registrations = [
+      ["locationAttemptEvents", "createdAt", service.recordMonitoringFailure],
+      ["locations", "createdAt", service.resetLocationFailures],
+      ["monitoringHealth", "reportedAt", service.resetConnectivityFailures],
+      ['attendance', 'createdAt', async event => { await service.saveAttendanceLocation(event); if (attendance) await attendance.recordAttendanceEvent(event); }],
+      ...(machines ? [['serviceCalls', 'updatedAt', events ? events.workOrder : machines.indexWorkOrder]] : []),
+      ...(events ? [['leaveRequests', 'updatedAt', events.leave], ['machineReviewQueue', 'updatedAt', events.machineReview]] : []),
+    ];
+    // Firebase may temporarily return RESOURCE_EXHAUSTED while the paged
+    // compatibility reconciliation is reading the existing data. A failed
+    // checkpoint read must not tear down the MilesWeb API; retry each stream
+    // independently so MySQL-backed app operations stay online.
+    const registerWithRetry = async ([collection, field, handler]) => {
+      try {
+        await watchEvents(collection, field, handler);
+      } catch (error) {
+        log("Event listener setup " + collection, error.code || error.name);
+        if (!closed) {
+          const timer = setTimeout(() => {
+            registerWithRetry([collection, field, handler]).catch((retryError) =>
+              log("Event listener retry " + collection, retryError.code || retryError.name),
+            );
+          }, 30000);
+          timer.unref();
+        }
+      }
+    };
+    await Promise.all(registrations.map(registerWithRetry));
   }
   function stop() {
     closed = true;
