@@ -78,7 +78,11 @@ Future<AttendanceWriteResult> recordEmployeeAttendance(
         ));
     final existing = cached.data();
     if (existing != null) {
-      if (isSamePunch(existing)) return AttendanceWriteResult.alreadyRecorded;
+      if (isSamePunch(existing)) {
+        return cached.metadata.hasPendingWrites
+            ? AttendanceWriteResult.queuedOffline
+            : AttendanceWriteResult.recorded;
+      }
       if (existing['voided'] != true) {
         return AttendanceWriteResult.alreadyRecorded;
       }
@@ -109,7 +113,11 @@ Future<AttendanceWriteResult> recordEmployeeAttendance(
           .catchError((Object _) => throw StateError(
             'The punch is queued on this device but could not be confirmed. Keep the app installed and reconnect.',
           ));
-      if (isSamePunch(local.data())) return AttendanceWriteResult.queuedOffline;
+      if (isSamePunch(local.data())) {
+        return local.metadata.hasPendingWrites
+            ? AttendanceWriteResult.queuedOffline
+            : AttendanceWriteResult.recorded;
+      }
       rethrow;
     }
   }

@@ -5606,6 +5606,7 @@ class _LeaveTabState extends State<LeaveTab> {
                         .snapshots(),
                     builder: (context, settingsSnapshot) {
                       final specialEnabled =
+                          !settingsSnapshot.hasError &&
                           settingsSnapshot.data
                               ?.data()?['specialLeaveEnabled'] !=
                           false;
@@ -5620,6 +5621,14 @@ class _LeaveTabState extends State<LeaveTab> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (settingsSnapshot.hasError)
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 8),
+                              child: _InfoStrip(
+                                text:
+                                    'Leave settings could not be loaded. Special paid leave is hidden until the connection is restored.',
+                              ),
+                            ),
                           DropdownButtonFormField<String>(
                             initialValue: _leaveType,
                             decoration: const InputDecoration(
@@ -5694,7 +5703,8 @@ class _LeaveTabState extends State<LeaveTab> {
                     Text(
                       _message!,
                       style: TextStyle(
-                        color: _message!.contains('sent')
+                      color: (_message!.contains('sent') ||
+                              _message!.contains('saved'))
                             ? Theme.of(context).colorScheme.primary
                             : Theme.of(context).colorScheme.error,
                       ),
@@ -5730,8 +5740,11 @@ class _LeaveTabState extends State<LeaveTab> {
           stream: requests,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
-              return const _InfoStrip(
-                text: 'Leave requests couldn’t be loaded.',
+              final error = snapshot.error;
+              return _InfoStrip(
+                text: error is FirebaseException
+                    ? firestoreActionError(error, 'Loading leave requests')
+                    : 'Leave requests could not be loaded (${error.runtimeType}). Check your connection and retry.',
               );
             }
             if (!snapshot.hasData) {
