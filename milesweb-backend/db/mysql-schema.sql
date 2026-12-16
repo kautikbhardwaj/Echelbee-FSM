@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS fsm_sync_events (
   KEY ix_fsm_sync_events_type_time (event_type, received_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- High-volume location columns are indexed separately; the complete original
+-- High-volume location columns are indexed separately, and the complete original
 -- event remains in fsm_documents for audit and forward-compatible fields.
 CREATE TABLE IF NOT EXISTS employee_location_events (
   path_hash BINARY(32) NOT NULL PRIMARY KEY,
