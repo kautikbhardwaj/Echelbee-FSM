@@ -212,6 +212,15 @@ Future<Map<String, dynamic>> callFsmBackend(
       message: 'The server response could not be verified.',
     );
   }
+  if (milesToken != null && response.statusCode == 401) {
+    await clearMilesWebSession();
+    await FirebaseAuth.instance.signOut();
+    throw FirebaseException(
+      plugin: 'fsm-backend',
+      code: 'unauthenticated',
+      message: 'Your sign-in session has expired. Sign in again.',
+    );
+  }
   if (response.statusCode < 200 ||
       response.statusCode >= 300 ||
       payload['error'] != null) {
