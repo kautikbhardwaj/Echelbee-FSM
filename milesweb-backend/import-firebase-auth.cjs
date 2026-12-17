@@ -13,6 +13,10 @@ function normalizedUsername(value) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
+function migrationError(code) {
+  return Object.assign(new Error("Firebase account mapping did not pass validation."), { code });
+}
+
 let diagnosticStage = "read-config";
 let mappedAccounts = 0;
 
@@ -41,19 +45,19 @@ async function main() {
       const email = normalizedEmail(account?.email);
       if (!uid || !email || typeof account.passwordHash !== "string" || !account.passwordHash ||
           typeof account.passwordSalt !== "string" || !account.passwordSalt) {
-        throw new Error("At least one Firebase account is missing an importable credential.");
+        throw migrationError("missing-credential");
       }
       const profile = await store.getDocument(`users/${uid}`);
       const username = normalizedUsername(profile?.data?.username);
-      if (!profile || !username) throw new Error("An authentication account has no matching active MilesWeb profile.");
+      if (!profile || !username) throw migrationError("profile-or-username-not-found");
       const directory = await store.getDocument(`loginDirectory/${username}`);
       const directoryEmail = normalizedEmail(directory?.data?.authEmail || directory?.data?.email);
       const profileEmail = normalizedEmail(profile.data?.authEmail || profile.data?.email || profile.data?.loginEmail);
       const mappedEmail = directoryEmail || profileEmail;
       if (!directory || mappedEmail !== email) {
-        throw new Error("An authentication account could not be matched to its MilesWeb login directory entry.");
+        throw migrationError("login-directory-email-mismatch");
       }
-      if (usernames.has(username) || emails.has(email)) throw new Error("The account export contains duplicate sign-in identities.");
+      if (usernames.has(username) || emails.has(email)) throw migrationError("duplicate-sign-in-identity");
       usernames.add(username);
       emails.add(email);
       mappedAccounts++;
