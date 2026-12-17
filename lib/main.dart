@@ -41,7 +41,7 @@ part 'password_sign_in.dart';
 const _supportEmail = 'support@echelbee.in';
 const _secureStorage = FlutterSecureStorage();
 const _employeeSessionLease = Duration(hours: 24);
-const _employeeAppVersion = '1.1.53+69';
+const _employeeAppVersion = '1.1.56+73';
 
 String _createSessionId() {
   final random = math.Random.secure();
@@ -51,10 +51,10 @@ String _createSessionId() {
   ).join();
 }
 
-enum _PortalTheme { fieldCommandLight, fieldCommandDark }
+enum _PortalTheme { elegantLight, elegantDark, simpleLight, simpleDark }
 
 final ValueNotifier<_PortalTheme> _portalTheme = ValueNotifier(
-  _PortalTheme.fieldCommandLight,
+  _PortalTheme.elegantLight,
 );
 
 class _PortalThemePalette {
@@ -77,6 +77,7 @@ class _PortalThemePalette {
     required this.sidebarText,
     required this.sidebarSelected,
     required this.sidebarSelectedText,
+    required this.isElegant,
   });
 
   final Brightness brightness;
@@ -97,10 +98,11 @@ class _PortalThemePalette {
   final Color sidebarText;
   final Color sidebarSelected;
   final Color sidebarSelectedText;
+  final bool isElegant;
 }
 
 const _portalPalettes = <_PortalTheme, _PortalThemePalette>{
-  _PortalTheme.fieldCommandLight: _PortalThemePalette(
+  _PortalTheme.elegantLight: _PortalThemePalette(
     brightness: Brightness.light,
     background: Color(0xFFF7F5F0),
     surface: Color(0xFFFFFEFA),
@@ -113,14 +115,15 @@ const _portalPalettes = <_PortalTheme, _PortalThemePalette>{
     onSurfaceVariant: Color(0xFF747B73),
     outline: Color(0xFFE4DFD4),
     surfaceContainer: Color(0xFFEFECE3),
-    header: Color(0xFF272D2B),
-    headerText: Color(0xFFF7F5F0),
+    header: Color(0xFFFCFAF6),
+    headerText: Color(0xFF302923),
     sidebar: Color(0xFFFFFEFA),
     sidebarText: Color(0xFF747B73),
     sidebarSelected: Color(0xFFF5E3D7),
     sidebarSelectedText: Color(0xFF803F28),
+    isElegant: true,
   ),
-  _PortalTheme.fieldCommandDark: _PortalThemePalette(
+  _PortalTheme.elegantDark: _PortalThemePalette(
     brightness: Brightness.dark,
     background: Color(0xFF1C1C19),
     surface: Color(0xFF272823),
@@ -139,6 +142,49 @@ const _portalPalettes = <_PortalTheme, _PortalThemePalette>{
     sidebarText: Color(0xFFB4B1A6),
     sidebarSelected: Color(0xFF4A3026),
     sidebarSelectedText: Color(0xFFF0A278),
+    isElegant: true,
+  ),
+  _PortalTheme.simpleLight: _PortalThemePalette(
+    brightness: Brightness.light,
+    background: Color(0xFFF4F6FA),
+    surface: Colors.white,
+    primary: Color(0xFF3569C8),
+    onPrimary: Colors.white,
+    secondary: Color(0xFFE7EEF9),
+    onSecondary: Color(0xFF27436F),
+    tertiary: Color(0xFF398DA8),
+    onSurface: Color(0xFF252B36),
+    onSurfaceVariant: Color(0xFF687385),
+    outline: Color(0xFFDCE2EB),
+    surfaceContainer: Color(0xFFEDF1F6),
+    header: Colors.white,
+    headerText: Color(0xFF252B36),
+    sidebar: Colors.white,
+    sidebarText: Color(0xFF4C5668),
+    sidebarSelected: Color(0xFFEAF0FA),
+    sidebarSelectedText: Color(0xFF285AB3),
+    isElegant: false,
+  ),
+  _PortalTheme.simpleDark: _PortalThemePalette(
+    brightness: Brightness.dark,
+    background: Color(0xFF171B22),
+    surface: Color(0xFF222833),
+    primary: Color(0xFF8BAFF4),
+    onPrimary: Color(0xFF17243D),
+    secondary: Color(0xFF303B4E),
+    onSecondary: Color(0xFFDCE7FC),
+    tertiary: Color(0xFF72BCD2),
+    onSurface: Color(0xFFE9EDF4),
+    onSurfaceVariant: Color(0xFFAAB4C3),
+    outline: Color(0xFF3B4554),
+    surfaceContainer: Color(0xFF2B3340),
+    header: Color(0xFF1B2028),
+    headerText: Color(0xFFE9EDF4),
+    sidebar: Color(0xFF202630),
+    sidebarText: Color(0xFFCAD2DE),
+    sidebarSelected: Color(0xFF303B4E),
+    sidebarSelectedText: Color(0xFF9BB9F3),
+    isElegant: false,
   ),
 };
 
@@ -190,15 +236,36 @@ Future<void> _setPortalTheme(_PortalTheme theme) async {
   await _secureStorage.write(key: 'portal_theme', value: theme.name);
   await _secureStorage.write(
     key: 'theme_mode',
-    value: theme == _PortalTheme.fieldCommandDark ? 'dark' : 'light',
+    value: _isDarkTheme(theme) ? 'dark' : 'light',
+  );
+  await _secureStorage.write(
+    key: 'echelbee-portal-design',
+    value: _isElegantTheme(theme) ? 'elegant' : 'simple',
   );
 }
 
+bool _isDarkTheme(_PortalTheme theme) =>
+    theme == _PortalTheme.elegantDark || theme == _PortalTheme.simpleDark;
+
+bool _isElegantTheme(_PortalTheme theme) =>
+    theme == _PortalTheme.elegantLight || theme == _PortalTheme.elegantDark;
+
 Future<void> _togglePortalAppearance() async {
+  final current = _portalTheme.value;
+  await _setPortalTheme(switch (current) {
+    _PortalTheme.elegantLight => _PortalTheme.elegantDark,
+    _PortalTheme.elegantDark => _PortalTheme.elegantLight,
+    _PortalTheme.simpleLight => _PortalTheme.simpleDark,
+    _PortalTheme.simpleDark => _PortalTheme.simpleLight,
+  });
+}
+
+Future<void> _setPortalDesign(bool elegant) async {
+  final dark = _isDarkTheme(_portalTheme.value);
   await _setPortalTheme(
-    _portalTheme.value == _PortalTheme.fieldCommandDark
-        ? _PortalTheme.fieldCommandLight
-        : _PortalTheme.fieldCommandDark,
+    elegant
+        ? (dark ? _PortalTheme.elegantDark : _PortalTheme.elegantLight)
+        : (dark ? _PortalTheme.simpleDark : _PortalTheme.simpleLight),
   );
 }
 
@@ -226,14 +293,21 @@ Future<void> _initializeFirebase() async {
     if (user == null) unawaited(clearMilesWebSession());
   });
   final savedTheme = await _secureStorage.read(key: 'portal_theme');
+  final savedDesign = await _secureStorage.read(key: 'echelbee-portal-design');
   final legacyTheme = await _secureStorage.read(key: 'theme_mode');
   final wasDark =
-      savedTheme == _PortalTheme.fieldCommandDark.name ||
+      savedTheme == _PortalTheme.elegantDark.name ||
+      savedTheme == _PortalTheme.simpleDark.name ||
       savedTheme == 'midnight' ||
+      savedTheme == 'fieldCommandDark' ||
       (savedTheme == null && legacyTheme == 'dark');
-  _portalTheme.value = wasDark
-      ? _PortalTheme.fieldCommandDark
-      : _PortalTheme.fieldCommandLight;
+  final simple =
+      savedDesign == 'simple' ||
+      savedTheme == _PortalTheme.simpleLight.name ||
+      savedTheme == _PortalTheme.simpleDark.name;
+  _portalTheme.value = simple
+      ? (wasDark ? _PortalTheme.simpleDark : _PortalTheme.simpleLight)
+      : (wasDark ? _PortalTheme.elegantDark : _PortalTheme.elegantLight);
   const fullLogoAnimation = Duration(milliseconds: 4600);
   final remainingAnimationTime =
       fullLogoAnimation - DateTime.now().difference(startupStartedAt);
@@ -300,8 +374,47 @@ class EchElBeeApp extends StatelessWidget {
       colorScheme: scheme,
       brightness: palette.brightness,
       scaffoldBackgroundColor: palette.background,
+      fontFamily: 'DmSans',
       textTheme: Typography.material2021(platform: TargetPlatform.android).black
-          .apply(bodyColor: palette.onSurface, displayColor: palette.onSurface),
+          .apply(bodyColor: palette.onSurface, displayColor: palette.onSurface)
+          .copyWith(
+            displayLarge: TextStyle(
+              fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
+              fontSize: 40,
+              height: 1.08,
+              color: palette.onSurface,
+            ),
+            displayMedium: TextStyle(
+              fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
+              fontSize: 34,
+              height: 1.12,
+              color: palette.onSurface,
+            ),
+            displaySmall: TextStyle(
+              fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
+              fontSize: 30,
+              height: 1.16,
+              color: palette.onSurface,
+            ),
+            headlineLarge: TextStyle(
+              fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
+              fontSize: 28,
+              height: 1.16,
+              color: palette.onSurface,
+            ),
+            headlineMedium: TextStyle(
+              fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
+              fontSize: 24,
+              height: 1.2,
+              color: palette.onSurface,
+            ),
+            headlineSmall: TextStyle(
+              fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
+              fontSize: 22,
+              height: 1.2,
+              color: palette.onSurface,
+            ),
+          ),
       appBarTheme: AppBarTheme(
         backgroundColor: palette.header,
         foregroundColor: palette.headerText,
@@ -315,7 +428,7 @@ class EchElBeeApp extends StatelessWidget {
         color: palette.surface,
         elevation: isDark ? 0 : 1,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(palette.isElegant ? 18 : 10),
           side: BorderSide(color: palette.outline),
         ),
       ),
@@ -339,13 +452,17 @@ class EchElBeeApp extends StatelessWidget {
       listTileTheme: ListTileThemeData(
         iconColor: palette.onSurfaceVariant,
         textColor: palette.onSurface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
+        ),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: palette.surfaceContainer,
         side: BorderSide(color: palette.outline),
         labelStyle: TextStyle(color: palette.onSurface),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(palette.isElegant ? 12 : 7),
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -353,15 +470,15 @@ class EchElBeeApp extends StatelessWidget {
         labelStyle: TextStyle(color: palette.onSurfaceVariant),
         hintStyle: TextStyle(color: palette.onSurfaceVariant),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
           borderSide: BorderSide(color: palette.outline),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
           borderSide: BorderSide(color: palette.outline),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
           borderSide: BorderSide(color: palette.primary, width: 1.6),
         ),
       ),
@@ -370,7 +487,7 @@ class EchElBeeApp extends StatelessWidget {
           backgroundColor: palette.primary,
           foregroundColor: palette.onPrimary,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
         ),
@@ -380,7 +497,7 @@ class EchElBeeApp extends StatelessWidget {
           foregroundColor: palette.onSurface,
           side: BorderSide(color: palette.outline),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         ),
@@ -388,7 +505,9 @@ class EchElBeeApp extends StatelessWidget {
       dialogTheme: DialogThemeData(
         backgroundColor: palette.surface,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(palette.isElegant ? 24 : 12),
+        ),
       ),
     );
   }
@@ -423,11 +542,11 @@ class _PortalHeader extends StatelessWidget {
         .map((part) => part[0].toUpperCase())
         .join();
     return Container(
-      height: 68,
+      height: 76,
       padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 20),
       decoration: BoxDecoration(
         color: palette.header,
-        border: Border(bottom: BorderSide(color: palette.header)),
+        border: Border(bottom: BorderSide(color: palette.outline)),
       ),
       child: Row(
         children: [
@@ -458,6 +577,8 @@ class _PortalHeader extends StatelessWidget {
                 'Ech El Bee',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   color: palette.headerText,
+                  fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
+                  fontSize: palette.isElegant ? 20 : 17,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -471,8 +592,25 @@ class _PortalHeader extends StatelessWidget {
             ],
           ),
           const Spacer(),
+          PopupMenuButton<bool>(
+            tooltip: 'Choose design direction',
+            onSelected: _setPortalDesign,
+            itemBuilder: (context) => [
+              CheckedPopupMenuItem<bool>(
+                value: true,
+                checked: _isElegantTheme(_portalTheme.value),
+                child: const Text('Elegant'),
+              ),
+              CheckedPopupMenuItem<bool>(
+                value: false,
+                checked: !_isElegantTheme(_portalTheme.value),
+                child: const Text('Simple'),
+              ),
+            ],
+            icon: Icon(Icons.palette_outlined, color: palette.headerText),
+          ),
           IconButton(
-            tooltip: _portalTheme.value == _PortalTheme.fieldCommandDark
+            tooltip: _isDarkTheme(_portalTheme.value)
                 ? 'Switch to light mode'
                 : 'Switch to dark mode',
             onPressed: _togglePortalAppearance,
@@ -483,7 +621,7 @@ class _PortalHeader extends StatelessWidget {
               height: compact ? 38 : 44,
             ),
             icon: Icon(
-              _portalTheme.value == _PortalTheme.fieldCommandDark
+              _isDarkTheme(_portalTheme.value)
                   ? Icons.light_mode_outlined
                   : Icons.dark_mode_outlined,
               color: palette.headerText,
@@ -4189,6 +4327,8 @@ class DashboardTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final today = indiaBusinessDateKey(DateTime.now());
+    final palette = _portalPalettes[_portalTheme.value]!;
+    final elegantHeroText = palette.isElegant;
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
       children: [
@@ -4209,8 +4349,32 @@ class DashboardTab extends StatelessWidget {
         const SizedBox(height: 18),
         const _AttendanceScheduleCard(checkInAt: null),
         const SizedBox(height: 12),
-        Card(
-          color: Theme.of(context).colorScheme.secondaryContainer,
+        Container(
+          decoration: BoxDecoration(
+            color: palette.secondary,
+            gradient: palette.isElegant
+                ? LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: _isDarkTheme(_portalTheme.value)
+                        ? const [Color(0xFF3A2922), Color(0xFF66402E)]
+                        : const [Color(0xFF713C2B), Color(0xFFAE5B36)],
+                  )
+                : null,
+            borderRadius: BorderRadius.circular(palette.isElegant ? 20 : 10),
+            border: Border.all(
+              color: elegantHeroText ? Colors.transparent : palette.outline,
+            ),
+            boxShadow: palette.isElegant && !_isDarkTheme(_portalTheme.value)
+                ? [
+                    BoxShadow(
+                      color: palette.primary.withValues(alpha: .13),
+                      blurRadius: 24,
+                      offset: const Offset(0, 10),
+                    ),
+                  ]
+                : const [],
+          ),
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Row(
@@ -4222,7 +4386,9 @@ class DashboardTab extends StatelessWidget {
                       Text(
                         'Your workday, in one place',
                         style: TextStyle(
-                          color: Theme.of(context).colorScheme.onSurface,
+                          color: elegantHeroText
+                              ? Colors.white
+                              : palette.onSurface,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -4230,9 +4396,9 @@ class DashboardTab extends StatelessWidget {
                       Text(
                         'Check in, review assignments and keep your team updated.',
                         style: TextStyle(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onSecondaryContainer,
+                          color: elegantHeroText
+                              ? Colors.white.withValues(alpha: .78)
+                              : palette.onSurfaceVariant,
                           height: 1.4,
                         ),
                       ),
@@ -4250,7 +4416,9 @@ class DashboardTab extends StatelessWidget {
                 const SizedBox(width: 10),
                 Icon(
                   Icons.verified_user_outlined,
-                  color: Theme.of(context).colorScheme.primary,
+                  color: elegantHeroText
+                      ? Colors.white.withValues(alpha: .88)
+                      : palette.primary,
                   size: 48,
                 ),
               ],

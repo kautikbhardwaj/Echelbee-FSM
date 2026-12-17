@@ -187,7 +187,7 @@ class _AuthPageState extends State<AuthPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = _portalTheme.value == _PortalTheme.fieldCommandDark;
+    final isDark = _isDarkTheme(_portalTheme.value);
     return Scaffold(
       body: SafeArea(
         child: Center(
