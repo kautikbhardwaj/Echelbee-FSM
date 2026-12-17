@@ -14,6 +14,18 @@ function digest(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await mapper(items[index], index);
+    }
+  }));
+  return results;
+}
+
 function encode(value) {
   if (value instanceof Timestamp || (value && typeof value.toDate === "function" && Number.isInteger(value.seconds))) {
     return { __fsmFirestoreType: "timestamp", value: value.toDate().toISOString() };
@@ -54,6 +66,7 @@ async function main() {
   const requestedRoots = process.env.FSM_MIGRATION_COLLECTIONS
     ? [...new Set(process.env.FSM_MIGRATION_COLLECTIONS.split(",").map((name) => name.trim()).filter(Boolean))]
     : null;
+  const includeSubcollections = requestedRoots === null || process.env.FSM_MIGRATION_INCLUDE_SUBCOLLECTIONS === "1";
   if (requestedRoots && (!requestedRoots.length || requestedRoots.some((name) => !/^[A-Za-z0-9_-]{1,120}$/.test(name)))) {
     throw new Error("FSM_MIGRATION_COLLECTIONS must be a comma-separated list of valid top-level collection names.");
   }
@@ -118,15 +131,18 @@ async function main() {
       if (cursor) query = query.startAfter(cursor);
       const snapshot = await query.get();
       if (snapshot.empty) break;
-      for (const document of snapshot.docs) {
+      const nestedCollections = includeSubcollections
+        ? await mapWithConcurrency(snapshot.docs, 16, (document) => document.ref.listCollections())
+        : null;
+      for (let documentIndex = 0; documentIndex < snapshot.docs.length; documentIndex += 1) {
+        const document = snapshot.docs[documentIndex];
         if (collection.id === "users") userProfileCount += 1;
         const raw = document.data();
         const documentData = encode(collection.id === "users" ? sanitizeProfile(raw) : raw);
         const canonical = JSON.stringify(documentData);
         await writeLine(JSON.stringify({ path: document.ref.path, data: documentData, sha256: digest(canonical) }));
         if (includeSubcollections) {
-          const children = await document.ref.listCollections();
-          for (const child of children) await exportCollection(child);
+          for (const child of nestedCollections[documentIndex]) await exportCollection(child);
         }
       }
       cursor = snapshot.docs.at(-1);
@@ -145,7 +161,7 @@ async function main() {
       if (requestedRoots.includes("users") && !found.has("users")) throw new Error("The required users collection is missing; refusing to create an empty account snapshot.");
     }
     for (const collection of selectedRoots) {
-      await exportCollection(collection, { includeSubcollections: requestedRoots === null });
+      await exportCollection(collection, { includeSubcollections });
     }
     if (requestedRoots?.includes("users") && userProfileCount === 0) throw new Error("No account profiles were exported; refusing to create an empty account snapshot.");
     cipher.end();
@@ -161,14 +177,14 @@ async function main() {
       userProfileCount,
       snapshotSha256,
       collections: selectedRoots.map((collection) => collection.id),
-      includesSubcollections: requestedRoots === null,
+      includesSubcollections: includeSubcollections,
       redactedSensitiveFields,
       encryption: { algorithm: "aes-256-gcm", iv: iv.toString("hex"), authTag },
       complete: true,
       encoding: "Encrypted JSONL UTF-8; Firestore special values use explicit __fsmFirestoreType markers",
     }, null, 2) + "\n", { flag: "wx", mode: 0o600 });
     fs.renameSync(manifestPartialPath, manifestPath);
-    console.log(JSON.stringify({ complete: true, documentCount: count, userProfileCount, collections: selectedRoots.map((collection) => collection.id), includesSubcollections: requestedRoots === null, redactedSensitiveFields, snapshotSha256, outputPath }));
+    console.log(JSON.stringify({ complete: true, documentCount: count, userProfileCount, collections: selectedRoots.map((collection) => collection.id), includesSubcollections: includeSubcollections, redactedSensitiveFields, snapshotSha256, outputPath }));
   } catch (error) {
     cipher.destroy();
     output.destroy();

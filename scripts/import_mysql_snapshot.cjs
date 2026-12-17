@@ -4,8 +4,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
 const crypto = require("node:crypto");
-const root = path.resolve(__dirname, "..");
-const { createMysqlStore } = require(path.join(root, "milesweb-backend", "mysql-store.js"));
+// Migration copies may be placed in a private staging directory on the host.
+// Allow the application root to be supplied explicitly without changing the
+// private snapshot/configuration boundary.
+const root = path.resolve(process.env.FSM_APP_ROOT || path.resolve(__dirname, ".."));
+const mysqlStorePath = [
+  path.join(root, "milesweb-backend", "mysql-store.js"),
+  path.join(root, "mysql-store.js"),
+].find((candidate) => fs.existsSync(candidate));
+if (!mysqlStorePath) throw new Error("The MilesWeb MySQL store module was not found under FSM_APP_ROOT.");
+const { createMysqlStore } = require(mysqlStorePath);
 
 function inside(parent, target) {
   const relative = path.relative(parent, target);
