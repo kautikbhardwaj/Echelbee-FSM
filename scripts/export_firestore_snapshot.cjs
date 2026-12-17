@@ -5,7 +5,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { createRequire } = require("node:module");
 
-const root = path.resolve(__dirname, "..");
+const root = path.resolve(process.env.FSM_APP_ROOT || path.resolve(__dirname, ".."));
 const sdk = createRequire(path.join(root, "milesweb-backend", "package.json"));
 const { initializeApp, cert } = sdk("firebase-admin/app");
 const { getFirestore, FieldPath, Timestamp, GeoPoint } = sdk("firebase-admin/firestore");
