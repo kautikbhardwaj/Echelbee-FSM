@@ -163,6 +163,10 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
               administratorName: widget.administratorName,
               date: _todayKey(),
               onRefresh: _refresh,
+              onOpenAttendance: widget.onOpenAttendance,
+              onOpenFieldWork: () => widget.onOpenFieldOperations('All'),
+              employeeCount: data?.employees,
+              checkedIn: data?.checkedIn,
             ),
             const SizedBox(height: 14),
             WorkflowMachineSummary(onOpen: () => widget.onOpenTab(8)),
@@ -704,10 +708,18 @@ class _DashboardHero extends StatelessWidget {
     required this.administratorName,
     required this.date,
     required this.onRefresh,
+    required this.onOpenAttendance,
+    required this.onOpenFieldWork,
+    required this.employeeCount,
+    required this.checkedIn,
   });
   final String administratorName;
   final String date;
   final VoidCallback onRefresh;
+  final VoidCallback onOpenAttendance;
+  final VoidCallback onOpenFieldWork;
+  final int? employeeCount;
+  final int? checkedIn;
 
   @override
   Widget build(BuildContext context) {
@@ -718,57 +730,266 @@ class _DashboardHero extends StatelessWidget {
         : [scheme.primary, scheme.tertiary];
     final foreground = isDark ? scheme.onSurface : scheme.onPrimary;
     final mutedForeground = foreground.withValues(alpha: .78);
+    final firstName = administratorName.trim().split(RegExp(r'\s+')).first;
+    final total = employeeCount;
+    final present = checkedIn;
+    final attendanceRate = total == null || total == 0 || present == null
+        ? null
+        : (present * 100 / total).round().clamp(0, 100);
+    final dateValue = DateTime.tryParse(date);
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final dateLabel = dateValue == null
+        ? date
+        : '${weekdays[dateValue.weekday - 1]}, ${dateValue.day} ${months[dateValue.month - 1]}';
+
+    Widget pulseCard() => Container(
+      width: 220,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: foreground.withValues(alpha: .09),
+        border: Border.all(color: foreground.withValues(alpha: .16)),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Today’s team pulse',
+                  style: TextStyle(color: mutedForeground, fontSize: 12),
+                ),
+              ),
+              Icon(Icons.circle, size: 8, color: mutedForeground),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                attendanceRate == null ? '—' : '$attendanceRate%',
+                style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                  color: foreground,
+                  fontWeight: FontWeight.w700,
+                  height: 1,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  'checked in',
+                  style: TextStyle(color: mutedForeground, fontSize: 11),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: LinearProgressIndicator(
+              value: attendanceRate == null ? null : attendanceRate / 100,
+              minHeight: 6,
+              backgroundColor: foreground.withValues(alpha: .16),
+              color: foreground.withValues(alpha: .9),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            total == null || present == null
+                ? 'Loading today’s attendance…'
+                : '$present of $total active employees are checked in.',
+            style: TextStyle(color: mutedForeground, fontSize: 11, height: 1.5),
+          ),
+        ],
+      ),
+    );
+
     return Container(
-      padding: const EdgeInsets.all(20),
+      clipBehavior: Clip.antiAlias,
+      padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: gradient,
         ),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'ADMIN OVERVIEW',
-                  style: TextStyle(
-                    color: mutedForeground,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.1,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Welcome, $administratorName',
-                  style: TextStyle(
-                    color: foreground,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Employees and service operations · $date',
-                  style: TextStyle(color: mutedForeground),
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: isDark
+            ? const []
+            : [
+                BoxShadow(
+                  color: scheme.primary.withValues(alpha: .14),
+                  blurRadius: 28,
+                  offset: const Offset(0, 12),
                 ),
               ],
+      ),
+      child: Stack(
+        children: [
+          Positioned(
+            right: 190,
+            top: -100,
+            child: IgnorePointer(
+              child: Container(
+                width: 260,
+                height: 260,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: foreground.withValues(alpha: .08)),
+                ),
+              ),
             ),
           ),
-          IconButton.filledTonal(
-            onPressed: onRefresh,
-            tooltip: 'Refresh dashboard',
-            icon: const Icon(Icons.refresh),
-            style: IconButton.styleFrom(
-              backgroundColor: foreground.withValues(alpha: .14),
-              foregroundColor: foreground,
-            ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final compact = constraints.maxWidth < 680;
+              final details = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: foreground.withValues(alpha: .18),
+                      ),
+                      borderRadius: BorderRadius.circular(30),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.auto_awesome, size: 14, color: foreground),
+                        const SizedBox(width: 7),
+                        Text(
+                          dateLabel,
+                          style: TextStyle(
+                            color: foreground,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    'Good ${DateTime.now().hour < 12
+                        ? 'morning'
+                        : DateTime.now().hour < 17
+                        ? 'afternoon'
+                        : 'evening'}, $firstName.',
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w600,
+                      height: 1.08,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: Text(
+                      'Your people and service operations, in one clear view. Review what needs attention and keep today moving.',
+                      style: TextStyle(
+                        color: mutedForeground,
+                        fontSize: 14,
+                        height: 1.6,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 9,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: onOpenAttendance,
+                        icon: const Icon(Icons.fact_check_outlined, size: 17),
+                        label: const Text('Review attendance'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: foreground,
+                          foregroundColor: scheme.primary,
+                          minimumSize: const Size(0, 42),
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: onOpenFieldWork,
+                        icon: const Icon(Icons.build_outlined, size: 17),
+                        label: const Text('Open field work'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: foreground,
+                          side: BorderSide(
+                            color: foreground.withValues(alpha: .3),
+                          ),
+                          minimumSize: const Size(0, 42),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+
+              if (compact) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [details, const SizedBox(height: 20), pulseCard()],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: details),
+                  const SizedBox(width: 24),
+                  pulseCard(),
+                  const SizedBox(width: 8),
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: IconButton.filledTonal(
+                      onPressed: onRefresh,
+                      tooltip: 'Refresh dashboard',
+                      icon: const Icon(Icons.refresh),
+                      style: IconButton.styleFrom(
+                        backgroundColor: foreground.withValues(alpha: .14),
+                        foregroundColor: foreground,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
+          if (MediaQuery.sizeOf(context).width < 680)
+            Positioned(
+              right: 0,
+              top: 0,
+              child: IconButton.filledTonal(
+                onPressed: onRefresh,
+                tooltip: 'Refresh dashboard',
+                icon: const Icon(Icons.refresh),
+                style: IconButton.styleFrom(
+                  backgroundColor: foreground.withValues(alpha: .14),
+                  foregroundColor: foreground,
+                ),
+              ),
+            ),
         ],
       ),
     );

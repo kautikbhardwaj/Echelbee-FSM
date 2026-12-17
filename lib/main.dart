@@ -41,7 +41,7 @@ part 'password_sign_in.dart';
 const _supportEmail = 'support@echelbee.in';
 const _secureStorage = FlutterSecureStorage();
 const _employeeSessionLease = Duration(hours: 24);
-const _employeeAppVersion = '1.1.56+73';
+const _employeeAppVersion = '1.1.57+74';
 
 String _createSessionId() {
   final random = math.Random.secure();
@@ -519,11 +519,13 @@ class _PortalHeader extends StatelessWidget {
     required this.name,
     required this.onNotifications,
     required this.onSignOut,
+    this.pageTitle,
     this.onSettings,
   });
 
   final String role;
   final String name;
+  final String? pageTitle;
   final VoidCallback onNotifications;
   final VoidCallback onSignOut;
   final VoidCallback? onSettings;
@@ -574,17 +576,17 @@ class _PortalHeader extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Ech El Bee',
+                pageTitle ?? 'Ech El Bee',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   color: palette.headerText,
                   fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
-                  fontSize: palette.isElegant ? 20 : 17,
+                  fontSize: palette.isElegant ? 19 : 17,
                   fontWeight: FontWeight.w800,
                 ),
               ),
               if (!compact)
                 Text(
-                  role,
+                  pageTitle == null ? role : _friendlyDate(DateTime.now()),
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: palette.headerText.withValues(alpha: .72),
                   ),
@@ -592,23 +594,26 @@ class _PortalHeader extends StatelessWidget {
             ],
           ),
           const Spacer(),
-          PopupMenuButton<bool>(
-            tooltip: 'Choose design direction',
-            onSelected: _setPortalDesign,
-            itemBuilder: (context) => [
-              CheckedPopupMenuItem<bool>(
-                value: true,
-                checked: _isElegantTheme(_portalTheme.value),
-                child: const Text('Elegant'),
-              ),
-              CheckedPopupMenuItem<bool>(
-                value: false,
-                checked: !_isElegantTheme(_portalTheme.value),
-                child: const Text('Simple'),
-              ),
-            ],
-            icon: Icon(Icons.palette_outlined, color: palette.headerText),
-          ),
+          if (screenWidth >= 700)
+            _DesignDirectionSwitcher(palette: palette)
+          else
+            PopupMenuButton<bool>(
+              tooltip: 'Choose design direction',
+              onSelected: _setPortalDesign,
+              itemBuilder: (context) => [
+                CheckedPopupMenuItem<bool>(
+                  value: true,
+                  checked: _isElegantTheme(_portalTheme.value),
+                  child: const Text('Elegant'),
+                ),
+                CheckedPopupMenuItem<bool>(
+                  value: false,
+                  checked: !_isElegantTheme(_portalTheme.value),
+                  child: const Text('Simple'),
+                ),
+              ],
+              icon: Icon(Icons.palette_outlined, color: palette.headerText),
+            ),
           IconButton(
             tooltip: _isDarkTheme(_portalTheme.value)
                 ? 'Switch to light mode'
@@ -731,15 +736,88 @@ class _PortalHeader extends StatelessWidget {
   }
 }
 
+class _DesignDirectionSwitcher extends StatelessWidget {
+  const _DesignDirectionSwitcher({required this.palette});
+
+  final _PortalThemePalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedElegant = palette.isElegant;
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: palette.surfaceContainer,
+        border: Border.all(color: palette.outline),
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _DirectionChoice(
+            label: 'Elegant',
+            selected: selectedElegant,
+            palette: palette,
+            onTap: () => _setPortalDesign(true),
+          ),
+          _DirectionChoice(
+            label: 'Simple',
+            selected: !selectedElegant,
+            palette: palette,
+            onTap: () => _setPortalDesign(false),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DirectionChoice extends StatelessWidget {
+  const _DirectionChoice({
+    required this.label,
+    required this.selected,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final _PortalThemePalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: selected ? palette.surface : Colors.transparent,
+    borderRadius: BorderRadius.circular(20),
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? palette.onSurface : palette.onSurfaceVariant,
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 class _PortalSidebar extends StatelessWidget {
   const _PortalSidebar({
     required this.role,
+    required this.displayName,
     required this.destinations,
     required this.selectedIndex,
     required this.onSelect,
   });
 
   final String role;
+  final String displayName;
   final List<_PortalNavItem> destinations;
   final int selectedIndex;
   final ValueChanged<int> onSelect;
@@ -748,7 +826,7 @@ class _PortalSidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = _portalPalettes[_portalTheme.value]!;
     return Container(
-      width: 240,
+      width: 256,
       color: palette.sidebar,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -870,14 +948,94 @@ class _PortalSidebar extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
             child: Text(
-              'Ech El Bee FSM',
+              '$displayName · $role',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: palette.sidebarText.withValues(alpha: .62),
-                fontSize: 11,
+                fontSize: 10,
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PortalTopNavigation extends StatelessWidget {
+  const _PortalTopNavigation({
+    required this.destinations,
+    required this.selectedIndex,
+    required this.onSelect,
+  });
+
+  final List<_PortalNavItem> destinations;
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _portalPalettes[_portalTheme.value]!;
+    return Container(
+      height: 62,
+      decoration: BoxDecoration(
+        color: palette.header,
+        border: Border(bottom: BorderSide(color: palette.outline)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            const SizedBox(width: 14),
+            for (var index = 0; index < destinations.length; index++)
+              InkWell(
+                onTap: () => onSelect(index),
+                child: Container(
+                  height: 62,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: index == selectedIndex
+                            ? palette.primary
+                            : Colors.transparent,
+                        width: 2.5,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        index == selectedIndex
+                            ? destinations[index].selectedIcon ??
+                                  destinations[index].icon
+                            : destinations[index].icon,
+                        size: 18,
+                        color: index == selectedIndex
+                            ? palette.primary
+                            : palette.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        destinations[index].label,
+                        style: TextStyle(
+                          color: index == selectedIndex
+                              ? palette.primary
+                              : palette.onSurfaceVariant,
+                          fontSize: 12,
+                          fontWeight: index == selectedIndex
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(width: 14),
+          ],
+        ),
       ),
     );
   }
@@ -1347,11 +1505,14 @@ class _AdminShellState extends State<AdminShell> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 900;
+            final elegant = _isElegantTheme(_portalTheme.value);
             return Row(
               children: [
-                if (wide)
+                if (wide && elegant)
                   _PortalSidebar(
                     role: 'Admin portal',
+                    displayName:
+                        widget.profile['fullName'] as String? ?? 'Admin',
                     destinations: _adminNavigation,
                     selectedIndex: _index,
                     onSelect: (value) => setState(() => _index = value),
@@ -1362,6 +1523,7 @@ class _AdminShellState extends State<AdminShell> {
                       _PortalHeader(
                         role: 'Admin portal',
                         name: widget.profile['fullName'] as String? ?? 'Admin',
+                        pageTitle: _adminNavigation[_index].label,
                         onNotifications: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => NotificationsPage(
@@ -1379,6 +1541,12 @@ class _AdminShellState extends State<AdminShell> {
                         ),
                         onSignOut: () => FirebaseAuth.instance.signOut(),
                       ),
+                      if (wide && !elegant)
+                        _PortalTopNavigation(
+                          destinations: _adminNavigation,
+                          selectedIndex: _index,
+                          onSelect: (value) => setState(() => _index = value),
+                        ),
                       Expanded(
                         child: IndexedStack(
                           index: _index,
@@ -4257,11 +4425,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 900;
+            final elegant = _isElegantTheme(_portalTheme.value);
             return Row(
               children: [
-                if (wide)
+                if (wide && elegant)
                   _PortalSidebar(
                     role: 'Employee portal',
+                    displayName:
+                        widget.profile['fullName'] as String? ?? 'Employee',
                     destinations: _employeeNavigation,
                     selectedIndex: _index,
                     onSelect: (value) => setState(() => _index = value),
@@ -4273,6 +4444,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         role: 'Employee portal',
                         name:
                             widget.profile['fullName'] as String? ?? 'Employee',
+                        pageTitle: _employeeNavigation[_index].label,
                         onNotifications: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) =>
@@ -4281,6 +4453,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         ),
                         onSignOut: _signOut,
                       ),
+                      if (wide && !elegant)
+                        _PortalTopNavigation(
+                          destinations: _employeeNavigation,
+                          selectedIndex: _index,
+                          onSelect: (value) => setState(() => _index = value),
+                        ),
                       Expanded(
                         child: IndexedStack(
                           index: _index,
