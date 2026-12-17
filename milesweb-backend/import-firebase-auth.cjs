@@ -13,6 +13,9 @@ function normalizedUsername(value) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
+let diagnosticStage = "read-config";
+let mappedAccounts = 0;
+
 async function main() {
   const apply = process.argv.includes("--apply");
   const runtimePath = path.resolve(process.env.FSM_RUNTIME_CONFIG || path.join(__dirname, "private", "runtime.json"));
@@ -25,8 +28,11 @@ async function main() {
   const store = createMysqlStore({ config: mysqlConfig });
   let payload;
   try {
+    diagnosticStage = "decrypt-private-export";
     payload = loadFirebaseAuthExport({ privateDir, exportFile, keyFile });
+    diagnosticStage = "initialize-mysql";
     await store.initialize();
+    diagnosticStage = "map-account-profiles";
     const rows = [];
     const usernames = new Set();
     const emails = new Set();
@@ -50,6 +56,7 @@ async function main() {
       if (usernames.has(username) || emails.has(email)) throw new Error("The account export contains duplicate sign-in identities.");
       usernames.add(username);
       emails.add(email);
+      mappedAccounts++;
       rows.push({
         uid,
         usernameKey: username,
@@ -60,6 +67,7 @@ async function main() {
         disabled: account.disabled === true,
       });
     }
+    diagnosticStage = apply ? "import-credentials" : "dry-run-complete";
     const result = apply ? await store.importAuthCredentials(rows) : { total: rows.length, imported: 0, identical: 0 };
     console.log(JSON.stringify({
       status: "ok",
@@ -90,6 +98,8 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(JSON.stringify({ status: "failed", errorCode: String(error.code || error.name || "migration-error").slice(0, 80) }));
+  const code = typeof error?.code === "string" && /^[A-Z0-9_\-]{1,64}$/i.test(error.code) ? error.code : "unclassified";
+  const type = typeof error?.name === "string" && /^[A-Z][A-Za-z0-9]{0,40}$/.test(error.name) ? error.name : "Error";
+  console.error(JSON.stringify({ status: "failed", stage: diagnosticStage, mappedAccounts, errorCode: code, errorType: type }));
   process.exitCode = 1;
 });
