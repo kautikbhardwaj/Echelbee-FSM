@@ -3,8 +3,13 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const root = path.resolve(__dirname, "..");
-const { createMysqlStore } = require(path.join(root, "milesweb-backend", "mysql-store.js"));
+const root = path.resolve(process.env.FSM_APP_ROOT || path.resolve(__dirname, ".."));
+const mysqlStorePath = [
+  path.join(root, "milesweb-backend", "mysql-store.js"),
+  path.join(root, "mysql-store.js"),
+].find((candidate) => fs.existsSync(candidate));
+if (!mysqlStorePath) throw new Error("The MilesWeb MySQL store module was not found under FSM_APP_ROOT.");
+const { createMysqlStore } = require(mysqlStorePath);
 
 function inside(parent, target) {
   const relative = path.relative(parent, target);
@@ -25,11 +30,14 @@ async function main() {
   const runtimePath = path.resolve(process.env.FSM_RUNTIME_CONFIG || path.join(root, "milesweb-backend", "private", "runtime.json"));
   if (!inside(path.resolve(privateDir), runtimePath) || isPublicTree(runtimePath)) throw new Error("Runtime configuration must stay inside FSM_PRIVATE_DIR and outside the public website directory.");
   const runtime = JSON.parse(fs.readFileSync(runtimePath, "utf8"));
-  if (runtime.projectId !== "ech-el-bee-fsm" || runtime.mysql?.enabled !== true) throw new Error("MilesWeb MySQL primary storage must be enabled in the private runtime configuration.");
+  const mysqlConfigPath = process.env.FSM_MYSQL_CONFIG ? path.resolve(process.env.FSM_MYSQL_CONFIG) : null;
+  if (mysqlConfigPath && (!inside(path.resolve(privateDir), mysqlConfigPath) || isPublicTree(mysqlConfigPath))) throw new Error("MySQL configuration must stay inside FSM_PRIVATE_DIR and outside the public website directory.");
+  const mysqlConfig = mysqlConfigPath ? JSON.parse(fs.readFileSync(mysqlConfigPath, "utf8")) : runtime.mysql;
+  if (runtime.projectId !== "ech-el-bee-fsm" || mysqlConfig?.enabled !== true) throw new Error("MilesWeb MySQL primary storage must be enabled in the private runtime configuration.");
   const manifestPath = outputPath + ".manifest.json";
   const manifestPartialPath = manifestPath + ".partial";
   if ([outputPath, outputPath + ".partial", manifestPath, manifestPartialPath].some((file) => fs.existsSync(file))) throw new Error("Backup output already exists; use a new timestamped name.");
-  const store = createMysqlStore({ config: runtime.mysql });
+  const store = createMysqlStore({ config: mysqlConfig });
   await store.initialize();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
