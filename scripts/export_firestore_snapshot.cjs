@@ -132,7 +132,7 @@ async function main() {
       const snapshot = await query.get();
       if (snapshot.empty) break;
       const nestedCollections = includeSubcollections
-        ? await mapWithConcurrency(snapshot.docs, 16, (document) => document.ref.listCollections())
+        ? await mapWithConcurrency(snapshot.docs, 4, (document) => document.ref.listCollections())
         : null;
       for (let documentIndex = 0; documentIndex < snapshot.docs.length; documentIndex += 1) {
         const document = snapshot.docs[documentIndex];
