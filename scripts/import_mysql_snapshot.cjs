@@ -101,8 +101,19 @@ async function main() {
   const configPath = path.resolve(process.env.FSM_RUNTIME_CONFIG || path.join(root, "milesweb-backend", "private", "runtime.json"));
   if (!inside(path.resolve(privateDir), configPath)) throw new Error("Private runtime configuration must remain inside FSM_PRIVATE_DIR.");
   const runtime = JSON.parse(fs.readFileSync(configPath, "utf8"));
-  if (runtime.projectId !== "ech-el-bee-fsm" || runtime.mysql?.enabled !== true) throw new Error("A MilesWeb runtime configured for this project is required.");
-  const store = createMysqlStore({ config: runtime.mysql });
+  const mysqlConfigPath = process.env.FSM_MYSQL_CONFIG
+    ? path.resolve(process.env.FSM_MYSQL_CONFIG)
+    : null;
+  if (mysqlConfigPath && !inside(path.resolve(privateDir), mysqlConfigPath)) {
+    throw new Error("Private MySQL configuration must remain inside FSM_PRIVATE_DIR.");
+  }
+  const mysqlConfig = mysqlConfigPath
+    ? JSON.parse(fs.readFileSync(mysqlConfigPath, "utf8"))
+    : runtime.mysql;
+  if (runtime.projectId !== "ech-el-bee-fsm" || mysqlConfig?.enabled !== true) {
+    throw new Error("A MilesWeb runtime and enabled MySQL configuration for this project are required.");
+  }
+  const store = createMysqlStore({ config: mysqlConfig });
   let imported = 0;
   let identical = 0;
   let conflicts = 0;
