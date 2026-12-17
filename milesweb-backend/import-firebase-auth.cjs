@@ -124,6 +124,25 @@ async function main() {
       process.exitCode = 2;
       return;
     }
+    const recordValidation = { uid: 0, username: 0, email: 0, hash: 0, salt: 0 };
+    for (const row of rows) {
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(row.uid)) recordValidation.uid++;
+      if (!/^[a-z0-9._-]{1,100}$/.test(row.usernameKey)) recordValidation.username++;
+      if (!row.email || row.email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)) recordValidation.email++;
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(row.passwordHashB64) || row.passwordHashB64.length > 512) recordValidation.hash++;
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(row.passwordSaltB64) || row.passwordSaltB64.length > 256) recordValidation.salt++;
+    }
+    const invalidRecords = Object.values(recordValidation).reduce((sum, count) => sum + count, 0);
+    if (invalidRecords > 0) {
+      console.error(JSON.stringify({
+        status: "failed",
+        stage: "validate-credential-records",
+        accountsMapped: rows.length,
+        recordValidation,
+      }));
+      process.exitCode = 2;
+      return;
+    }
     diagnosticStage = apply ? "import-credentials" : "dry-run-complete";
     const result = apply ? await store.importAuthCredentials(rows) : { total: rows.length, imported: 0, identical: 0 };
     console.log(JSON.stringify({
