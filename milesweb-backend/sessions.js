@@ -15,6 +15,9 @@ function createSessionService({ db, authApi }) {
   const deny = (message) => {
     throw new ApiError("permission-denied", message);
   };
+  const isAdminRole = (value) =>
+    typeof value === "string" &&
+    ["admin", "superadmin"].includes(value.toLowerCase().replace(/[_\s-]/g, ""));
   const asMillis = (value) => value?.toMillis?.();
   const tokenHex = (value) =>
     typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
@@ -149,7 +152,7 @@ function createSessionService({ db, authApi }) {
         db.doc("users/" + uid),
       );
       if (
-        actor.get("role") !== "admin" ||
+        !isAdminRole(actor.get("role")) ||
         actor.get("accountStatus") !== "active" ||
         actor.get("isDeleted") === true ||
         target.get("role") !== "employee"
@@ -191,7 +194,7 @@ function createSessionService({ db, authApi }) {
     const actor = await db.doc("users/" + auth.uid).get();
     const target = await db.doc("users/" + uid).get();
     if (
-      actor.get("role") !== "admin" ||
+      !isAdminRole(actor.get("role")) ||
       actor.get("accountStatus") !== "active" ||
       actor.get("isDeleted") === true ||
       target.get("role") !== "employee" ||

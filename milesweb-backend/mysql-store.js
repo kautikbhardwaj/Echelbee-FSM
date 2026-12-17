@@ -479,6 +479,31 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     return Number(result.affectedRows || 0);
   }
 
+  async function invalidateAuthCredential(userUid) {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(String(userUid || ""))) {
+      throw Object.assign(new TypeError("Invalid account reference."), { code: "invalid-argument" });
+    }
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.execute(
+        "UPDATE fsm_auth_sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE user_uid=? AND revoked_at IS NULL",
+        [userUid],
+      );
+      const [result] = await connection.execute(
+        "DELETE FROM fsm_auth_credentials WHERE user_uid=?",
+        [userUid],
+      );
+      await connection.commit();
+      return { credentialRemoved: result.affectedRows > 0 };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   async function getDocument(documentPath, connection = pool) {
     const pathInfo = validateDocumentPath(documentPath);
     const [rows] = await connection.execute(
@@ -1371,7 +1396,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     initialize, profile, getDocument, putDocument, mirrorFirestoreDocument, listDocuments, hasReader,
     listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord,
     importAuthCredentials, authCredentialByUsername, authCredentialCount, recordAuthFailure, recordAuthSuccess,
-    createAuthSession, authSessionByTokenHash, revokeAuthSession, revokeAuthSessionsForUser,
+    createAuthSession, authSessionByTokenHash, revokeAuthSession, revokeAuthSessionsForUser, invalidateAuthCredential,
     commitDocuments, reviewLeaveRequest, updateWorkOrder, appendSyncEvent, status, close: () => pool.end(),
   };
 }

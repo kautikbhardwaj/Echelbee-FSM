@@ -57,13 +57,19 @@ function createMysqlPrimaryActions(store) {
       if (exit && Date.now() >= exit && (!graceEnd || Date.now() >= graceEnd)) {
         throw new ApiError("permission-denied", "Employee access has ended.");
       }
-      const session = await store.getDocument(`activeEmployeeSessions/${auth.uid}`);
-      if (
-        session?.data?.status !== "active" ||
-        !auth.token?.fsmSession ||
-        session.data.sessionId !== auth.token.fsmSession
-      ) {
-        throw new ApiError("unauthenticated", "This employee session is no longer active.");
+      if (auth.milesIdentity) {
+        if (auth.milesIdentity.platform !== "android") {
+          throw new ApiError("permission-denied", "Employee access is available in the mobile app only.");
+        }
+      } else {
+        const session = await store.getDocument(`activeEmployeeSessions/${auth.uid}`);
+        if (
+          session?.data?.status !== "active" ||
+          !auth.token?.fsmSession ||
+          session.data.sessionId !== auth.token.fsmSession
+        ) {
+          throw new ApiError("unauthenticated", "This employee session is no longer active.");
+        }
       }
     }
     return { uid: auth.uid, profile, admin, employee };
@@ -93,6 +99,18 @@ function createMysqlPrimaryActions(store) {
     const row = await store.getDocument(`users/${auth.uid}`);
     if (!row) throw new ApiError("not-found", "Account profile not found.");
     return { document: row };
+  };
+
+  actions.invalidateOwnIdentityCredential = async ({ auth }) => {
+    if (!auth?.uid || auth.milesIdentity) {
+      throw new ApiError("unauthenticated", "Use your current account sign-in to continue.");
+    }
+    const profile = await store.profile(auth.uid);
+    if (!profile || profile.accountStatus !== "active" || profile.isDeleted === true || !["admin", "superadmin", "employee"].includes(String(profile.role || "").toLowerCase())) {
+      throw new ApiError("permission-denied", "This account is unavailable.");
+    }
+    await store.invalidateAuthCredential(auth.uid);
+    return { invalidated: true };
   };
 
   actions.primaryGetDocument = async ({ auth, data }) => {

@@ -69,6 +69,18 @@ class _AuthPageState extends State<AuthPage> {
         email: await _resolveAuthEmail(username),
         password: password,
       );
+      // Establish the MySQL-backed API session using the same successful
+      // credential. If that service is not enabled/reachable yet, keep the
+      // existing Firebase session working and allow the staged rollout.
+      try {
+        await establishMilesWebSession(
+          username: username,
+          password: password,
+          platform: kIsWeb ? 'web' : 'android',
+        );
+      } catch (_) {
+        await clearMilesWebSession();
+      }
       try {
         await _secureStorage.write(key: 'last_username', value: username);
       } catch (_) {

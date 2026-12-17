@@ -17,9 +17,13 @@ function createWorkflowContext({ db, authApi, config = {} }) {
     if (data.role === 'employee') {
       const exit = domain.millis(data.exitDateAt), deadline = Math.min(domain.millis(data.exitAccessUntil) || 0, exit + 4 * 86400000);
       if (Number.isFinite(exit) && Date.now() >= exit && (!allowExitGrace || Date.now() >= deadline)) fail('permission-denied', 'Employee access has ended.');
-      const isWeb = !!auth.token?.fsmWebSession;
-      const session = await db.doc((isWeb ? 'employeeWebSessions/' : 'activeEmployeeSessions/') + auth.uid).get();
-      if (session.get('status') !== 'active' || session.get('sessionId') !== (isWeb ? auth.token.fsmWebSession : auth.token?.fsmSession) || (isWeb && data.webAccessEnabled !== true)) fail('permission-denied', 'The device session is no longer active.');
+      if (auth.milesIdentity) {
+        if (auth.milesIdentity.platform !== 'android') fail('permission-denied', 'Employee access is available in the mobile app only.');
+      } else {
+        const isWeb = !!auth.token?.fsmWebSession;
+        const session = await db.doc((isWeb ? 'employeeWebSessions/' : 'activeEmployeeSessions/') + auth.uid).get();
+        if (session.get('status') !== 'active' || session.get('sessionId') !== (isWeb ? auth.token.fsmWebSession : auth.token?.fsmSession) || (isWeb && data.webAccessEnabled !== true)) fail('permission-denied', 'The device session is no longer active.');
+      }
     }
     return { ...data, uid: auth.uid, username: data.username || '', ref: row.ref };
   }

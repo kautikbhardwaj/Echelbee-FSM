@@ -222,6 +222,9 @@ Future<void> _initializeFirebase() async {
           .invokeMethod('configureTestEnvironment');
     }
   }
+  FirebaseAuth.instance.authStateChanges().listen((user) {
+    if (user == null) unawaited(clearMilesWebSession());
+  });
   final savedTheme = await _secureStorage.read(key: 'portal_theme');
   final legacyTheme = await _secureStorage.read(key: 'theme_mode');
   final wasDark =
@@ -3525,6 +3528,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     await _recordEmployeeSessionEvent('logout');
     await _releaseEmployeeSession();
+    await clearMilesWebSession();
     try {
       await FirebaseAuth.instance.signOut();
     } on FirebaseAuthException {
@@ -6604,6 +6608,8 @@ class _ChangePasswordCardState extends State<_ChangePasswordCard> {
           password: currentPassword.text,
         ),
       );
+      await callFsmBackend('invalidateOwnIdentityCredential', const {});
+      await clearMilesWebSession();
       await widget.user.updatePassword(newPassword.text);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

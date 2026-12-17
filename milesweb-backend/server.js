@@ -98,8 +98,8 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
       const ready = !primary.configured || primary.ready;
       if (!ready) res.writeHead(503);
       return res.end(JSON.stringify({
-        build: 72,
-        version: "1.1.56",
+        build: 73,
+        version: "1.1.57",
         ...workerStatus,
         ready,
         workerReady: workerStatus.ready,
@@ -175,7 +175,24 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
         authorization.length > 8192
       )
         throw new ApiError("unauthenticated", "Sign in again.");
-      const token = await authApi.verifyIdToken(authorization.slice(7), true);
+      const bearer = authorization.slice(7);
+      let token;
+      let milesSession = null;
+      // Firebase ID tokens are JWTs. MilesWeb sessions are opaque random
+      // bearers; distinguish them by format and validate them only against
+      // the hashed session table in MySQL.
+      if (!bearer.includes(".") && identity) {
+        milesSession = await identity.authenticate(bearer);
+        if (!milesSession) throw new ApiError("unauthenticated", "Your sign-in session has expired. Sign in again.");
+        token = {
+          uid: milesSession.uid,
+          fsmSession: milesSession.platform === "android" ? milesSession.sessionId : undefined,
+          fsmWebSession: milesSession.platform === "web" ? milesSession.sessionId : undefined,
+          firebase: { sign_in_provider: "password" },
+        };
+      } else {
+        token = await authApi.verifyIdToken(bearer, true);
+      }
       const now = Date.now(),
         key = token.uid + ":" + name;
       const bucket = buckets.get(key);
@@ -199,7 +216,7 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
         throw new ApiError("invalid-argument", "Invalid request.");
       }
       const result = await sessions[name]({
-        auth: { uid: token.uid, token },
+        auth: { uid: token.uid, token, ...(milesSession ? { milesIdentity: { platform: milesSession.platform, sessionId: milesSession.sessionId } } : {}) },
         data,
       });
       res.end(JSON.stringify({ data: result }));
@@ -319,6 +336,45 @@ async function main() {
     ...notifications.actions,
     ...mysqlActions,
   };
+  if (primaryStore) {
+    async function requireAdminEmployeeTarget(request, targetUid) {
+      if (typeof targetUid !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(targetUid) || targetUid === request.auth?.uid) {
+        throw new ApiError("invalid-argument", "Choose an employee account.");
+      }
+      const actor = request.auth?.uid ? await primaryStore.profile(request.auth.uid) : null;
+      const target = typeof targetUid === "string" ? await primaryStore.profile(targetUid) : null;
+      const role = String(actor?.role || "").toLowerCase().replace(/[_\s-]/g, "");
+      const [firebaseActor, firebaseTarget] = await Promise.all([
+        db.doc(`users/${request.auth.uid}`).get(),
+        db.doc(`users/${targetUid}`).get(),
+      ]);
+      const firebaseRole = String(firebaseActor.get("role") || "").toLowerCase().replace(/[_\s-]/g, "");
+      if (!actor || actor.accountStatus !== "active" || actor.isDeleted === true || !["admin", "superadmin"].includes(role) ||
+          !firebaseActor.exists || !["admin", "superadmin"].includes(firebaseRole) || firebaseActor.get("accountStatus") !== "active" || firebaseActor.get("isDeleted") === true ||
+          !target || target.role !== "employee" || target.isDeleted === true || !firebaseTarget.exists || firebaseTarget.get("role") !== "employee" || firebaseTarget.get("isDeleted") === true) {
+        throw new ApiError("permission-denied", "Administrator access is required.");
+      }
+    }
+    const endEmployeeDevices = sessions.endEmployeeDevices;
+    if (endEmployeeDevices) {
+      sessions.endEmployeeDevices = async (request) => {
+        await requireAdminEmployeeTarget(request, request.data?.uid);
+        await primaryStore.revokeAuthSessionsForUser(request.data.uid);
+        return endEmployeeDevices(request);
+      };
+    }
+    const adminSetEmployeePassword = sessions.adminSetEmployeePassword;
+    if (adminSetEmployeePassword) {
+      sessions.adminSetEmployeePassword = async (request) => {
+        await requireAdminEmployeeTarget(request, request.data?.userId);
+        // Firebase remains the active password provider during this stage. Drop
+        // the previous imported hash before changing it there, so an old
+        // password cannot continue to open a MilesWeb session.
+        await primaryStore.invalidateAuthCredential(request.data.userId);
+        return adminSetEmployeePassword(request);
+      };
+    }
+  }
   if (mysqlActions.reviewLeaveRequest) {
     const mysqlReview = mysqlActions.reviewLeaveRequest;
     const firestoreReview = attendance.actions.reviewLeaveRequest;
