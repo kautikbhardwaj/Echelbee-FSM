@@ -2,8 +2,8 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { createMysqlStore } = require("../milesweb-backend/mysql-store");
-const { loadFirebaseAuthExport } = require("../milesweb-backend/firebase-auth-export");
+const { createMysqlStore } = require("./mysql-store");
+const { loadFirebaseAuthExport } = require("./firebase-auth-export");
 
 function normalizedEmail(value) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -15,7 +15,7 @@ function normalizedUsername(value) {
 
 async function main() {
   const apply = process.argv.includes("--apply");
-  const runtimePath = path.resolve(process.env.FSM_RUNTIME_CONFIG || path.join(__dirname, "..", "milesweb-backend", "private", "runtime.json"));
+  const runtimePath = path.resolve(process.env.FSM_RUNTIME_CONFIG || path.join(__dirname, "private", "runtime.json"));
   const privateDir = path.resolve(process.env.FSM_PRIVATE_DIR || path.dirname(runtimePath));
   const exportDir = path.join(privateDir, "account-bootstrap-20261217-4fbe2");
   const exportFile = path.resolve(process.env.FSM_AUTH_EXPORT_FILE || path.join(exportDir, "firebase-auth-hashes-20261217.enc"));
