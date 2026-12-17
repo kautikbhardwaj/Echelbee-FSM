@@ -14,6 +14,8 @@ const { createMachineWorkflows } = require('./machine-workflows');
 const { createRelationalProjection } = require('./relational-store');
 const { createMysqlStore } = require('./mysql-store');
 const { createMysqlPrimaryActions } = require('./mysql-primary');
+const { createIdentityService } = require('./identity-service');
+const { loadFirebaseAuthExport } = require('./firebase-auth-export');
 const { createWorkflowEvents } = require('./workflow-events');
 const { createWorkflowNotifications } = require('./workflow-notifications');
 const { createWorker } = require("./worker");
@@ -34,7 +36,7 @@ function decodeMysqlValue(value, db) {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decodeMysqlValue(item, db)]));
 }
 
-function createHttpServer({ authApi, sessions, worker, relational, primaryStore = null, allowedOrigins = [] }) {
+function createHttpServer({ authApi, sessions, worker, relational, primaryStore = null, identity = null, allowedOrigins = [] }) {
   const buckets = new Map();
   const statuses = {
     "invalid-argument": 400,
@@ -103,7 +105,59 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
         workerReady: workerStatus.ready,
         relational: relationalStatus,
         primaryStore: primary,
+        milesWebIdentityReady: Boolean(identity),
       }));
+    }
+    const pathname = new URL(req.url, "http://localhost").pathname.replace(/\/+$/, "");
+    if (req.method === "POST" && ["/v1/auth/sign-in", "/v1/auth/sign-out", "/v1/auth/session"].includes(pathname)) {
+      try {
+        if (!identity) throw new ApiError("unavailable", "MilesWeb sign-in is not enabled yet.");
+        if (pathname === "/v1/auth/sign-in") {
+          let body = "";
+          for await (const chunk of req) {
+            body += chunk;
+            if (Buffer.byteLength(body) > 16384) throw new ApiError("invalid-argument", "Request is too large.");
+          }
+          let data;
+          try { data = JSON.parse(body); } catch { throw new ApiError("invalid-argument", "Invalid sign-in request."); }
+          const result = await identity.signIn({ ...data, requestKey: req.socket.remoteAddress || "unknown" });
+          return res.end(JSON.stringify({ data: result }));
+        }
+        const authorization = req.headers.authorization;
+        if (typeof authorization !== "string" || !authorization.startsWith("Bearer ") || authorization.length > 256) {
+          throw new ApiError("unauthenticated", "Sign in again.");
+        }
+        const bearer = authorization.slice(7);
+        if (pathname === "/v1/auth/sign-out") {
+          await identity.signOut(bearer);
+          return res.end(JSON.stringify({ data: { signedOut: true } }));
+        }
+        const session = await identity.authenticate(bearer);
+        if (!session) throw new ApiError("unauthenticated", "Your sign-in session has expired. Sign in again.");
+        const profile = session.profile || {};
+        return res.end(JSON.stringify({ data: {
+          sessionId: session.sessionId,
+          platform: session.platform,
+          expiresAt: session.expiresAt,
+          user: {
+            uid: session.uid,
+            username: profile.username || "",
+            fullName: profile.fullName || profile.name || profile.username || "",
+            employeeId: profile.employeeId || "",
+            role: profile.role || "employee",
+            department: profile.department || "",
+            designation: profile.designation || "",
+            accountStatus: profile.accountStatus || "active",
+          },
+        } }));
+      } catch (error) {
+        const code = Object.hasOwn(statuses, error.code) ? error.code : "internal";
+        res.writeHead(statuses[code] || 500);
+        return res.end(JSON.stringify({ error: {
+          code,
+          message: code === "internal" ? "The sign-in service could not finish this action." : error.message,
+        } }));
+      }
     }
     if (req.method !== "POST" || !Object.hasOwn(sessions, name)) {
       res.writeHead(404);
@@ -224,6 +278,24 @@ async function main() {
       mysqlInitTimer.unref();
     }
   }
+  let identity = null;
+  if (process.env.FSM_MILESWEB_IDENTITY_ENABLED === "true" && primaryStore) {
+    const mysqlStatus = await primaryStore.status();
+    const credentialCount = mysqlStatus.ready ? await primaryStore.authCredentialCount() : 0;
+    if (mysqlStatus.ready && credentialCount > 0) {
+      const privateDir = path.resolve(path.dirname(configPath));
+      const exportDir = path.join(privateDir, "account-bootstrap-20261217-4fbe2");
+      const payload = loadFirebaseAuthExport({
+        privateDir,
+        exportFile: process.env.FSM_AUTH_EXPORT_FILE || path.join(exportDir, "firebase-auth-hashes-20261217.enc"),
+        keyFile: process.env.FSM_AUTH_EXPORT_KEY_FILE || path.join(exportDir, ".migration-key"),
+      });
+      identity = createIdentityService({ store: primaryStore, hashConfig: payload.hashConfig, sessionDays: config.identitySessionDays });
+      payload.users.length = 0;
+    } else {
+      console.error("MilesWeb identity remains disabled until MySQL is ready and credentials are imported");
+    }
+  }
   const context = createWorkflowContext({ db, authApi, config });
   const relational = createRelationalProjection({ db, filename: path.join(path.dirname(configPath), 'fsm-relational.sqlite'), primaryStore });
   context.relational = relational;
@@ -294,7 +366,7 @@ async function main() {
       return result;
     };
   }
-  const server = createHttpServer({ authApi, sessions, worker, relational, primaryStore });
+  const server = createHttpServer({ authApi, sessions, worker, relational, primaryStore, identity });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>
     console.log("FSM backend build 72 listening on port " + port),

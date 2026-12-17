@@ -270,6 +270,215 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
       : rows[0].document_json;
   }
 
+  async function importAuthCredentials(records) {
+    if (!initialized) throw new Error("MySQL store is not initialized.");
+    if (!Array.isArray(records) || records.length < 1 || records.length > 1000) {
+      throw new TypeError("Invalid credential import batch.");
+    }
+    const connection = await pool.getConnection();
+    let imported = 0;
+    let identical = 0;
+    try {
+      await connection.beginTransaction();
+      for (const record of records) {
+        const uid = String(record?.uid || "");
+        const username = String(record?.usernameKey || "").trim().toLowerCase();
+        const email = String(record?.email || "").trim().toLowerCase();
+        const hash = String(record?.passwordHashB64 || "");
+        const salt = String(record?.passwordSaltB64 || "");
+        const claims = record?.customClaims && typeof record.customClaims === "object" && !Array.isArray(record.customClaims)
+          ? record.customClaims
+          : {};
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid) || !/^[a-z0-9._-]{1,100}$/.test(username) ||
+            !email || email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+            !/^[A-Za-z0-9+/]+={0,2}$/.test(hash) || hash.length > 512 ||
+            !/^[A-Za-z0-9+/]+={0,2}$/.test(salt) || salt.length > 256) {
+          throw new TypeError("A credential record failed validation.");
+        }
+        const indexed = await connection.execute(
+          "SELECT username_key FROM fsm_username_index WHERE user_uid=? FOR UPDATE",
+          [uid],
+        );
+        if (!indexed[0].length || indexed[0][0].username_key !== username) {
+          throw new Error("A credential does not match an active MilesWeb account index.");
+        }
+        const [existing] = await connection.execute(
+          `SELECT user_uid,username_key,auth_email,password_hash_b64,password_salt_b64,
+             custom_claims_json,disabled,credential_scheme
+           FROM fsm_auth_credentials
+           WHERE user_uid=? OR username_key=? OR auth_email=? FOR UPDATE`,
+          [uid, username, email],
+        );
+        if (existing.length) {
+          const row = existing[0];
+          const oldClaims = typeof row.custom_claims_json === "string"
+            ? JSON.parse(row.custom_claims_json)
+            : row.custom_claims_json;
+          const same = row.user_uid === uid && row.username_key === username && row.auth_email === email &&
+            row.password_hash_b64 === hash && row.password_salt_b64 === salt &&
+            Number(row.disabled) === (record.disabled ? 1 : 0) &&
+            stableJson(oldClaims) === stableJson(claims) && row.credential_scheme === "firebase-scrypt";
+          if (!same) throw new Error("Credential import conflicts with existing identity data; no records were changed.");
+          identical++;
+          continue;
+        }
+        await connection.execute(
+          `INSERT INTO fsm_auth_credentials
+            (user_uid,username_key,auth_email,password_hash_b64,password_salt_b64,custom_claims_json,disabled,credential_scheme)
+           VALUES (?,?,?,?,?,?,?,'firebase-scrypt')`,
+          [uid, username, email, hash, salt, jsonValue(claims), record.disabled ? 1 : 0],
+        );
+        imported++;
+      }
+      await connection.commit();
+      return { total: records.length, imported, identical };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  async function authCredentialByUsername(usernameKey) {
+    const username = String(usernameKey || "").trim().toLowerCase();
+    if (!/^[a-z0-9._-]{1,100}$/.test(username)) return null;
+    const [rows] = await pool.execute(
+      `SELECT c.user_uid,c.username_key,c.auth_email,c.password_hash_b64,c.password_salt_b64,
+         c.custom_claims_json,c.disabled,c.credential_scheme,c.failed_login_count,c.locked_until,
+         d.document_json AS profile_json
+       FROM fsm_auth_credentials c
+       LEFT JOIN fsm_documents d ON d.collection_path='users' AND d.document_id=c.user_uid AND d.is_deleted=0
+       WHERE c.username_key=? LIMIT 1`,
+      [username],
+    );
+    if (!rows.length) return null;
+    const row = rows[0];
+    return {
+      uid: row.user_uid,
+      usernameKey: row.username_key,
+      email: row.auth_email,
+      passwordHashB64: row.password_hash_b64,
+      passwordSaltB64: row.password_salt_b64,
+      customClaims: typeof row.custom_claims_json === "string" ? JSON.parse(row.custom_claims_json) : row.custom_claims_json,
+      disabled: Boolean(row.disabled),
+      credentialScheme: row.credential_scheme,
+      failedLoginCount: Number(row.failed_login_count),
+      lockedUntil: row.locked_until,
+      profile: row.profile_json ? (typeof row.profile_json === "string" ? JSON.parse(row.profile_json) : row.profile_json) : null,
+    };
+  }
+
+  async function authCredentialCount() {
+    const [rows] = await pool.execute("SELECT COUNT(*) AS total FROM fsm_auth_credentials");
+    return Number(rows[0]?.total || 0);
+  }
+
+  async function recordAuthFailure(userUid, maxFailures = 5, lockSeconds = 900) {
+    const threshold = Math.max(3, Math.min(10, Number(maxFailures) || 5));
+    const lockFor = Math.max(60, Math.min(3600, Number(lockSeconds) || 900));
+    await pool.execute(
+      `UPDATE fsm_auth_credentials SET failed_login_count=failed_login_count+1,
+       locked_until=CASE WHEN failed_login_count+1>=? THEN DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? SECOND) ELSE locked_until END
+       WHERE user_uid=?`,
+      [threshold, lockFor, userUid],
+    );
+  }
+
+  async function recordAuthSuccess(userUid) {
+    await pool.execute(
+      "UPDATE fsm_auth_credentials SET failed_login_count=0,locked_until=NULL,last_login_at=UTC_TIMESTAMP(3) WHERE user_uid=?",
+      [userUid],
+    );
+  }
+
+  async function createAuthSession({ tokenHash, userUid, sessionId, platform, deviceId = null, deviceSessionId = null, expiresAt, singleSession = false }) {
+    if (!Buffer.isBuffer(tokenHash) || tokenHash.length !== 32 ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(String(userUid || "")) ||
+        !/^[a-f0-9]{64}$/.test(String(sessionId || "")) ||
+        !["android", "web", "admin_phone"].includes(platform) ||
+        (deviceId !== null && !/^[a-f0-9]{64}$/.test(String(deviceId))) ||
+        (deviceSessionId !== null && !/^[a-f0-9]{64}$/.test(String(deviceSessionId)))) {
+      throw new TypeError("Invalid sign-in session data.");
+    }
+    const expiry = expiresAt instanceof Date ? expiresAt : new Date(expiresAt);
+    if (!Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now()) throw new TypeError("Invalid sign-in session expiry.");
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      if (singleSession) {
+        const [owner] = await connection.execute(
+          "SELECT user_uid FROM fsm_auth_credentials WHERE user_uid=? FOR UPDATE",
+          [userUid],
+        );
+        if (!owner.length) throw new Error("Account credentials are unavailable.");
+        await connection.execute(
+          "UPDATE fsm_auth_sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE user_uid=? AND revoked_at IS NULL AND expires_at>UTC_TIMESTAMP(3)",
+          [userUid],
+        );
+      }
+      await connection.execute(
+        `INSERT INTO fsm_auth_sessions
+          (token_hash,user_uid,session_id,platform,device_id,device_session_id,expires_at)
+         VALUES (?,?,?,?,?,?,?)`,
+        [tokenHash, userUid, sessionId, platform, deviceId, deviceSessionId, expiry.toISOString().slice(0, 23).replace("T", " ")],
+      );
+      await connection.commit();
+      return true;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  async function authSessionByTokenHash(tokenHash, { touch = true } = {}) {
+    if (!Buffer.isBuffer(tokenHash) || tokenHash.length !== 32) return null;
+    const [rows] = await pool.execute(
+      `SELECT s.user_uid,s.session_id,s.platform,s.device_id,s.device_session_id,s.expires_at,
+         c.custom_claims_json,c.disabled,d.document_json AS profile_json
+       FROM fsm_auth_sessions s
+       JOIN fsm_auth_credentials c ON c.user_uid=s.user_uid
+       LEFT JOIN fsm_documents d ON d.collection_path='users' AND d.document_id=s.user_uid AND d.is_deleted=0
+       WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(3) LIMIT 1`,
+      [tokenHash],
+    );
+    if (!rows.length) return null;
+    if (touch) {
+      await pool.execute("UPDATE fsm_auth_sessions SET last_seen_at=UTC_TIMESTAMP(3) WHERE token_hash=?", [tokenHash]);
+    }
+    const row = rows[0];
+    return {
+      uid: row.user_uid,
+      sessionId: row.session_id,
+      platform: row.platform,
+      deviceId: row.device_id,
+      deviceSessionId: row.device_session_id,
+      expiresAt: row.expires_at,
+      customClaims: typeof row.custom_claims_json === "string" ? JSON.parse(row.custom_claims_json) : row.custom_claims_json,
+      disabled: Boolean(row.disabled),
+      profile: row.profile_json ? (typeof row.profile_json === "string" ? JSON.parse(row.profile_json) : row.profile_json) : null,
+    };
+  }
+
+  async function revokeAuthSession(tokenHash) {
+    if (!Buffer.isBuffer(tokenHash) || tokenHash.length !== 32) return false;
+    const [result] = await pool.execute(
+      "UPDATE fsm_auth_sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE token_hash=? AND revoked_at IS NULL",
+      [tokenHash],
+    );
+    return result.affectedRows > 0;
+  }
+
+  async function revokeAuthSessionsForUser(userUid) {
+    const [result] = await pool.execute(
+      "UPDATE fsm_auth_sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE user_uid=? AND revoked_at IS NULL",
+      [userUid],
+    );
+    return Number(result.affectedRows || 0);
+  }
+
   async function getDocument(documentPath, connection = pool) {
     const pathInfo = validateDocumentPath(documentPath);
     const [rows] = await connection.execute(
@@ -1158,7 +1367,13 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
     }
   }
 
-  return { initialize, profile, getDocument, putDocument, mirrorFirestoreDocument, listDocuments, hasReader, listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord, commitDocuments, reviewLeaveRequest, updateWorkOrder, appendSyncEvent, status, close: () => pool.end() };
+  return {
+    initialize, profile, getDocument, putDocument, mirrorFirestoreDocument, listDocuments, hasReader,
+    listSnapshotBatch, listLedgerSnapshotBatch, importSnapshotDocument, importLedgerSnapshotRecord,
+    importAuthCredentials, authCredentialByUsername, authCredentialCount, recordAuthFailure, recordAuthSuccess,
+    createAuthSession, authSessionByTokenHash, revokeAuthSession, revokeAuthSessionsForUser,
+    commitDocuments, reviewLeaveRequest, updateWorkOrder, appendSyncEvent, status, close: () => pool.end(),
+  };
 }
 
 module.exports = { createMysqlStore, validateDocumentPath, validateFieldPath, ownerOf, readerUids, sha256Hex };

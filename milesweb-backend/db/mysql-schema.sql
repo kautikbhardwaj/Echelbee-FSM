@@ -47,6 +47,44 @@ CREATE TABLE IF NOT EXISTS fsm_employee_code_index (
   UNIQUE KEY uq_fsm_employee_code_key (employee_code_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Firebase password hashes are imported here during the identity migration.
+-- The SCRYPT project parameters are held separately from this row set so the
+-- verifier can be rotated without rewriting each account record.
+CREATE TABLE IF NOT EXISTS fsm_auth_credentials (
+  user_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
+  username_key VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  auth_email VARCHAR(320) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+  password_hash_b64 VARCHAR(512) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  password_salt_b64 VARCHAR(256) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  custom_claims_json JSON NOT NULL,
+  disabled TINYINT(1) NOT NULL DEFAULT 0,
+  credential_scheme VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'firebase-scrypt',
+  failed_login_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  locked_until DATETIME(3) NULL,
+  last_login_at DATETIME(3) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_fsm_auth_username (username_key),
+  UNIQUE KEY uq_fsm_auth_email (auth_email),
+  KEY ix_fsm_auth_lockout (locked_until, failed_login_count)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS fsm_auth_sessions (
+  token_hash BINARY(32) NOT NULL PRIMARY KEY,
+  user_uid VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  session_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  platform VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  device_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  device_session_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  expires_at DATETIME(3) NOT NULL,
+  revoked_at DATETIME(3) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  last_seen_at DATETIME(3) NULL,
+  UNIQUE KEY uq_fsm_auth_session_id (session_id),
+  KEY ix_fsm_auth_sessions_user_active (user_uid, revoked_at, expires_at),
+  KEY ix_fsm_auth_sessions_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Durable idempotency ledger. A phone event is acknowledged only after this
 -- row and its materialized document have committed in the same transaction.
 CREATE TABLE IF NOT EXISTS fsm_sync_events (
