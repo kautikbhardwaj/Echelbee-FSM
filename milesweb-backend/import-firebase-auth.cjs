@@ -36,6 +36,8 @@ async function main() {
     const rows = [];
     const usernames = new Set();
     const emails = new Set();
+    const mappedRoles = {};
+    const skippedDeletedRoles = {};
     const mappingIssues = {
       missingCredential: 0,
       profileMissing: 0,
@@ -68,6 +70,8 @@ async function main() {
       // profile/history, but do not reserve a reusable active username here.
       if (profile.data?.isDeleted === true) {
         skippedDeletedProfiles++;
+        const role = String(profile.data?.role || "unknown");
+        skippedDeletedRoles[role] = (skippedDeletedRoles[role] || 0) + 1;
         continue;
       }
       const directory = await store.getDocument(`loginDirectory/${username}`);
@@ -91,6 +95,8 @@ async function main() {
       usernames.add(username);
       emails.add(email);
       mappedAccounts++;
+      const role = String(profile.data?.role || "unknown");
+      mappedRoles[role] = (mappedRoles[role] || 0) + 1;
       rows.push({
         uid,
         usernameKey: username,
@@ -109,6 +115,8 @@ async function main() {
         accountCount: payload.users.length,
         mappedAccounts: rows.length,
         skippedDeletedProfiles,
+        mappedRoles,
+        skippedDeletedRoles,
         mappingIssues,
         emailAliasMismatches,
         missingDirectoryRecords,
@@ -125,6 +133,8 @@ async function main() {
       credentialsImported: result.imported,
       credentialsAlreadyIdentical: result.identical,
       accountsSkippedForDeletedProfiles: skippedDeletedProfiles,
+      accountsMappedByRole: mappedRoles,
+      deletedProfilesSkippedByRole: skippedDeletedRoles,
       emailAliasMismatches,
       missingDirectoryRecords,
       hashAlgorithm: String(payload.hashConfig.algorithm || "").toUpperCase(),
