@@ -40,11 +40,12 @@ async function main() {
       missingCredential: 0,
       profileMissing: 0,
       usernameMissing: 0,
-      directoryMissing: 0,
       directoryUidMismatch: 0,
-      identityEmailMismatch: 0,
       duplicateIdentity: 0,
     };
+    let skippedDeletedProfiles = 0;
+    let missingDirectoryRecords = 0;
+    let emailAliasMismatches = 0;
     for (const account of payload.users) {
       const uid = String(account?.uid || "");
       const email = normalizedEmail(account?.email);
@@ -63,18 +64,25 @@ async function main() {
         mappingIssues.usernameMissing++;
         continue;
       }
+      // A deleted employee cannot sign in. Keep their archived Firestore
+      // profile/history, but do not reserve a reusable active username here.
+      if (profile.data?.isDeleted === true) {
+        skippedDeletedProfiles++;
+        continue;
+      }
       const directory = await store.getDocument(`loginDirectory/${username}`);
       const directoryEmail = normalizedEmail(directory?.data?.authEmail || directory?.data?.email);
       const profileEmail = normalizedEmail(profile.data?.authLoginEmail || profile.data?.authEmail || profile.data?.email || profile.data?.loginEmail);
-      if (!directory) mappingIssues.directoryMissing++;
+      if (!directory) missingDirectoryRecords++;
       if (directory?.data?.uid && String(directory.data.uid) !== uid) {
         mappingIssues.directoryUidMismatch++;
         continue;
       }
       const legacyEmail = username === "echelbee" ? "" : `${username}@users.echelbee.invalid`;
       if (![directoryEmail, profileEmail, legacyEmail].includes(email)) {
-        mappingIssues.identityEmailMismatch++;
-        continue;
+        // The UID-to-profile relationship is authoritative for a migration.
+        // These aliases are only used by the old Firebase username resolver.
+        emailAliasMismatches++;
       }
       if (usernames.has(username) || emails.has(email)) {
         mappingIssues.duplicateIdentity++;
@@ -93,16 +101,17 @@ async function main() {
         disabled: account.disabled === true,
       });
     }
-    const issueCount = Object.entries(mappingIssues)
-      .filter(([name]) => name !== "directoryMissing")
-      .reduce((sum, [, count]) => sum + count, 0);
-    if (issueCount > 0 || rows.length !== payload.users.length) {
+    const issueCount = Object.values(mappingIssues).reduce((sum, count) => sum + count, 0);
+    if (issueCount > 0 || rows.length + skippedDeletedProfiles !== payload.users.length) {
       console.error(JSON.stringify({
         status: "failed",
         stage: "map-account-profiles",
         accountCount: payload.users.length,
         mappedAccounts: rows.length,
+        skippedDeletedProfiles,
         mappingIssues,
+        emailAliasMismatches,
+        missingDirectoryRecords,
       }));
       process.exitCode = 2;
       return;
@@ -115,6 +124,9 @@ async function main() {
       accountsMapped: rows.length,
       credentialsImported: result.imported,
       credentialsAlreadyIdentical: result.identical,
+      accountsSkippedForDeletedProfiles: skippedDeletedProfiles,
+      emailAliasMismatches,
+      missingDirectoryRecords,
       hashAlgorithm: String(payload.hashConfig.algorithm || "").toUpperCase(),
       projectHashConfigAvailable: true,
     }));
