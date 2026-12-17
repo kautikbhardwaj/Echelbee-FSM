@@ -13,10 +13,6 @@ function normalizedUsername(value) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-function migrationError(code) {
-  return Object.assign(new Error("Firebase account mapping did not pass validation."), { code });
-}
-
 let diagnosticStage = "read-config";
 let mappedAccounts = 0;
 
@@ -40,24 +36,50 @@ async function main() {
     const rows = [];
     const usernames = new Set();
     const emails = new Set();
+    const mappingIssues = {
+      missingCredential: 0,
+      profileMissing: 0,
+      usernameMissing: 0,
+      directoryMissing: 0,
+      directoryUidMismatch: 0,
+      identityEmailMismatch: 0,
+      duplicateIdentity: 0,
+    };
     for (const account of payload.users) {
       const uid = String(account?.uid || "");
       const email = normalizedEmail(account?.email);
       if (!uid || !email || typeof account.passwordHash !== "string" || !account.passwordHash ||
           typeof account.passwordSalt !== "string" || !account.passwordSalt) {
-        throw migrationError("missing-credential");
+        mappingIssues.missingCredential++;
+        continue;
       }
       const profile = await store.getDocument(`users/${uid}`);
+      if (!profile) {
+        mappingIssues.profileMissing++;
+        continue;
+      }
       const username = normalizedUsername(profile?.data?.username);
-      if (!profile || !username) throw migrationError("profile-or-username-not-found");
+      if (!username) {
+        mappingIssues.usernameMissing++;
+        continue;
+      }
       const directory = await store.getDocument(`loginDirectory/${username}`);
       const directoryEmail = normalizedEmail(directory?.data?.authEmail || directory?.data?.email);
-      const profileEmail = normalizedEmail(profile.data?.authEmail || profile.data?.email || profile.data?.loginEmail);
-      const mappedEmail = directoryEmail || profileEmail;
-      if (!directory || mappedEmail !== email) {
-        throw migrationError("login-directory-email-mismatch");
+      const profileEmail = normalizedEmail(profile.data?.authLoginEmail || profile.data?.authEmail || profile.data?.email || profile.data?.loginEmail);
+      if (!directory) mappingIssues.directoryMissing++;
+      if (directory?.data?.uid && String(directory.data.uid) !== uid) {
+        mappingIssues.directoryUidMismatch++;
+        continue;
       }
-      if (usernames.has(username) || emails.has(email)) throw migrationError("duplicate-sign-in-identity");
+      const legacyEmail = username === "echelbee" ? "" : `${username}@users.echelbee.invalid`;
+      if (![directoryEmail, profileEmail, legacyEmail].includes(email)) {
+        mappingIssues.identityEmailMismatch++;
+        continue;
+      }
+      if (usernames.has(username) || emails.has(email)) {
+        mappingIssues.duplicateIdentity++;
+        continue;
+      }
       usernames.add(username);
       emails.add(email);
       mappedAccounts++;
@@ -70,6 +92,20 @@ async function main() {
         customClaims: account.customClaims && typeof account.customClaims === "object" ? account.customClaims : {},
         disabled: account.disabled === true,
       });
+    }
+    const issueCount = Object.entries(mappingIssues)
+      .filter(([name]) => name !== "directoryMissing")
+      .reduce((sum, [, count]) => sum + count, 0);
+    if (issueCount > 0 || rows.length !== payload.users.length) {
+      console.error(JSON.stringify({
+        status: "failed",
+        stage: "map-account-profiles",
+        accountCount: payload.users.length,
+        mappedAccounts: rows.length,
+        mappingIssues,
+      }));
+      process.exitCode = 2;
+      return;
     }
     diagnosticStage = apply ? "import-credentials" : "dry-run-complete";
     const result = apply ? await store.importAuthCredentials(rows) : { total: rows.length, imported: 0, identical: 0 };
