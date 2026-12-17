@@ -273,7 +273,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
   async function importAuthCredentials(records) {
     if (!initialized) throw new Error("MySQL store is not initialized.");
     if (!Array.isArray(records) || records.length < 1 || records.length > 1000) {
-      throw new TypeError("Invalid credential import batch.");
+      throw Object.assign(new TypeError("Invalid credential import batch."), { code: "invalid-auth-import-batch" });
     }
     const connection = await pool.getConnection();
     let imported = 0;
@@ -293,7 +293,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
             !email || email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
             !/^[A-Za-z0-9+/]+={0,2}$/.test(hash) || hash.length > 512 ||
             !/^[A-Za-z0-9+/]+={0,2}$/.test(salt) || salt.length > 256) {
-          throw new TypeError("A credential record failed validation.");
+          throw Object.assign(new TypeError("A credential record failed validation."), { code: "invalid-auth-credential-record" });
         }
         const indexed = await connection.execute(
           "SELECT username_key FROM fsm_username_index WHERE user_uid=? FOR UPDATE",
