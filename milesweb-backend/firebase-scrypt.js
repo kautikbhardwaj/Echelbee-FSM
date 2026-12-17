@@ -6,11 +6,14 @@ const { promisify } = require("node:util");
 const scrypt = promisify(scryptCallback);
 
 function decodeBase64(value, label, { min = 1, max = 1024 } = {}) {
-  if (typeof value !== "string" || value.length > Math.ceil(max * 4 / 3) + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) {
+  if (typeof value !== "string" || value.length > Math.ceil(max * 4 / 3) + 4 || !/^[A-Za-z0-9+/_-]*={0,2}$/.test(value)) {
     throw new TypeError(`Invalid ${label}.`);
   }
-  const decoded = Buffer.from(value, "base64");
-  if (decoded.length < min || decoded.length > max || decoded.toString("base64") !== value) {
+  const unpadded = value.replace(/=+$/, "").replace(/-/g, "+").replace(/_/g, "/");
+  if (unpadded.length % 4 === 1) throw new TypeError(`Invalid ${label}.`);
+  const normalized = unpadded + "=".repeat((4 - unpadded.length % 4) % 4);
+  const decoded = Buffer.from(normalized, "base64");
+  if (decoded.length < min || decoded.length > max || decoded.toString("base64").replace(/=+$/, "") !== unpadded) {
     throw new TypeError(`Invalid ${label}.`);
   }
   return decoded;

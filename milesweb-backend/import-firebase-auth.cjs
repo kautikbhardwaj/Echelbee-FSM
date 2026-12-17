@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createMysqlStore } = require("./mysql-store");
 const { loadFirebaseAuthExport } = require("./firebase-auth-export");
+const { decodeBase64 } = require("./firebase-scrypt");
 
 function normalizedEmail(value) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -40,6 +41,8 @@ async function main() {
     const skippedDeletedRoles = {};
     const mappingIssues = {
       missingCredential: 0,
+      invalidHashEncoding: 0,
+      invalidSaltEncoding: 0,
       profileMissing: 0,
       usernameMissing: 0,
       directoryUidMismatch: 0,
@@ -54,6 +57,20 @@ async function main() {
       if (!uid || !email || typeof account.passwordHash !== "string" || !account.passwordHash ||
           typeof account.passwordSalt !== "string" || !account.passwordSalt) {
         mappingIssues.missingCredential++;
+        continue;
+      }
+      let passwordHashB64;
+      let passwordSaltB64;
+      try {
+        passwordHashB64 = decodeBase64(account.passwordHash, "Firebase password hash", { min: 16, max: 128 }).toString("base64");
+      } catch {
+        mappingIssues.invalidHashEncoding++;
+        continue;
+      }
+      try {
+        passwordSaltB64 = decodeBase64(account.passwordSalt, "Firebase password salt", { min: 1, max: 256 }).toString("base64");
+      } catch {
+        mappingIssues.invalidSaltEncoding++;
         continue;
       }
       const profile = await store.getDocument(`users/${uid}`);
@@ -101,8 +118,8 @@ async function main() {
         uid,
         usernameKey: username,
         email,
-        passwordHashB64: account.passwordHash,
-        passwordSaltB64: account.passwordSalt,
+        passwordHashB64,
+        passwordSaltB64,
         customClaims: account.customClaims && typeof account.customClaims === "object" ? account.customClaims : {},
         disabled: account.disabled === true,
       });
