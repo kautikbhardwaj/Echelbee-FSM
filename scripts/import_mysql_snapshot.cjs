@@ -42,6 +42,7 @@ async function readEncryptedSnapshot(snapshotPath, manifest, key, onRecord) {
   decipher.setAuthTag(tag);
   const lines = readline.createInterface({ input: fs.createReadStream(snapshotPath).pipe(decipher), crlfDelay: Infinity });
   let total = 0;
+  let userProfileCount = 0;
   for await (const line of lines) {
     if (!line) continue;
     const row = JSON.parse(line);
@@ -50,10 +51,18 @@ async function readEncryptedSnapshot(snapshotPath, manifest, key, onRecord) {
       if (typeof row.path !== "string" || !row.data || typeof row.data !== "object" || row.sha256 !== digest(JSON.stringify(row.data)) || (row.deleted !== undefined && typeof row.deleted !== "boolean")) {
         throw new Error(`Invalid document snapshot record at line ${total + 1}.`);
       }
+      if (Array.isArray(manifest.collections)) {
+        const pathParts = row.path.split("/");
+        if (!manifest.collections.includes(pathParts[0]) || (manifest.includesSubcollections === false && pathParts.length !== 2)) {
+          throw new Error(`Snapshot document is outside its declared collection scope at line ${total + 1}.`);
+        }
+        if (pathParts[0] === "users" && pathParts.length === 2) userProfileCount += 1;
+      }
     } else if (kind === "ledger") {
       if (!["syncEvent", "auditEvent", "migrationConflict"].includes(row.ledgerType) || !row.data || typeof row.data !== "object" || Array.isArray(row.data)) {
         throw new Error(`Invalid ledger snapshot record at line ${total + 1}.`);
       }
+      if (Array.isArray(manifest.collections)) throw new Error("A collection-scoped document snapshot cannot contain database ledger records.");
     } else {
       throw new Error(`Unsupported snapshot record at line ${total + 1}.`);
     }
@@ -61,6 +70,7 @@ async function readEncryptedSnapshot(snapshotPath, manifest, key, onRecord) {
     await onRecord(row, total);
   }
   if (total !== (manifest.recordCount ?? manifest.documentCount)) throw new Error("Snapshot record count does not match its manifest.");
+  if (manifest.userProfileCount !== undefined && userProfileCount !== manifest.userProfileCount) throw new Error("User profile count does not match the snapshot manifest.");
   return total;
 }
 
@@ -78,6 +88,12 @@ async function main() {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   if (manifest.projectId !== "ech-el-bee-fsm" || manifest.complete !== true || !/^[a-f0-9]{64}$/.test(manifest.snapshotSha256 || "")) {
     throw new Error("A complete snapshot from ech-el-bee-fsm is required.");
+  }
+  if (manifest.collections !== undefined && (!Array.isArray(manifest.collections) || manifest.collections.length === 0 || manifest.collections.some((name) => typeof name !== "string" || !/^[A-Za-z0-9_-]{1,120}$/.test(name)) || typeof manifest.includesSubcollections !== "boolean")) {
+    throw new Error("The snapshot collection scope is invalid.");
+  }
+  if (Array.isArray(manifest.collections) && manifest.collections.includes("users") && (!Number.isSafeInteger(manifest.userProfileCount) || manifest.userProfileCount < 1)) {
+    throw new Error("The scoped account snapshot contains no verified user profiles.");
   }
   const key = migrationKey();
   if (await hashFile(snapshotPath) !== manifest.snapshotSha256) throw new Error("Encrypted snapshot file hash does not match its manifest.");

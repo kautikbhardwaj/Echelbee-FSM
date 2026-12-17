@@ -51,6 +51,12 @@ async function main() {
   if (!inside(resolvedPrivate, outputPath) || !inside(resolvedPrivate, resolvedCredential) || isPublicTree(outputPath)) {
     throw new Error("The encrypted snapshot and service key must stay inside the private directory, outside the website root.");
   }
+  const requestedRoots = process.env.FSM_MIGRATION_COLLECTIONS
+    ? [...new Set(process.env.FSM_MIGRATION_COLLECTIONS.split(",").map((name) => name.trim()).filter(Boolean))]
+    : null;
+  if (requestedRoots && (!requestedRoots.length || requestedRoots.some((name) => !/^[A-Za-z0-9_-]{1,120}$/.test(name)))) {
+    throw new Error("FSM_MIGRATION_COLLECTIONS must be a comma-separated list of valid top-level collection names.");
+  }
   const credentials = JSON.parse(fs.readFileSync(credentialPath, "utf8"));
   if (credentials.project_id !== "ech-el-bee-fsm") throw new Error("Firebase project mismatch.");
   const partialPath = outputPath + ".partial";
@@ -73,6 +79,8 @@ async function main() {
     cipher.once("error", reject);
   });
   let count = 0;
+  let userProfileCount = 0;
+  let redactedSensitiveFields = 0;
   let snapshotRenamed = false;
   const writeLine = async (line) => {
     const bytes = Buffer.from(line + "\n", "utf8");
@@ -83,7 +91,27 @@ async function main() {
     count += 1;
   };
 
-  async function exportCollection(collection) {
+  const sensitiveAccountFields = new Set([
+    "password", "passwordhash", "pin", "pinhash", "temporarypassword",
+    "credential", "credentials", "biometricsecret", "sessiontoken",
+    "refreshtoken", "idtoken",
+  ]);
+  function sanitizeProfile(value) {
+    if (Array.isArray(value)) return value.map(sanitizeProfile);
+    if (!value || typeof value !== "object") return value;
+    if (value instanceof Date || Buffer.isBuffer(value) || typeof value.toDate === "function" || (value.path && value.firestore) || (typeof value.latitude === "number" && typeof value.longitude === "number")) return value;
+    const cleaned = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (sensitiveAccountFields.has(key.toLowerCase().replace(/[^a-z0-9]/g, ""))) {
+        redactedSensitiveFields += 1;
+        continue;
+      }
+      cleaned[key] = sanitizeProfile(item);
+    }
+    return cleaned;
+  }
+
+  async function exportCollection(collection, { includeSubcollections = true } = {}) {
     let cursor = null;
     while (true) {
       let query = collection.orderBy(FieldPath.documentId()).limit(250);
@@ -91,11 +119,15 @@ async function main() {
       const snapshot = await query.get();
       if (snapshot.empty) break;
       for (const document of snapshot.docs) {
-        const documentData = encode(document.data());
+        if (collection.id === "users") userProfileCount += 1;
+        const raw = document.data();
+        const documentData = encode(collection.id === "users" ? sanitizeProfile(raw) : raw);
         const canonical = JSON.stringify(documentData);
         await writeLine(JSON.stringify({ path: document.ref.path, data: documentData, sha256: digest(canonical) }));
-        const children = await document.ref.listCollections();
-        for (const child of children) await exportCollection(child);
+        if (includeSubcollections) {
+          const children = await document.ref.listCollections();
+          for (const child of children) await exportCollection(child);
+        }
       }
       cursor = snapshot.docs.at(-1);
       if (snapshot.size < 250) break;
@@ -104,7 +136,18 @@ async function main() {
 
   try {
     const roots = await db.listCollections();
-    for (const collection of roots) await exportCollection(collection);
+    const selectedRoots = requestedRoots
+      ? requestedRoots.map((name) => db.collection(name))
+      : roots;
+    if (requestedRoots) {
+      const found = new Set(roots.map((collection) => collection.id));
+      // A requested but absent index collection is an empty collection; users is mandatory.
+      if (requestedRoots.includes("users") && !found.has("users")) throw new Error("The required users collection is missing; refusing to create an empty account snapshot.");
+    }
+    for (const collection of selectedRoots) {
+      await exportCollection(collection, { includeSubcollections: requestedRoots === null });
+    }
+    if (requestedRoots?.includes("users") && userProfileCount === 0) throw new Error("No account profiles were exported; refusing to create an empty account snapshot.");
     cipher.end();
     await outputFinished;
     const snapshotSha256 = wholeHash.digest("hex");
@@ -115,13 +158,17 @@ async function main() {
       projectId: "ech-el-bee-fsm",
       createdAt: new Date().toISOString(),
       documentCount: count,
+      userProfileCount,
       snapshotSha256,
+      collections: selectedRoots.map((collection) => collection.id),
+      includesSubcollections: requestedRoots === null,
+      redactedSensitiveFields,
       encryption: { algorithm: "aes-256-gcm", iv: iv.toString("hex"), authTag },
       complete: true,
       encoding: "Encrypted JSONL UTF-8; Firestore special values use explicit __fsmFirestoreType markers",
     }, null, 2) + "\n", { flag: "wx", mode: 0o600 });
     fs.renameSync(manifestPartialPath, manifestPath);
-    console.log(JSON.stringify({ complete: true, documentCount: count, snapshotSha256, outputPath }));
+    console.log(JSON.stringify({ complete: true, documentCount: count, userProfileCount, collections: selectedRoots.map((collection) => collection.id), includesSubcollections: requestedRoots === null, redactedSensitiveFields, snapshotSha256, outputPath }));
   } catch (error) {
     cipher.destroy();
     output.destroy();

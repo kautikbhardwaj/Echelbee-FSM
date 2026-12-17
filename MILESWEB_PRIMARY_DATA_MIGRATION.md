@@ -23,6 +23,18 @@ Business workflows are being cut over in stages. Android location captures post 
 
 ## One-time migration
 
+### Account-only bootstrap (current scope)
+
+The user confirmed that only existing accounts need to be retained; old attendance, leave, payroll, service, machine, sales, marketing, and other business records may be recreated. Use a collection-scoped encrypted snapshot so this first transfer does not read the other collections:
+
+1. Keep Firebase Authentication as the sign-in provider. Firebase does not expose users' existing passwords for export. This migration moves profile and username-index documents; it does not reset credentials or delete Firebase identities.
+2. In the private migration shell, set `FSM_MIGRATION_COLLECTIONS=users,loginDirectory,employeeCodes` and run the exporter below. Collection-scoped exports include top-level documents only. The exporter removes legacy password, PIN, biometric-secret, and session-token fields from user profiles before encryption.
+3. Review the encrypted snapshot manifest: it must list exactly `users`, `loginDirectory`, and `employeeCodes`, indicate that subcollections were excluded, and report the record count. If Firestore returns a quota error on `users`, leave production unchanged and retry after the quota window resets.
+4. Run the importer without `--apply` first. Confirm that every account profile UID has a corresponding Firebase Authentication identity and inspect any username or employee-code conflicts. Then apply the same snapshot to the configured MilesWeb database. The importer validates that every record stays inside the manifest's declared scope.
+5. Compare account counts, UIDs, roles, active/deleted status, usernames, and employee codes between the source manifest and the MySQL import report. Do not disable Firebase Authentication or Firestore. Other business collections remain available to legacy workflows and can be populated again as the MySQL-first modules are used.
+
+This account bootstrap is not a full Firebase retirement. Remaining workflows still read or write Firestore, and changes must stay synchronized until their clients are fully moved to the MilesWeb API.
+
 Use a private directory outside `public_html` for the service-account file, encrypted snapshots, manifests, and temporary keys.
 
 1. Export the current Firestore documents to an AES-256-GCM encrypted JSONL snapshot. Set `FSM_PRIVATE_DIR`, `FSM_MIGRATION_OUTPUT`, and `FSM_MIGRATION_ENCRYPTION_KEY`, then run:
