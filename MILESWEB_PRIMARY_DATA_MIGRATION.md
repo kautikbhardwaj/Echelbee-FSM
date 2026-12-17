@@ -1,5 +1,25 @@
 # MilesWeb primary database migration
 
+## Full Firebase retirement target
+
+The owner intends to keep Firebase on the current paid plan for one month only, then downgrade. The target is to remove all live application dependencies on Firebase before the downgrade in January 2027. Do not downgrade based on the Firestore-to-MySQL document import alone.
+
+This is a full service migration, not only a database copy. The current build still uses Firebase Authentication for sign-in and API authorization, Firestore in Flutter screens and backend workflows, Firebase Cloud Messaging on Android, and Firebase Functions/Firestore triggers for session and monitoring work. The Android project still applies Google Services and bundles `google-services.json`. The Firebase storage bucket is configured, but no `FirebaseStorage` SDK call was found in the scanned source; its contents still need an inventory before the bucket can be retired.
+
+### Retirement gates
+
+- [ ] Inventory every live Firestore root collection and nested collection; export current data and verify document counts and hashes against MySQL. The application source references collections beyond the nine snapshot groups captured so far. A manifest named `full-firestore-02-nested` currently declares `includesSubcollections: false`; it cannot be treated as the complete recursive attendance/leave export.
+- [ ] Reconcile the existing three customer/machine conflicts against the current Firebase source without overwriting destination records silently. Take an encrypted MySQL recovery snapshot before any conflict resolution or bulk import.
+- [ ] Migrate sign-in and account lifecycle to the MilesWeb identity service. Firebase does not provide plaintext passwords for export. Preserve usernames and roles, then use a controlled password-reset/re-enrollment flow for each account unless a supported hash-verification migration is implemented. Do not store raw passwords or PINs.
+- [ ] Replace Firebase token verification and custom-token/device-session flows in the MilesWeb API, Android client, admin web portal, and admin-phone application with MilesWeb-issued, revocable sessions.
+- [ ] Move all business reads/writes and background jobs to MySQL/MilesWeb. Remove Firestore compatibility mirrors and fallback paths only after every client is cut over.
+- [ ] Replace Firebase push and callable/background functions with the selected MilesWeb notification and scheduled-worker design. Confirm employee alerts, admin alerts, and location-inactivity email still work without FCM or Firebase Functions.
+- [ ] Inventory the configured Firebase Storage bucket; copy required objects to private MilesWeb storage, update attachment/report URLs and access control, then verify downloads and retention.
+- [ ] Remove Firebase SDKs, Google Services plugin/configuration, Firebase Admin/Functions packages, Firebase rules/indexes, and Firebase-only release/configuration code from production builds after the cutover is stable.
+- [ ] Verify the website, admin portal, employee app, and separate admin-phone app against MilesWeb only. Keep encrypted source and MySQL recovery exports until the owner confirms the post-cutover data checks.
+
+The source inventory already shows Firebase references across `main.dart`, `admin_features.dart`, `field_operations.dart`, sales, payroll, communications, login, employee lifecycle, location requests, visitor analytics, and other screens. This list is not evidence that those workflows have been migrated. Each must be switched and verified before Firebase is considered retired.
+
 ## Target arrangement
 
 - **MilesWeb MySQL/MariaDB:** primary store for each business workflow as it is individually cut over. The whole application is not yet switched.
@@ -29,7 +49,9 @@ Encrypted snapshot artifacts are stored in MilesWeb's private directory, outside
 
 The 200-row `customers`, `machines`, `serviceCalls`, `salesLeads`, and `salesTenders` snapshot declared and included subcollections. The other applied groups covered the remaining root collection batches but declared `includesSubcollections:false`. Nested subcollections outside those five roots are therefore not yet proven migrated. The three conflicts are in customer/machine records; the importer recorded them and did not overwrite any conflicting destination record. A fresh recursive export is required to resolve them against current source data.
 
-The exporter was fixed so `FSM_MIGRATION_INCLUDE_SUBCOLLECTIONS=1` both traverses nested collections and declares recursive scope in the manifest. The importer was fixed to find the MySQL module when run from a private staging directory through `FSM_APP_ROOT`. Future imports must use complete encrypted manifests, pass integrity/scope checks, and have a successful dry-run before applying.
+The exporter was fixed so `FSM_MIGRATION_INCLUDE_SUBCOLLECTIONS=1` both traverses nested collections and declares recursive scope in the manifest. The importer was fixed to find the MySQL module when run from a private staging directory through `FSM_APP_ROOT`. A new encrypted recursive export set was captured on 2026-12-17, including 2,145 location records, 542 location-monitoring records, 496 sales records, and 247 audit/backend/trash records. The account and service-related exports also completed. These new exports have not yet been imported or reconciled, and their aggregate coverage is not yet proven complete because the source collection inventory identified additional roots and one candidate attendance snapshot still declares nonrecursive scope.
+
+The importer’s current `--snapshot` dry-run validates decryption, manifest integrity, and record shape, but it does not query MySQL to detect record conflicts. Never treat that command alone as a source/destination parity check. Before applying a recursive snapshot, create an encrypted MySQL recovery snapshot, then use the importer’s non-overwriting apply behavior and review its conflict ledger. Reconcile the final source-to-destination counts and hashes separately.
 
 This snapshot pass does not migrate Firebase Authentication credentials or Firebase Storage files. User profile exports redact legacy password, PIN, biometric-secret, and session-token fields. Firebase Authentication needs a replacement sign-in and password re-enrollment plan; attachments require a separate Storage inventory and transfer.
 
@@ -45,7 +67,7 @@ Use a private directory outside `public_html` for the service-account file, encr
    node scripts/export_firestore_snapshot.cjs
    ```
 
-   The exporter walks root collections and nested subcollections. It does not export Firebase Authentication accounts or Firebase Storage objects; the initial plan intentionally keeps Firebase Authentication. Existing file attachments must remain available or be migrated separately before removing Firebase Storage dependencies.
+   The exporter walks root collections and nested subcollections. It does not export Firebase Authentication accounts or Firebase Storage objects. Existing file attachments and identity credentials must be migrated separately before removing those Firebase dependencies.
 
 2. Install the schema on the new database. The backend can also initialize it at startup after MySQL is configured, but do this only against the new, empty database.
 3. First run a dry import with `FSM_RUNTIME_CONFIG` pointing to the private runtime file:
@@ -54,13 +76,13 @@ Use a private directory outside `public_html` for the service-account file, encr
    node scripts/import_mysql_snapshot.cjs --snapshot <private-encrypted-snapshot>
    ```
 
-4. Review the dry-run count. Only then import into the empty MySQL database:
+4. Review the dry-run integrity and record-shape result. The existing database is not empty; the importer is idempotent for identical records and preserves differing destination records as conflicts. Take an encrypted MySQL recovery snapshot before applying new groups, then import:
 
    ```text
    node scripts/import_mysql_snapshot.cjs --snapshot <private-encrypted-snapshot> --apply
    ```
 
-   Conflicting records are reported and preserved for review; the importer never overwrites a different existing record. For a clean first import, start with an empty database and resolve any reported conflicts before cutover.
+   Conflicting records are reported and preserved for review; the importer never overwrites a different existing record. The current dry-run does not query MySQL for conflicts, so review the apply report and conflict ledger after the recovery snapshot.
 
 ## App and portal work still required before switching
 
@@ -68,7 +90,7 @@ Use a private directory outside `public_html` for the service-account file, encr
 - Implement the full MilesWeb API operations for employees, sessions, admin edits, attendance correction/regularization, payroll, work orders, machine history, attachments, sales, trash/restore, and settings. Attendance punches and leave request/review are now additional MySQL-first paths, but adjacent settings, corrections, payroll, and many admin screens remain on Firestore.
 - Move portal pages to the same API and remove direct Firestore access for business records. Keep role and record access checks on the server; never connect a mobile app directly to MySQL.
 - Make every offline event queue persist until the API confirms its idempotent event. The location queue follows this rule; attendance and leave still need a unified MySQL-backed offline outbox and verified replay. Preserve captured timestamps and server receive timestamps separately.
-- Migrate or replace Firebase Storage attachments before disabling Storage. Keep Firebase Auth for the first stage unless a separate identity migration is explicitly planned.
+- Migrate or replace Firebase Storage attachments before disabling Storage. For the owner's full-retirement target, Firebase Auth must also be replaced before downgrade; the original “keep Firebase Auth” staging assumption is superseded.
 - Validate all active employee/admin roles, current sessions, employee device claims, assignment readers, retention/trash, and date/time handling against an imported staging copy.
 - Prepare rollback: freeze writes, take encrypted snapshots, compare document counts and hashes, switch all clients together, and keep Firestore read-only until the agreed verification period ends.
 
