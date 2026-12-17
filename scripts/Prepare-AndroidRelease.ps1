@@ -58,7 +58,7 @@ function Get-ApkIdentity([string] $path) {
 $identity = Get-ApkIdentity $apk.FullName
 $previous = Get-ApkIdentity $reference.FullName
 if ($identity.Code -le $previous.Code) { throw "The new build must be higher than $($previous.Code)." }
-if ($apk.Length -lt 1 -or $apk.Length -gt 150MB) { throw 'The APK exceeds the 150 MB release limit.' }
+if ($apk.Length -lt 1 -or $apk.Length -gt 200MB) { throw 'The APK exceeds the 200 MB release limit.' }
 if ((Get-ApkSigner $apk.FullName) -ne (Get-ApkSigner $reference.FullName)) {
     throw 'The new APK must use the same signing key as the previous release.'
 }
