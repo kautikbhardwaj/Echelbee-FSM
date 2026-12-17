@@ -58,11 +58,26 @@ class AdminOverviewPage extends StatefulWidget {
 
 class _AdminOverviewPageState extends State<AdminOverviewPage> {
   late Future<_AdminDashboardData> _data;
+  Timer? _refreshTimer;
+  String _loadedDay = '';
 
   @override
   void initState() {
     super.initState();
+    _loadedDay = _todayKey();
     _data = _load();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!mounted) return;
+      final day = _todayKey();
+      if (day != _loadedDay) _loadedDay = day;
+      _refresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
   }
 
   Future<_AdminDashboardData> _load() async {
@@ -769,7 +784,7 @@ class AdminAttendancePage extends StatefulWidget {
 }
 
 class _AdminAttendancePageState extends State<AdminAttendancePage> {
-  DateTime _day = DateTime.now();
+  DateTime _day = indiaBusinessTime(DateTime.now());
   late Future<_AdminAttendanceData> _data;
 
   @override
@@ -1174,7 +1189,7 @@ class AdminAttendanceClearPage extends StatefulWidget {
 
 class _AdminAttendanceClearPageState extends State<AdminAttendanceClearPage> {
   String? _employeeUid;
-  DateTime _day = DateTime.now();
+  DateTime _day = indiaBusinessTime(DateTime.now());
   bool _saving = false;
 
   String get _date => _keyFromDate(_day);
@@ -6450,7 +6465,7 @@ class _EmployeeLocationCard extends StatelessWidget {
     stream: FirebaseFirestore.instance
         .collection('attendance')
         .where('userId', isEqualTo: employee.id)
-        .where('workDate', isEqualTo: _keyFromDate(DateTime.now()))
+        .where('workDate', isEqualTo: indiaBusinessDateKey(DateTime.now()))
         .snapshots(),
     builder: (context, attendanceSnapshot) {
       final checkOut = attendanceSnapshot.data?.docs
@@ -7548,7 +7563,7 @@ class _MetricPill extends StatelessWidget {
   );
 }
 
-String _todayKey() => _keyFromDate(DateTime.now());
+String _todayKey() => indiaBusinessDateKey(DateTime.now());
 
 String _keyFromDate(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';

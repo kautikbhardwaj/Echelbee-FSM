@@ -1306,8 +1306,32 @@ Stream<List<_AdminUserRecord>> _watchAdminUserRecords() async* {
   while (true) {
     try {
       yield await _loadPrimaryUserRecords();
-    } catch (error, stackTrace) {
-      yield* Stream<List<_AdminUserRecord>>.error(error, stackTrace);
+    } catch (error) {
+      try {
+        // Firestore is still maintained as a read mirror during the cutover.
+        // Keep the employee list available during a temporary API outage.
+        final snapshot = await FirebaseFirestore.instance
+            .collection('users')
+            .get()
+            .timeout(const Duration(seconds: 15));
+        yield snapshot.docs
+            .map(
+              (doc) => _AdminUserRecord(
+                id: doc.id,
+                value: doc.data(),
+                revision: (doc.data()['revision'] as num?)?.toInt() ?? 0,
+              ),
+            )
+            .toList(growable: false);
+      } catch (fallbackError, fallbackStackTrace) {
+        debugPrint(
+          'Employee account stores unavailable: $error; $fallbackError',
+        );
+        yield* Stream<List<_AdminUserRecord>>.error(
+          fallbackError,
+          fallbackStackTrace,
+        );
+      }
     }
     await Future<void>.delayed(const Duration(seconds: 15));
   }
@@ -4380,7 +4404,11 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
     _statusFuture = _loadPrimaryPunches(_statusDay);
     _statusRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) {
-        setState(() => _statusFuture = _loadPrimaryPunches(_statusDay));
+        final today = indiaBusinessDateKey(DateTime.now());
+        setState(() {
+          _statusDay = today;
+          _statusFuture = _loadPrimaryPunches(today);
+        });
       }
     });
   }

@@ -112,6 +112,17 @@ void main() {
       indiaBusinessDateKey(DateTime.utc(2026, 11, 15, 20, 0)),
       '2026-11-16',
     );
+    // 11:41 PM IST: late-night punches remain assigned to the current
+    // business date instead of being filtered under the UTC date.
+    expect(
+      indiaBusinessDateKey(DateTime.utc(2026, 12, 17, 18, 11)),
+      '2026-12-17',
+    );
+    // Midnight IST rolls over at 18:30 UTC.
+    expect(
+      indiaBusinessDateKey(DateTime.utc(2026, 12, 17, 18, 30)),
+      '2026-12-18',
+    );
   });
 
   test(
