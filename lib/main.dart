@@ -1919,6 +1919,11 @@ class AdminUsersPage extends StatelessWidget {
     _AdminUserRecord doc,
   ) async {
     final username = '${doc.data()['username'] ?? ''}';
+    final role = '${doc.data()['role'] ?? 'employee'}';
+    if (username.trim().toLowerCase() == 'echelbee' ||
+        !const {'employee', 'admin'}.contains(role)) {
+      return false;
+    }
     final passwordController = TextEditingController();
     final confirmController = TextEditingController();
     final formKey = GlobalKey<FormState>();
@@ -1954,7 +1959,7 @@ class AdminUsersPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'This password takes effect immediately. Other sessions will be signed out. The employee can change it later from Profile.',
+                  'This password takes effect immediately. Other sessions will be signed out. The account holder can change it later from Profile.',
                 ),
               ],
             ),
@@ -2048,13 +2053,13 @@ class AdminUsersPage extends StatelessWidget {
     final username = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Find employee account'),
+        title: const Text('Find account'),
         content: TextField(
           controller: controller,
           autofocus: true,
           textInputAction: TextInputAction.done,
           onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
-          decoration: const InputDecoration(labelText: 'Employee username'),
+          decoration: const InputDecoration(labelText: 'Username'),
         ),
         actions: [
           TextButton(
@@ -2072,28 +2077,30 @@ class AdminUsersPage extends StatelessWidget {
     controller.dispose();
     if (username == null || username.isEmpty || !context.mounted) return;
     final records = await _watchAdminUserRecords().first;
-    _AdminUserRecord? employee;
+    if (!context.mounted) return;
+    _AdminUserRecord? account;
     for (final record in records) {
       final data = record.data();
-      if (data['role'] == 'employee' &&
+      if (const {'employee', 'admin'}.contains(data['role']) &&
           '${data['username'] ?? ''}'.trim().toLowerCase() ==
               username.toLowerCase() &&
+          username.toLowerCase() != 'echelbee' &&
           data['isDeleted'] != true) {
-        employee = record;
+        account = record;
         break;
       }
     }
-    if (employee == null) {
+    if (account == null) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('No active employee account matches that username.'),
+            content: Text('No eligible active account matches that username.'),
           ),
         );
       }
       return;
     }
-    await _resetPassword(context, employee);
+    await _resetPassword(context, account);
   }
 
   @override
@@ -2121,7 +2128,7 @@ class AdminUsersPage extends StatelessWidget {
       const Padding(
         padding: EdgeInsets.fromLTRB(18, 0, 18, 8),
         child: _InfoStrip(
-          text: 'Employees sign in with their username and password. Email is optional.',
+          text: 'Team accounts sign in with username and password. Employee and administrator reset requests appear here.',
         ),
       ),
       Expanded(
@@ -2163,30 +2170,34 @@ class AdminUsersPage extends StatelessWidget {
                 _EmployeePasswordResetRequests(
                   administratorUid: currentUid,
                   onResetByUsername: (username) async {
-                    _AdminUserRecord? employee;
+                    _AdminUserRecord? account;
                     for (final record in docs) {
-                      if (record.data()['role'] == 'employee' &&
+                      if (const {
+                            'employee',
+                            'admin',
+                          }.contains(record.data()['role']) &&
                           '${record.data()['username'] ?? ''}'
                                   .trim()
                                   .toLowerCase() ==
-                              username.toLowerCase()) {
-                        employee = record;
+                              username.toLowerCase() &&
+                          username.toLowerCase() != 'echelbee') {
+                        account = record;
                         break;
                       }
                     }
-                    if (employee == null) {
+                    if (account == null) {
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text(
-                              'No employee account matches that request.',
+                              'No eligible account matches that request.',
                             ),
                           ),
                         );
                       }
                       return false;
                     }
-                    return _resetPassword(context, employee);
+                    return _resetPassword(context, account);
                   },
                 ),
                 Align(
@@ -2268,6 +2279,16 @@ class AdminUsersPage extends StatelessWidget {
                               ),
                             ),
                           ],
+                          if (role == 'admin' && !isRootAccount)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: () =>
+                                    unawaited(_resetPassword(context, doc)),
+                                icon: const Icon(Icons.lock_reset_outlined),
+                                label: const Text('Reset password'),
+                              ),
+                            ),
                         ],
                       ),
                       trailing: doc.id == currentUid
@@ -2405,6 +2426,11 @@ class AdminUsersPage extends StatelessWidget {
                                         value: 'reset_password',
                                         child: Text('Reset password'),
                                       ),
+                                    if (role == 'admin' && !isRootAccount)
+                                      const PopupMenuItem(
+                                        value: 'reset_password',
+                                        child: Text('Reset password'),
+                                      ),
                                     if (role == 'employee' && active)
                                       const PopupMenuItem(
                                         value: 'fetch_location',
@@ -2516,7 +2542,9 @@ class _EmployeePasswordResetRequests extends StatelessWidget {
         child: ExpansionTile(
           leading: const Icon(Icons.lock_reset_outlined),
           title: Text('Password reset requests · ${requests.length}'),
-          subtitle: const Text('Employee requests awaiting an admin reset'),
+          subtitle: const Text(
+            'Account requests awaiting an administrator reset',
+          ),
           children: requests.isEmpty
               ? const [
                   ListTile(title: Text('No pending password reset requests.')),

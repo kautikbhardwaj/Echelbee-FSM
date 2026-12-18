@@ -104,6 +104,38 @@ test("password login, same-install upgrade, second device denial, admin revocati
   );
   assert.notEqual(next.sessionId, result.sessionId);
 });
+
+test("administrator passwords can be reset by another admin while echelbee stays support-only", async () => {
+  const suffix = randomBytes(8).toString("hex");
+  const actorUid = `reset-actor-${suffix}`;
+  const adminUid = `reset-admin-${suffix}`;
+  const rootUid = `reset-root-${suffix}`;
+  const oldPassword = hex();
+  await getAuth().createUser({ uid: actorUid, email: `${actorUid}@example.invalid`, password: oldPassword });
+  await getAuth().createUser({ uid: adminUid, email: `${adminUid}@example.invalid`, password: oldPassword });
+  await getAuth().createUser({ uid: rootUid, email: `${rootUid}@example.invalid`, password: oldPassword });
+  await db.doc(`users/${actorUid}`).set({ username: "admin_operator", role: "admin", accountStatus: "active" });
+  await db.doc(`users/${adminUid}`).set({ username: "pramod", role: "admin", accountStatus: "active" });
+  await db.doc(`users/${rootUid}`).set({ username: "echelbee", role: "superadmin", accountStatus: "active" });
+
+  const nextPassword = hex();
+  await backend.adminSetEmployeePassword.run({
+    auth: { uid: actorUid },
+    data: { userId: adminUid, newPassword: nextPassword },
+  });
+  assert.equal(
+    (await login("signInWithPassword", { email: `${adminUid}@example.invalid`, password: nextPassword })).length > 0,
+    true,
+  );
+  await assert.rejects(
+    backend.adminSetEmployeePassword.run({
+      auth: { uid: actorUid },
+      data: { userId: rootUid, newPassword: nextPassword },
+    }),
+    { code: "permission-denied" },
+  );
+  await login("signInWithPassword", { email: `${rootUid}@example.invalid`, password: oldPassword });
+});
 test("timeout task records a silent phone once, carries unknown signal values and stops at checkout", async () => {
   const uid = "timeout-employee",
     date = new Date(Date.now() + 19800000).toISOString().slice(0, 10);

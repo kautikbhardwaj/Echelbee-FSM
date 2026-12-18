@@ -790,7 +790,11 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
       if (!actorProfile || actorProfile.accountStatus !== "active" || actorProfile.isDeleted === true || !isAdminRole(actorProfile.role)) {
         throw Object.assign(new Error("Administrator access is required."), { code: "permission-denied" });
       }
-      const superAdmin = String(actorProfile.role).toLowerCase().replace(/[_\s-]/g, "") === "superadmin";
+      const actorRole = String(actorProfile.role).toLowerCase().replace(/[_\s-]/g, "");
+      const actorUsername = String(actorProfile.username || "").trim().toLowerCase();
+      const superAdmin = actorRole === "superadmin" && actorUsername === "echelbee";
+      const canManagePrivilegedAccounts = superAdmin ||
+        (actorRole === "admin" && actorUsername === "pramod");
       const results = [];
       const audit = [];
       for (const mutation of mutations) {
@@ -813,8 +817,18 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
           const candidate = mutation.operation === "set" && mutation.merge !== true
             ? applyFieldPatch({}, mutation.data, { merge: false })
             : applyFieldPatch(current || {}, mutation.data, { merge: true });
-          if (!current && !superAdmin && (candidate.role !== "employee" || candidate.accountStatus !== "active" || candidate.isDeleted === true)) {
+          if (!current && !canManagePrivilegedAccounts && (candidate.role !== "employee" || candidate.accountStatus !== "active" || candidate.isDeleted === true)) {
             throw Object.assign(new Error("Only Super Admin can create or grant privileged accounts."), { code: "permission-denied" });
+          }
+          const candidateUsername = String(candidate.username || "").trim().toLowerCase();
+          if (candidate.role === "superadmin" && (!superAdmin || candidateUsername !== "echelbee")) {
+            throw Object.assign(new Error("Only the echelbee account may be Super Admin."), { code: "permission-denied" });
+          }
+          if (candidateUsername === "echelbee" && (!current || String(current.username || "").trim().toLowerCase() !== "echelbee") && !superAdmin) {
+            throw Object.assign(new Error("Only the echelbee Super Admin can use this username."), { code: "permission-denied" });
+          }
+          if (current && String(current.username || "").trim().toLowerCase() === "echelbee" && !superAdmin) {
+            throw Object.assign(new Error("Only the echelbee Super Admin can change this account."), { code: "permission-denied" });
           }
           const protectedFields = [
             "role",
@@ -830,7 +844,7 @@ function createMysqlStore({ config, schemaPath = path.join(__dirname, "db", "mys
             "permissions",
             "customClaims",
           ];
-          if (current && !superAdmin && protectedFields.some((field) => stableJson(current?.[field] ?? null) !== stableJson(candidate[field] ?? null))) {
+          if (current && !canManagePrivilegedAccounts && protectedFields.some((field) => stableJson(current?.[field] ?? null) !== stableJson(candidate[field] ?? null))) {
             throw Object.assign(new Error("Super Admin approval is required to change account access or identity."), { code: "permission-denied" });
           }
         }

@@ -155,7 +155,8 @@ function createSessionService({ db, authApi }) {
         !isAdminRole(actor.get("role")) ||
         actor.get("accountStatus") !== "active" ||
         actor.get("isDeleted") === true ||
-        target.get("role") !== "employee"
+        !["employee", "admin"].includes(target.get("role")) ||
+        String(target.get("username") || "").trim().toLowerCase() === "echelbee"
       )
         deny("Administrator access required.");
       tx.delete(db.doc("activeEmployeeSessions/" + uid));
@@ -197,12 +198,14 @@ function createSessionService({ db, authApi }) {
       !isAdminRole(actor.get("role")) ||
       actor.get("accountStatus") !== "active" ||
       actor.get("isDeleted") === true ||
-      target.get("role") !== "employee" ||
+      !["employee", "admin"].includes(target.get("role")) ||
+      String(target.get("username") || "").trim().toLowerCase() === "echelbee" ||
+      target.get("accountStatus") !== "active" ||
       target.get("isDeleted") === true
     )
       throw new ApiError(
         "permission-denied",
-        "Administrator access is required.",
+        "Only an active employee or administrator account can be reset here.",
       );
     await authApi.updateUser(uid, { password });
     await handlers.endEmployeeDevices({ auth, data: { uid } });
