@@ -329,6 +329,13 @@ class EchElBeeApp extends StatelessWidget {
         title: 'Ech El Bee FSM',
         debugShowCheckedModeBanner: false,
         theme: _themeFor(portalTheme),
+        builder: (context, child) {
+          final media = MediaQuery.of(context);
+          return MediaQuery(
+            data: media.copyWith(textScaler: const TextScaler.linear(1.06)),
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
         home: FutureBuilder<void>(
           future: startup,
           builder: (context, snapshot) {
@@ -376,46 +383,51 @@ class EchElBeeApp extends StatelessWidget {
       scaffoldBackgroundColor: palette.background,
       fontFamily: 'DmSans',
       textTheme: Typography.material2021(platform: TargetPlatform.android).black
-          .apply(bodyColor: palette.onSurface, displayColor: palette.onSurface)
+          .apply(
+            bodyColor: palette.onSurface,
+            displayColor: palette.onSurface,
+            fontSizeFactor: 1.04,
+          )
           .copyWith(
             displayLarge: TextStyle(
               fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
-              fontSize: 40,
+              fontSize: 42,
               height: 1.08,
               color: palette.onSurface,
             ),
             displayMedium: TextStyle(
               fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
-              fontSize: 34,
+              fontSize: 36,
               height: 1.12,
               color: palette.onSurface,
             ),
             displaySmall: TextStyle(
               fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
-              fontSize: 30,
+              fontSize: 32,
               height: 1.16,
               color: palette.onSurface,
             ),
             headlineLarge: TextStyle(
               fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
-              fontSize: 28,
+              fontSize: 30,
               height: 1.16,
               color: palette.onSurface,
             ),
             headlineMedium: TextStyle(
               fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
-              fontSize: 24,
+              fontSize: 26,
               height: 1.2,
               color: palette.onSurface,
             ),
             headlineSmall: TextStyle(
               fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
-              fontSize: 22,
+              fontSize: 24,
               height: 1.2,
               color: palette.onSurface,
             ),
           ),
       appBarTheme: AppBarTheme(
+        toolbarHeight: palette.isElegant ? 68 : 60,
         backgroundColor: palette.header,
         foregroundColor: palette.headerText,
         iconTheme: IconThemeData(color: palette.headerText),
@@ -423,12 +435,19 @@ class EchElBeeApp extends StatelessWidget {
         centerTitle: false,
         elevation: 0,
         scrolledUnderElevation: 0,
+        titleTextStyle: TextStyle(
+          fontFamily: palette.isElegant ? 'InstrumentSerif' : 'DmSans',
+          fontSize: 22,
+          fontWeight: FontWeight.w700,
+          color: palette.headerText,
+        ),
       ),
       cardTheme: CardThemeData(
         color: palette.surface,
-        elevation: isDark ? 0 : 1,
+        elevation: isDark ? 0 : (palette.isElegant ? 2 : 1),
+        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(palette.isElegant ? 18 : 10),
+          borderRadius: BorderRadius.circular(palette.isElegant ? 22 : 12),
           side: BorderSide(color: palette.outline),
         ),
       ),
@@ -441,7 +460,7 @@ class EchElBeeApp extends StatelessWidget {
             color: states.contains(WidgetState.selected)
                 ? palette.primary
                 : palette.onSurfaceVariant,
-            fontSize: 11,
+            fontSize: 13,
             fontWeight: states.contains(WidgetState.selected)
                 ? FontWeight.w700
                 : FontWeight.w500,
@@ -452,33 +471,44 @@ class EchElBeeApp extends StatelessWidget {
       listTileTheme: ListTileThemeData(
         iconColor: palette.onSurfaceVariant,
         textColor: palette.onSurface,
+        titleTextStyle: TextStyle(
+          color: palette.onSurface,
+          fontSize: 17,
+          fontWeight: FontWeight.w600,
+        ),
+        subtitleTextStyle: TextStyle(
+          color: palette.onSurfaceVariant,
+          fontSize: 14,
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
+          borderRadius: BorderRadius.circular(palette.isElegant ? 18 : 11),
         ),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: palette.surfaceContainer,
         side: BorderSide(color: palette.outline),
-        labelStyle: TextStyle(color: palette.onSurface),
+        labelStyle: TextStyle(color: palette.onSurface, fontSize: 14),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(palette.isElegant ? 12 : 7),
+          borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: palette.surface,
-        labelStyle: TextStyle(color: palette.onSurfaceVariant),
-        hintStyle: TextStyle(color: palette.onSurfaceVariant),
+        labelStyle: TextStyle(color: palette.onSurfaceVariant, fontSize: 15),
+        hintStyle: TextStyle(color: palette.onSurfaceVariant, fontSize: 15),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
+          borderRadius: BorderRadius.circular(palette.isElegant ? 17 : 11),
           borderSide: BorderSide(color: palette.outline),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
+          borderRadius: BorderRadius.circular(palette.isElegant ? 17 : 11),
           borderSide: BorderSide(color: palette.outline),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
+          borderRadius: BorderRadius.circular(palette.isElegant ? 17 : 11),
           borderSide: BorderSide(color: palette.primary, width: 1.6),
         ),
       ),
@@ -487,9 +517,11 @@ class EchElBeeApp extends StatelessWidget {
           backgroundColor: palette.primary,
           foregroundColor: palette.onPrimary,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
+            borderRadius: BorderRadius.circular(palette.isElegant ? 17 : 11),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+          minimumSize: const Size(48, 48),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -497,10 +529,44 @@ class EchElBeeApp extends StatelessWidget {
           foregroundColor: palette.onSurface,
           side: BorderSide(color: palette.outline),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(palette.isElegant ? 14 : 9),
+            borderRadius: BorderRadius.circular(palette.isElegant ? 17 : 11),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          minimumSize: const Size(48, 48),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
         ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: palette.primary,
+          minimumSize: const Size(48, 48),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(palette.isElegant ? 15 : 10),
+          ),
+        ),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: palette.primary,
+        foregroundColor: palette.onPrimary,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(palette.isElegant ? 20 : 14),
+        ),
+      ),
+      tabBarTheme: TabBarThemeData(
+        labelColor: palette.primary,
+        unselectedLabelColor: palette.onSurfaceVariant,
+        labelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+        unselectedLabelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+        indicatorColor: palette.primary,
+      ),
+      bottomNavigationBarTheme: BottomNavigationBarThemeData(
+        backgroundColor: palette.surface,
+        selectedItemColor: palette.primary,
+        unselectedItemColor: palette.onSurfaceVariant,
+        selectedLabelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        unselectedLabelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        type: BottomNavigationBarType.fixed,
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: palette.surface,
