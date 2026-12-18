@@ -2124,8 +2124,9 @@ class AdminUsersPage extends StatelessWidget {
   ) async {
     final username = '${doc.data()['username'] ?? ''}';
     final role = '${doc.data()['role'] ?? 'employee'}';
-    if (username.trim().toLowerCase() == 'echelbee' ||
-        !const {'employee', 'admin'}.contains(role)) {
+    final isRootAdmin = username.trim().toLowerCase() == 'echelbee' &&
+        const {'admin', 'superadmin'}.contains(role);
+    if (!isRootAdmin && !const {'employee', 'admin'}.contains(role)) {
       return false;
     }
     final passwordController = TextEditingController();
@@ -2285,10 +2286,9 @@ class AdminUsersPage extends StatelessWidget {
     _AdminUserRecord? account;
     for (final record in records) {
       final data = record.data();
-      if (const {'employee', 'admin'}.contains(data['role']) &&
+      if (const {'employee', 'admin', 'superadmin'}.contains(data['role']) &&
           '${data['username'] ?? ''}'.trim().toLowerCase() ==
               username.toLowerCase() &&
-          username.toLowerCase() != 'echelbee' &&
           data['isDeleted'] != true) {
         account = record;
         break;
@@ -2625,6 +2625,11 @@ class AdminUsersPage extends StatelessWidget {
                                         child: Text('Reset password'),
                                       ),
                                     if (role == 'admin' && !isRootAccount)
+                                      const PopupMenuItem(
+                                        value: 'reset_password',
+                                        child: Text('Reset password'),
+                                      ),
+                                    if (role == 'superadmin' && isRootAccount)
                                       const PopupMenuItem(
                                         value: 'reset_password',
                                         child: Text('Reset password'),

@@ -354,10 +354,13 @@ async function main() {
       const targetRole = String(target?.role || "").toLowerCase().replace(/[_\s-]/g, "");
       const targetUsername = String(target?.username || "").trim().toLowerCase();
       const firebaseTargetRole = String(firebaseTarget.get("role") || "").toLowerCase().replace(/[_\s-]/g, "");
+      const firebaseTargetUsername = String(firebaseTarget.get("username") || "").trim().toLowerCase();
+      const validTarget = (["employee", "admin"].includes(targetRole) || (targetRole === "superadmin" && targetUsername === "echelbee")) &&
+        (["employee", "admin"].includes(firebaseTargetRole) || (firebaseTargetRole === "superadmin" && firebaseTargetUsername === "echelbee"));
       if (!actor || actor.accountStatus !== "active" || actor.isDeleted === true || !["admin", "superadmin"].includes(role) ||
           !firebaseActor.exists || !["admin", "superadmin"].includes(firebaseRole) || firebaseActor.get("accountStatus") !== "active" || firebaseActor.get("isDeleted") === true ||
-          !target || !["employee", "admin"].includes(targetRole) || targetUsername === "echelbee" || target.accountStatus !== "active" || target.isDeleted === true ||
-          !firebaseTarget.exists || !["employee", "admin"].includes(firebaseTargetRole) || String(firebaseTarget.get("username") || "").trim().toLowerCase() === "echelbee" || firebaseTarget.get("accountStatus") !== "active" || firebaseTarget.get("isDeleted") === true) {
+          !target || !validTarget || target.accountStatus !== "active" || target.isDeleted === true ||
+          !firebaseTarget.exists || firebaseTarget.get("accountStatus") !== "active" || firebaseTarget.get("isDeleted") === true) {
         throw new ApiError("permission-denied", "Administrator access is required.");
       }
     }

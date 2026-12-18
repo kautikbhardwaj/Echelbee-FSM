@@ -151,12 +151,15 @@ function createSessionService({ db, authApi }) {
         db.doc("users/" + auth.uid),
         db.doc("users/" + uid),
       );
+      const targetRole = target.get("role");
+      const targetIsRoot =
+        String(target.get("username") || "").trim().toLowerCase() === "echelbee";
       if (
         !isAdminRole(actor.get("role")) ||
         actor.get("accountStatus") !== "active" ||
         actor.get("isDeleted") === true ||
-        !["employee", "admin"].includes(target.get("role")) ||
-        String(target.get("username") || "").trim().toLowerCase() === "echelbee"
+        !( ["employee", "admin"].includes(targetRole) ||
+          (targetRole === "superadmin" && targetIsRoot) )
       )
         deny("Administrator access required.");
       tx.delete(db.doc("activeEmployeeSessions/" + uid));
@@ -194,12 +197,15 @@ function createSessionService({ db, authApi }) {
       );
     const actor = await db.doc("users/" + auth.uid).get();
     const target = await db.doc("users/" + uid).get();
+    const targetRole = target.get("role");
+    const targetIsRoot =
+      String(target.get("username") || "").trim().toLowerCase() === "echelbee";
     if (
       !isAdminRole(actor.get("role")) ||
       actor.get("accountStatus") !== "active" ||
       actor.get("isDeleted") === true ||
-      !["employee", "admin"].includes(target.get("role")) ||
-      String(target.get("username") || "").trim().toLowerCase() === "echelbee" ||
+      !( ["employee", "admin"].includes(targetRole) ||
+        (targetRole === "superadmin" && targetIsRoot) ) ||
       target.get("accountStatus") !== "active" ||
       target.get("isDeleted") === true
     )
