@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 import 'fsm_backend.dart';
 import 'primary_data_store.dart';
@@ -58,6 +60,7 @@ class AdminOverviewPage extends StatefulWidget {
 
 class _AdminOverviewPageState extends State<AdminOverviewPage> {
   late Future<_AdminDashboardData> _data;
+  _AdminDashboardData? _lastGoodData;
   Timer? _refreshTimer;
   String _loadedDay = '';
 
@@ -136,7 +139,7 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
       if (data['eventType'] == 'checkIn') checkIns.add(uid);
       if (data['eventType'] == 'checkOut') checkOuts.add(uid);
     }
-    return _AdminDashboardData(
+    final dashboard = _AdminDashboardData(
       employees: employees.length,
       checkedIn: checkIns.length,
       stillCheckedIn: checkIns.difference(checkOuts).length,
@@ -145,6 +148,8 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
       supportAlerts: supportAlertCount ?? 0,
       supportAlertsAvailable: supportAlertCount != null,
     );
+    _lastGoodData = dashboard;
+    return dashboard;
   }
 
   void _refresh() => setState(() {
@@ -155,7 +160,7 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
   Widget build(BuildContext context) => FutureBuilder<_AdminDashboardData>(
     future: _data,
     builder: (context, snapshot) {
-      final data = snapshot.data;
+      final data = snapshot.data ?? _lastGoodData;
       return RefreshIndicator(
         onRefresh: () async => _refresh(),
         child: ListView(
@@ -181,7 +186,7 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => widget.onOpenTab(9),
             ),
-            if (snapshot.hasError) ...[
+            if (snapshot.hasError && data == null) ...[
               _AdminNotice(
                 text: snapshot.error is FirebaseException
                     ? firestoreActionError(
@@ -193,7 +198,7 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
               ),
               const SizedBox(height: 12),
             ],
-            if (!snapshot.hasData && !snapshot.hasError) ...[
+            if (data == null && !snapshot.hasError) ...[
               const SizedBox(height: 28),
               const Center(child: CircularProgressIndicator()),
             ],
@@ -314,9 +319,11 @@ Future<List<Map<String, dynamic>>> _dashboardDocuments(
       collectionPath,
       filters,
     );
+    // Attendance is written directly to Firestore by the app. Prefer that
+    // source for same-day punch counts; MilesWeb may receive its mirror later.
     final byPath = <String, Map<String, dynamic>>{
-      for (final row in fallback) '${row['path']}': row,
       for (final row in primary) '${row['path']}': row,
+      for (final row in fallback) '${row['path']}': row,
     };
     return byPath.values.toList(growable: false);
   } catch (_) {
@@ -1094,11 +1101,16 @@ class _AdminAttendancePageState extends State<AdminAttendancePage> {
           .collection('attendanceViolationReviews')
           .where('date', isEqualTo: _date)
           .get(),
+      db
+          .collection('leaveRequests')
+          .where('status', isEqualTo: 'approved')
+          .get(),
     ]);
     final users = results[0];
     final events = results[1];
     final summaries = results[2];
     final reviews = results[3];
+    final leaveRequests = results[4];
     final employeeDocs = users.docs.where((doc) => currentEmployee(doc.data()));
     final profiles = {for (final doc in employeeDocs) doc.id: doc.data()};
     final eventGroups = <String, List<Map<String, dynamic>>>{};
@@ -1123,6 +1135,24 @@ class _AdminAttendancePageState extends State<AdminAttendancePage> {
           const {'regularize', 'approve_present'}.contains(data['decision'])) {
         regularizedUsers.add(uid);
       }
+    }
+    final approvedLeaveByUser = <String, List<String>>{};
+    for (final doc in leaveRequests.docs) {
+      final data = doc.data();
+      final uid = data['userId'] as String?;
+      final start = data['startDate'] as String?;
+      final end = data['endDate'] as String?;
+      if (uid == null ||
+          !profiles.containsKey(uid) ||
+          start == null ||
+          end == null ||
+          _date.compareTo(start) < 0 ||
+          _date.compareTo(end) > 0)
+        continue;
+      final portion = data['leavePortion'] as String? ?? 'full';
+      final label =
+          '${data['leaveType'] ?? 'Leave'}${portion == 'full' ? '' : ' · ${portion.replaceAll('_', ' ')}'}';
+      approvedLeaveByUser.putIfAbsent(uid, () => []).add(label);
     }
     final rows =
         profiles.entries.map((entry) {
@@ -1157,8 +1187,19 @@ class _AdminAttendancePageState extends State<AdminAttendancePage> {
                     'lateArrival': false,
                     'earlyDeparture': false,
                     'attendanceRegularized': true,
+                    if (approvedLeaveByUser[entry.key]?.isNotEmpty == true)
+                      'approvedLeaveLabel': approvedLeaveByUser[entry.key]!
+                          .join(' + '),
                   }
-                : byUser[entry.key],
+                : <String, dynamic>{
+                    ...?byUser[entry.key],
+                    if (approvedLeaveByUser[entry.key]?.isNotEmpty == true)
+                      'approvedLeaveLabel': approvedLeaveByUser[entry.key]!
+                          .join(' + '),
+                    if (approvedLeaveByUser[entry.key]?.isNotEmpty == true &&
+                        byUser[entry.key] == null)
+                      'attendanceStatus': 'approved leave',
+                  },
             workDate: _date,
           );
         }).toList()..sort(
@@ -1802,6 +1843,7 @@ class _AttendanceAdminCard extends StatelessWidget {
             AttendanceClassification.reviewRequired => 'Review required',
             null => 'Review required',
           };
+    final leaveLabel = row.summary?['approvedLeaveLabel'] as String?;
     final lateArrival =
         row.summary?['lateArrival'] == true ||
         (fallback && isLateWeekdayPunchIn(row.checkIn?.toDate()));
@@ -1842,6 +1884,17 @@ class _AttendanceAdminCard extends StatelessWidget {
                 'ID ${row.employeeId}',
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            if (leaveLabel != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text(
+                  'Approved leave · $leaveLabel',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             if (fallback)
@@ -3145,16 +3198,6 @@ class AdminMorePage extends StatelessWidget {
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => const AdminCallMonitoringPage(),
-          ),
-        ),
-      ),
-      _AdminActionTile(
-        icon: Icons.key_outlined,
-        title: 'Password reset requests',
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) =>
-                PasswordResetRequestsPage(administratorUid: administratorUid),
           ),
         ),
       ),
@@ -6035,7 +6078,7 @@ class AdminLocationTrackingPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
-    length: 4,
+    length: 5,
     child: Scaffold(
       appBar: AppBar(
         title: const Text('Location Tracking'),
@@ -6054,6 +6097,7 @@ class AdminLocationTrackingPage extends StatelessWidget {
           isScrollable: true,
           tabs: [
             Tab(icon: Icon(Icons.my_location_outlined), text: 'Live'),
+            Tab(icon: Icon(Icons.route_outlined), text: 'Route map'),
             Tab(icon: Icon(Icons.history_outlined), text: 'History'),
             Tab(
               icon: Icon(Icons.notifications_active_outlined),
@@ -6066,6 +6110,7 @@ class AdminLocationTrackingPage extends StatelessWidget {
       body: TabBarView(
         children: [
           AdminLocationPage(administratorUid: administratorUid, embedded: true),
+          const _EmployeeRouteMapTab(),
           _LocationHistoryDirectory(administratorUid: administratorUid),
           const LocationInactivityPage(embedded: true),
           const _LocationTrackingSettingsTab(),
@@ -6073,6 +6118,330 @@ class AdminLocationTrackingPage extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _EmployeeRouteMapTab extends StatefulWidget {
+  const _EmployeeRouteMapTab();
+
+  @override
+  State<_EmployeeRouteMapTab> createState() => _EmployeeRouteMapTabState();
+}
+
+class _EmployeeRouteMapTabState extends State<_EmployeeRouteMapTab> {
+  DateTime _day = indiaBusinessTime(DateTime.now());
+
+  String get _workDate =>
+      '${_day.year.toString().padLeft(4, '0')}-'
+      '${_day.month.toString().padLeft(2, '0')}-'
+      '${_day.day.toString().padLeft(2, '0')}';
+
+  Future<void> _chooseDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _day,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+    );
+    if (picked != null && mounted) setState(() => _day = picked);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+        child: Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Employee routes',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _chooseDate,
+              icon: const Icon(Icons.calendar_month_outlined),
+              label: Text(_workDate),
+            ),
+          ],
+        ),
+      ),
+      Expanded(
+        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('users').snapshots(),
+          builder: (context, usersSnapshot) {
+            if (usersSnapshot.hasError) {
+              return const Center(
+                child: Text('Employee routes are unavailable.'),
+              );
+            }
+            if (!usersSnapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final names = <String, String>{
+              for (final user in usersSnapshot.data!.docs)
+                if (user.data()['role'] == 'employee')
+                  user.id:
+                      '${user.data()['fullName'] ?? user.data()['username'] ?? 'Employee'}',
+            };
+            return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance
+                  .collection('locations')
+                  .where('workDate', isEqualTo: _workDate)
+                  .snapshots(),
+              builder: (context, locationSnapshot) {
+                if (locationSnapshot.hasError) {
+                  return const Center(
+                    child: Text('Location route records are unavailable.'),
+                  );
+                }
+                if (!locationSnapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final grouped = <String, List<_EmployeeRoutePoint>>{};
+                for (final doc in locationSnapshot.data!.docs) {
+                  final row = doc.data();
+                  final uid = row['userId'] as String?;
+                  final latitude = row['latitude'];
+                  final longitude = row['longitude'];
+                  if (uid == null ||
+                      !names.containsKey(uid) ||
+                      latitude is! num ||
+                      longitude is! num ||
+                      !latitude.isFinite ||
+                      !longitude.isFinite ||
+                      latitude < -90 ||
+                      latitude > 90 ||
+                      longitude < -180 ||
+                      longitude > 180) {
+                    continue;
+                  }
+                  grouped
+                      .putIfAbsent(uid, () => [])
+                      .add(
+                        _EmployeeRoutePoint(
+                          position: LatLng(
+                            latitude.toDouble(),
+                            longitude.toDouble(),
+                          ),
+                          capturedAt: _historyTimestamp(row['capturedAt']),
+                        ),
+                      );
+                }
+                for (final points in grouped.values) {
+                  points.sort((a, b) => a.capturedAt.compareTo(b.capturedAt));
+                }
+                final employeeIds = grouped.keys.toList()
+                  ..sort(
+                    (a, b) => (names[a] ?? '').toLowerCase().compareTo(
+                      (names[b] ?? '').toLowerCase(),
+                    ),
+                  );
+                final palette = <Color>[
+                  const Color(0xFFB95D32),
+                  const Color(0xFF187C78),
+                  const Color(0xFF4968B0),
+                  const Color(0xFF9166A8),
+                  const Color(0xFFAF7A18),
+                  const Color(0xFF347C4B),
+                  const Color(0xFFB04A68),
+                  const Color(0xFF596A7A),
+                ];
+                final lines = <Polyline>[];
+                final markers = <Marker>[];
+                final allPoints = <LatLng>[];
+                for (var index = 0; index < employeeIds.length; index++) {
+                  final uid = employeeIds[index];
+                  final points = grouped[uid]!;
+                  final color = palette[index % palette.length];
+                  allPoints.addAll(points.map((point) => point.position));
+                  if (points.length > 1) {
+                    lines.add(
+                      Polyline(
+                        points: points.map((point) => point.position).toList(),
+                        color: color,
+                        strokeWidth: 4,
+                      ),
+                    );
+                  }
+                  for (final endpoint in <(_EmployeeRoutePoint, String)>[
+                    (points.first, 'S'),
+                    if (points.length > 1) (points.last, 'E'),
+                  ]) {
+                    markers.add(
+                      Marker(
+                        point: endpoint.$1.position,
+                        width: 34,
+                        height: 34,
+                        child: Tooltip(
+                          message:
+                              '${names[uid]} · ${endpoint.$2 == 'S' ? 'First' : 'Last'} point · ${indiaBusinessTime(endpoint.$1.capturedAt)}',
+                          child: CircleAvatar(
+                            backgroundColor: color,
+                            child: Text(
+                              endpoint.$2,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                }
+                final bounds = allPoints.isEmpty
+                    ? null
+                    : _routeBounds(allPoints);
+                final center = bounds == null
+                    ? const LatLng(26.9124, 75.7873)
+                    : LatLng(
+                        (bounds.south + bounds.north) / 2,
+                        (bounds.west + bounds.east) / 2,
+                      );
+                final span = bounds == null
+                    ? 0.0
+                    : math.max(
+                        bounds.north - bounds.south,
+                        bounds.east - bounds.west,
+                      );
+                final zoom = span < 0.04
+                    ? 14.0
+                    : span < 0.4
+                    ? 11.0
+                    : span < 4
+                    ? 8.0
+                    : 5.0;
+                final mapOptions =
+                    bounds != null && allPoints.length > 1 && span > 0.001
+                    ? MapOptions(
+                        initialCameraFit: CameraFit.bounds(
+                          bounds: bounds,
+                          padding: const EdgeInsets.all(36),
+                          maxZoom: 16,
+                        ),
+                      )
+                    : MapOptions(initialCenter: center, initialZoom: zoom);
+                return ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+                  children: [
+                    Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: SizedBox(
+                        height: 390,
+                        child: FlutterMap(
+                          key: ValueKey(_workDate),
+                          options: mapOptions,
+                          children: [
+                            TileLayer(
+                              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                              userAgentPackageName: 'in.echelbee.fsm',
+                              maxNativeZoom: 19,
+                            ),
+                            if (lines.isNotEmpty)
+                              PolylineLayer(polylines: lines),
+                            if (markers.isNotEmpty)
+                              MarkerLayer(markers: markers),
+                            RichAttributionWidget(
+                              attributions: [
+                                TextSourceAttribution(
+                                  '© OpenStreetMap contributors',
+                                  onTap: () => launchUrl(
+                                    Uri.parse(
+                                      'https://www.openstreetmap.org/copyright',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 6,
+                      ),
+                      child: Text(
+                        '${allPoints.length} saved location points · ${employeeIds.length} employees · ${_workDate}',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                    ),
+                    if (employeeIds.isEmpty)
+                      const _AdminNotice(
+                        text:
+                            'No saved employee location points for this date.',
+                      ),
+                    for (var index = 0; index < employeeIds.length; index++)
+                      _EmployeeRouteLegend(
+                        name: names[employeeIds[index]] ?? 'Employee',
+                        color: palette[index % palette.length],
+                        points: grouped[employeeIds[index]]!,
+                      ),
+                  ],
+                );
+              },
+            );
+          },
+        ),
+      ),
+    ],
+  );
+}
+
+LatLngBounds _routeBounds(List<LatLng> points) {
+  var south = points.first.latitude;
+  var north = south;
+  var west = points.first.longitude;
+  var east = west;
+  for (final point in points.skip(1)) {
+    south = math.min(south, point.latitude);
+    north = math.max(north, point.latitude);
+    west = math.min(west, point.longitude);
+    east = math.max(east, point.longitude);
+  }
+  return LatLngBounds(LatLng(south, west), LatLng(north, east));
+}
+
+class _EmployeeRoutePoint {
+  const _EmployeeRoutePoint({required this.position, required this.capturedAt});
+  final LatLng position;
+  final DateTime capturedAt;
+}
+
+class _EmployeeRouteLegend extends StatelessWidget {
+  const _EmployeeRouteLegend({
+    required this.name,
+    required this.color,
+    required this.points,
+  });
+  final String name;
+  final Color color;
+  final List<_EmployeeRoutePoint> points;
+
+  @override
+  Widget build(BuildContext context) {
+    final first = indiaBusinessTime(points.first.capturedAt)
+        .toString()
+        .substring(11, 16);
+    final last = indiaBusinessTime(points.last.capturedAt)
+        .toString()
+        .substring(11, 16);
+    return Card(
+      child: ListTile(
+        leading: Container(
+          width: 12,
+          height: 12,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        title: Text(name),
+        subtitle: Text('${points.length} points · $first to $last'),
+        trailing: const Icon(Icons.route_outlined),
+      ),
+    );
+  }
 }
 
 class _LocationHistoryDirectory extends StatefulWidget {
@@ -7621,129 +7990,6 @@ class _AdminCallMonitoringPageState extends State<AdminCallMonitoringPage> {
               ],
             );
           },
-        );
-      },
-    ),
-  );
-}
-
-class PasswordResetRequestsPage extends StatelessWidget {
-  const PasswordResetRequestsPage({super.key, required this.administratorUid});
-  final String administratorUid;
-
-  Future<void> _setStatus(
-    BuildContext context,
-    DocumentSnapshot<Map<String, dynamic>> request,
-    String status,
-  ) async {
-    try {
-      await request.reference.update({
-        'status': status,
-        'updatedByUid': administratorUid,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Request marked ${status.replaceAll('_', ' ')}.'),
-          ),
-        );
-      }
-    } on FirebaseException catch (error) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              firestoreActionError(error, 'Updating the reset request'),
-            ),
-          ),
-        );
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Password reset requests')),
-    body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('passwordResetRequests')
-          .snapshots(),
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return const Center(child: Text('Requests could not be loaded.'));
-        }
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final docs = [...snapshot.data!.docs]
-          ..sort((a, b) {
-            final aTime = a.data()['createdAt'];
-            final bTime = b.data()['createdAt'];
-            final aCreated = aTime is Timestamp ? aTime : Timestamp(0, 0);
-            final bCreated = bTime is Timestamp ? bTime : Timestamp(0, 0);
-            return bCreated.compareTo(aCreated);
-          });
-        if (docs.isEmpty) {
-          return const Center(child: Text('No password reset requests.'));
-        }
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            const _AdminNotice(
-              text: 'Reset the employee password directly from Employees, then mark the request complete.',
-            ),
-            const SizedBox(height: 8),
-            ...docs.map((doc) {
-              final data = doc.data();
-              final status = data['status'] as String? ?? 'pending';
-              final username = data['username'] as String? ?? '—';
-              final createdAt = _time(data['createdAt']);
-              return Card(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 8, 10, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('@$username'),
-                        subtitle: Text(
-                          'Requested $createdAt · ${status.toUpperCase()}',
-                        ),
-                        trailing: status == 'resolved'
-                            ? Icon(
-                                Icons.check_circle,
-                                color: Theme.of(context).colorScheme.primary,
-                              )
-                            : null,
-                      ),
-                      if (status == 'pending')
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: FilledButton.icon(
-                            onPressed: () =>
-                                _setStatus(context, doc, 'contacted'),
-                            icon: const Icon(Icons.check_outlined),
-                            label: const Text('Mark contacted'),
-                          ),
-                        )
-                      else if (status == 'contacted')
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            onPressed: () =>
-                                _setStatus(context, doc, 'resolved'),
-                            icon: const Icon(Icons.check_circle_outline),
-                            label: const Text('Mark complete'),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              );
-            }),
-          ],
         );
       },
     ),

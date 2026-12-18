@@ -1914,7 +1914,7 @@ class AdminUsersPage extends StatelessWidget {
     );
   }
 
-  Future<void> _resetPassword(
+  Future<bool> _resetPassword(
     BuildContext context,
     _AdminUserRecord doc,
   ) async {
@@ -1979,7 +1979,7 @@ class AdminUsersPage extends StatelessWidget {
     if (newPassword == null) {
       passwordController.dispose();
       confirmController.dispose();
-      return;
+      return false;
     }
 
     try {
@@ -1991,7 +1991,32 @@ class AdminUsersPage extends StatelessWidget {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Password reset for @$username.')),
         );
+        try {
+          final requests = await FirebaseFirestore.instance
+              .collection('passwordResetRequests')
+              .where('username', isEqualTo: username)
+              .get();
+          final pending = requests.docs
+              .where((request) => request.data()['status'] != 'resolved')
+              .toList();
+          for (var offset = 0; offset < pending.length; offset += 400) {
+            final batch = FirebaseFirestore.instance.batch();
+            for (final request in pending.skip(offset).take(400)) {
+              batch.update(request.reference, {
+                'status': 'resolved',
+                'updatedByUid': currentUid,
+                'resolvedAt': FieldValue.serverTimestamp(),
+                'updatedAt': FieldValue.serverTimestamp(),
+              });
+            }
+            await batch.commit();
+          }
+        } catch (error) {
+          debugPrint('Could not close password reset request: $error');
+        }
+        return true;
       }
+      return false;
     } on FirebaseException catch (error) {
       if (context.mounted) {
         final message = error.code == 'permission-denied'
@@ -2002,6 +2027,7 @@ class AdminUsersPage extends StatelessWidget {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(message)));
       }
+      return false;
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2010,10 +2036,64 @@ class AdminUsersPage extends StatelessWidget {
           ),
         );
       }
+      return false;
     } finally {
       passwordController.dispose();
       confirmController.dispose();
     }
+  }
+
+  Future<void> _openPasswordResetByUsername(BuildContext context) async {
+    final controller = TextEditingController();
+    final username = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Find employee account'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+          decoration: const InputDecoration(labelText: 'Employee username'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (username == null || username.isEmpty || !context.mounted) return;
+    final records = await _watchAdminUserRecords().first;
+    _AdminUserRecord? employee;
+    for (final record in records) {
+      final data = record.data();
+      if (data['role'] == 'employee' &&
+          '${data['username'] ?? ''}'.trim().toLowerCase() ==
+              username.toLowerCase() &&
+          data['isDeleted'] != true) {
+        employee = record;
+        break;
+      }
+    }
+    if (employee == null) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No active employee account matches that username.'),
+          ),
+        );
+      }
+      return;
+    }
+    await _resetPassword(context, employee);
   }
 
   @override
@@ -2077,249 +2157,317 @@ class AdminUsersPage extends StatelessWidget {
                 subtitle: 'Add an employee account to get started.',
               );
             }
-            return ListView.builder(
+            return ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              itemCount: docs.length,
-              itemBuilder: (context, index) {
-                final doc = docs[index];
-                final data = doc.data();
-                final role = data['role'] as String? ?? 'employee';
-                final active = data['accountStatus'] == 'active';
-                final isRootAccount =
-                    '${data['username'] ?? ''}'.toLowerCase() == 'echelbee';
-                return Card(
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: Theme.of(context)
-                          .colorScheme
-                          .secondaryContainer,
-                      child: Text(_initials(data['fullName'] as String?)),
-                    ),
-                    title: Text(
-                      data['fullName'] as String? ?? 'Team member',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.onSurface,
-                      ),
-                    ),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '@${data['username'] ?? '—'}  ·  ${role == 'admin' ? 'Administrator' : role.replaceAll('_', ' ')}  ·  ${active ? 'Active' : 'Disabled'}',
-                        ),
-                        if (role == 'employee') ...[
-                          Text(
-                            'Joined · ${employeeJoiningDate(data) == null ? '—' : employeeDateKey(employeeJoiningDate(data)!)}${employeeExitDate(data) == null ? '' : '  ·  Exit ${employeeDateKey(employeeExitDate(data)!)}'}',
-                          ),
-                          _AdminEmployeeLocationSummary(
-                            userId: doc.id,
-                            employeeId: data['employeeId'] as String? ?? '',
-                          ),
-                          _AdminEmployeeSessionSummary(userId: doc.id),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: TextButton.icon(
-                              onPressed: () => unawaited(
-                                _signOutEmployeeEverywhere(context, doc),
-                              ),
-                              icon: const Icon(Icons.devices_outlined),
-                              label: const Text('Sign out from all devices'),
+              children: [
+                _EmployeePasswordResetRequests(
+                  administratorUid: currentUid,
+                  onResetByUsername: (username) async {
+                    _AdminUserRecord? employee;
+                    for (final record in docs) {
+                      if (record.data()['role'] == 'employee' &&
+                          '${record.data()['username'] ?? ''}'
+                                  .trim()
+                                  .toLowerCase() ==
+                              username.toLowerCase()) {
+                        employee = record;
+                        break;
+                      }
+                    }
+                    if (employee == null) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'No employee account matches that request.',
                             ),
                           ),
-                        ],
-                      ],
-                    ),
-                    trailing: doc.id == currentUid
-                        ? Icon(
-                            Icons.verified_user_outlined,
-                            color: Theme.of(context).colorScheme.primary,
-                          )
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (role == 'employee' && !isRootAccount)
-                                TextButton.icon(
-                                  onPressed: () =>
-                                      _moveEmployeeToTrash(context, doc),
-                                  icon: const Icon(Icons.delete_outline),
-                                  label: const Text('Delete'),
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: Theme.of(context)
-                                        .colorScheme
-                                        .error,
+                        );
+                      }
+                      return false;
+                    }
+                    return _resetPassword(context, employee);
+                  },
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => _openPasswordResetByUsername(context),
+                    icon: const Icon(Icons.password_outlined),
+                    label: const Text('Reset password by username'),
+                  ),
+                ),
+                ...docs.map((doc) {
+                  final data = doc.data();
+                  final role = data['role'] as String? ?? 'employee';
+                  final active = data['accountStatus'] == 'active';
+                  final isRootAccount =
+                      '${data['username'] ?? ''}'.toLowerCase() == 'echelbee';
+                  return Card(
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: Theme.of(context)
+                            .colorScheme
+                            .secondaryContainer,
+                        child: Text(_initials(data['fullName'] as String?)),
+                      ),
+                      title: Text(
+                        data['fullName'] as String? ?? 'Team member',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '@${data['username'] ?? '—'}  ·  ${role == 'admin' ? 'Administrator' : role.replaceAll('_', ' ')}  ·  ${active ? 'Active' : 'Disabled'}',
+                          ),
+                          if (role == 'employee') ...[
+                            Text(
+                              'Joined · ${employeeJoiningDate(data) == null ? '—' : employeeDateKey(employeeJoiningDate(data)!)}${employeeExitDate(data) == null ? '' : '  ·  Exit ${employeeDateKey(employeeExitDate(data)!)}'}',
+                            ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _AdminEmployeeLocationSummary(
+                                    userId: doc.id,
+                                    employeeId:
+                                        data['employeeId'] as String? ?? '',
                                   ),
                                 ),
-                              PopupMenuButton<String>(
-                                onSelected: (value) {
-                                  if (value == 'attendance_exemption') {
-                                    final now = DateTime.now().toUtc().add(
-                                      const Duration(hours: 5, minutes: 30),
-                                    );
-                                    final today =
-                                        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-                                    workflowForm(
-                                      context,
-                                      'Attendance exemption',
-                                      {
-                                        'Exemption': 'Enabled',
-                                        'Start date': today,
-                                        'End date': today,
-                                        'Reason': '',
-                                      },
-                                      choices: {
-                                        'Exemption': ['Enabled', 'Disabled'],
-                                      },
-                                      dates: {'Start date', 'End date'},
-                                      multiline: {'Reason'},
-                                    ).then((f) async {
-                                      if (f == null) return;
-                                      try {
-                                        await callFsmBackend(
-                                          'setEmployeeAttendanceExemption',
-                                          {
-                                            'userId': doc.id,
-                                            'enabled':
-                                                f['Exemption'] == 'Enabled',
-                                            'startDate': f['Start date'],
-                                            'endDate': f['End date'],
-                                            'reason': f['Reason'],
-                                          },
-                                        );
-                                      } catch (e) {
-                                        if (context.mounted)
-                                          workflowMessage(context, e);
-                                      }
-                                    });
-                                  }
-                                  if (value == 'web_access') {
-                                    callFsmBackend('setEmployeeWebAccess', {
-                                      'userId': doc.id,
-                                      'enabled':
-                                          doc.data()['webAccessEnabled'] !=
-                                          true,
-                                    }).catchError((Object e) {
-                                      if (context.mounted)
-                                        workflowMessage(context, e);
-                                      return <String, dynamic>{};
-                                    });
-                                  }
-                                  if (value == 'edit')
-                                    _editAccount(context, doc);
-                                  if (value == 'toggle') {
-                                    _changeStatus(context, doc);
-                                  }
-                                  if (value == 'reset_password') {
-                                    _resetPassword(context, doc);
-                                  }
-                                  if (value == 'fetch_location') {
-                                    _requestEmployeeLocation(context, doc.id);
-                                  }
-                                  if (value == 'sign_out_all') {
-                                    unawaited(
-                                      _signOutEmployeeEverywhere(context, doc),
-                                    );
-                                  }
-                                  if (value == 'employee' || value == 'admin') {
-                                    _changeRole(context, doc, value);
-                                  }
-                                  if (value == 'salary') {
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => PayrollManagementPage(
-                                          administratorUid: currentUid,
-                                          employeeId: doc.id,
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                  if (value == 'trash') {
-                                    _moveEmployeeToTrash(context, doc);
-                                  }
-                                },
-                                itemBuilder: (context) => [
-                                  if (role == 'employee')
-                                    PopupMenuItem(
-                                      value: 'web_access',
-                                      child: Text(
-                                        doc.data()['webAccessEnabled'] == true
-                                            ? 'Disable employee web access'
-                                            : 'Enable employee web access',
-                                      ),
-                                    ),
-                                  if (role == 'employee')
-                                    const PopupMenuItem(
-                                      value: 'attendance_exemption',
-                                      child: Text('Attendance exemption'),
-                                    ),
-                                  const PopupMenuItem(
-                                    value: 'edit',
-                                    child: Text('Edit account details'),
+                                IconButton(
+                                  tooltip: 'Fetch current location',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => unawaited(
+                                    _requestEmployeeLocation(context, doc.id),
                                   ),
-                                  if (role == 'employee' && !isRootAccount)
-                                    const PopupMenuItem(
-                                      value: 'reset_password',
-                                      child: Text('Reset password'),
-                                    ),
-                                  if (role == 'employee' && active)
-                                    const PopupMenuItem(
-                                      value: 'fetch_location',
-                                      child: Text('Fetch current location'),
-                                    ),
-                                  if (role == 'employee')
-                                    const PopupMenuItem(
-                                      value: 'sign_out_all',
-                                      child: Text('Sign out from all devices'),
-                                    ),
-                                  PopupMenuItem(
-                                    value: 'toggle',
-                                    child: Text(
-                                      active
-                                          ? 'Disable account'
-                                          : 'Activate account',
-                                    ),
-                                  ),
-                                  if (role != 'admin')
-                                    const PopupMenuItem(
-                                      value: 'admin',
-                                      child: Text('Make administrator'),
-                                    ),
-                                  if (role == 'admin')
-                                    const PopupMenuItem(
-                                      value: 'employee',
-                                      child: Text('Make employee'),
-                                    ),
-                                  if (role == 'employee') ...[
-                                    const PopupMenuItem(
-                                      value: 'salary',
-                                      child: Text('Configure salary'),
-                                    ),
-                                    if (!isRootAccount)
-                                      const PopupMenuItem(
-                                        value: 'trash',
-                                        child: Text('Move employee to Trash'),
-                                      ),
-                                  ],
-                                ],
-                              ),
-                            ],
-                          ),
-                    onTap: role == 'employee'
-                        ? () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => EmployeeAttendanceHistoryPage(
-                                employeeUid: doc.id,
-                                employeeName:
-                                    data['fullName'] as String? ?? 'Employee',
-                                employeeId: data['employeeId'] as String? ?? '',
-                                administratorUid: currentUid,
+                                  icon: const Icon(Icons.my_location_outlined),
+                                ),
+                              ],
+                            ),
+                            _AdminEmployeeSessionSummary(userId: doc.id),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: () =>
+                                    unawaited(_resetPassword(context, doc)),
+                                icon: const Icon(Icons.lock_reset_outlined),
+                                label: const Text('Reset password'),
                               ),
                             ),
-                          )
-                        : null,
-                  ),
-                );
-              },
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: () => unawaited(
+                                  _signOutEmployeeEverywhere(context, doc),
+                                ),
+                                icon: const Icon(Icons.devices_outlined),
+                                label: const Text('Sign out from all devices'),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      trailing: doc.id == currentUid
+                          ? Icon(
+                              Icons.verified_user_outlined,
+                              color: Theme.of(context).colorScheme.primary,
+                            )
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (role == 'employee' && !isRootAccount)
+                                  TextButton.icon(
+                                    onPressed: () =>
+                                        _moveEmployeeToTrash(context, doc),
+                                    icon: const Icon(Icons.delete_outline),
+                                    label: const Text('Delete'),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: Theme.of(context)
+                                          .colorScheme
+                                          .error,
+                                    ),
+                                  ),
+                                PopupMenuButton<String>(
+                                  onSelected: (value) {
+                                    if (value == 'attendance_exemption') {
+                                      final now = DateTime.now().toUtc().add(
+                                        const Duration(hours: 5, minutes: 30),
+                                      );
+                                      final today =
+                                          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+                                      workflowForm(
+                                        context,
+                                        'Attendance exemption',
+                                        {
+                                          'Exemption': 'Enabled',
+                                          'Start date': today,
+                                          'End date': today,
+                                          'Reason': '',
+                                        },
+                                        choices: {
+                                          'Exemption': ['Enabled', 'Disabled'],
+                                        },
+                                        dates: {'Start date', 'End date'},
+                                        multiline: {'Reason'},
+                                      ).then((f) async {
+                                        if (f == null) return;
+                                        try {
+                                          await callFsmBackend(
+                                            'setEmployeeAttendanceExemption',
+                                            {
+                                              'userId': doc.id,
+                                              'enabled':
+                                                  f['Exemption'] == 'Enabled',
+                                              'startDate': f['Start date'],
+                                              'endDate': f['End date'],
+                                              'reason': f['Reason'],
+                                            },
+                                          );
+                                        } catch (e) {
+                                          if (context.mounted)
+                                            workflowMessage(context, e);
+                                        }
+                                      });
+                                    }
+                                    if (value == 'web_access') {
+                                      callFsmBackend('setEmployeeWebAccess', {
+                                        'userId': doc.id,
+                                        'enabled':
+                                            doc.data()['webAccessEnabled'] !=
+                                            true,
+                                      }).catchError((Object e) {
+                                        if (context.mounted)
+                                          workflowMessage(context, e);
+                                        return <String, dynamic>{};
+                                      });
+                                    }
+                                    if (value == 'edit')
+                                      _editAccount(context, doc);
+                                    if (value == 'toggle') {
+                                      _changeStatus(context, doc);
+                                    }
+                                    if (value == 'reset_password') {
+                                      _resetPassword(context, doc);
+                                    }
+                                    if (value == 'fetch_location') {
+                                      _requestEmployeeLocation(context, doc.id);
+                                    }
+                                    if (value == 'sign_out_all') {
+                                      unawaited(
+                                        _signOutEmployeeEverywhere(
+                                          context,
+                                          doc,
+                                        ),
+                                      );
+                                    }
+                                    if (value == 'employee' ||
+                                        value == 'admin') {
+                                      _changeRole(context, doc, value);
+                                    }
+                                    if (value == 'salary') {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => PayrollManagementPage(
+                                            administratorUid: currentUid,
+                                            employeeId: doc.id,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    if (value == 'trash') {
+                                      _moveEmployeeToTrash(context, doc);
+                                    }
+                                  },
+                                  itemBuilder: (context) => [
+                                    if (role == 'employee')
+                                      PopupMenuItem(
+                                        value: 'web_access',
+                                        child: Text(
+                                          doc.data()['webAccessEnabled'] == true
+                                              ? 'Disable employee web access'
+                                              : 'Enable employee web access',
+                                        ),
+                                      ),
+                                    if (role == 'employee')
+                                      const PopupMenuItem(
+                                        value: 'attendance_exemption',
+                                        child: Text('Attendance exemption'),
+                                      ),
+                                    const PopupMenuItem(
+                                      value: 'edit',
+                                      child: Text('Edit account details'),
+                                    ),
+                                    if (role == 'employee' && !isRootAccount)
+                                      const PopupMenuItem(
+                                        value: 'reset_password',
+                                        child: Text('Reset password'),
+                                      ),
+                                    if (role == 'employee' && active)
+                                      const PopupMenuItem(
+                                        value: 'fetch_location',
+                                        child: Text('Fetch current location'),
+                                      ),
+                                    if (role == 'employee')
+                                      const PopupMenuItem(
+                                        value: 'sign_out_all',
+                                        child: Text(
+                                          'Sign out from all devices',
+                                        ),
+                                      ),
+                                    PopupMenuItem(
+                                      value: 'toggle',
+                                      child: Text(
+                                        active
+                                            ? 'Disable account'
+                                            : 'Activate account',
+                                      ),
+                                    ),
+                                    if (role != 'admin')
+                                      const PopupMenuItem(
+                                        value: 'admin',
+                                        child: Text('Make administrator'),
+                                      ),
+                                    if (role == 'admin')
+                                      const PopupMenuItem(
+                                        value: 'employee',
+                                        child: Text('Make employee'),
+                                      ),
+                                    if (role == 'employee') ...[
+                                      const PopupMenuItem(
+                                        value: 'salary',
+                                        child: Text('Configure salary'),
+                                      ),
+                                      if (!isRootAccount)
+                                        const PopupMenuItem(
+                                          value: 'trash',
+                                          child: Text('Move employee to Trash'),
+                                        ),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ),
+                      onTap: role == 'employee'
+                          ? () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => EmployeeAttendanceHistoryPage(
+                                  employeeUid: doc.id,
+                                  employeeName:
+                                      data['fullName'] as String? ?? 'Employee',
+                                  employeeId:
+                                      data['employeeId'] as String? ?? '',
+                                  administratorUid: currentUid,
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
+                  );
+                }),
+              ],
             );
           },
         ),
@@ -2331,6 +2479,96 @@ class AdminUsersPage extends StatelessWidget {
 String _employeeCode(String requested, String uid) => requested.trim().isEmpty
     ? 'EE-${uid.toUpperCase()}'
     : requested.trim().toUpperCase();
+
+class _EmployeePasswordResetRequests extends StatelessWidget {
+  const _EmployeePasswordResetRequests({
+    required this.administratorUid,
+    required this.onResetByUsername,
+  });
+
+  final String administratorUid;
+  final Future<bool> Function(String username) onResetByUsername;
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+    stream: FirebaseFirestore.instance
+        .collection('passwordResetRequests')
+        .snapshots(),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) return const SizedBox.shrink();
+      if (!snapshot.hasData) {
+        return const LinearProgressIndicator(minHeight: 2);
+      }
+      final requests =
+          snapshot.data!.docs.where((request) {
+            final status = request.data()['status'] as String? ?? 'pending';
+            return status != 'resolved';
+          }).toList()..sort((a, b) {
+            final at = a.data()['createdAt'];
+            final bt = b.data()['createdAt'];
+            return (bt is Timestamp ? bt : Timestamp(0, 0)).compareTo(
+              at is Timestamp ? at : Timestamp(0, 0),
+            );
+          });
+      return Card(
+        child: ExpansionTile(
+          leading: const Icon(Icons.lock_reset_outlined),
+          title: Text('Password reset requests · ${requests.length}'),
+          subtitle: const Text('Employee requests awaiting an admin reset'),
+          children: requests.isEmpty
+              ? const [
+                  ListTile(title: Text('No pending password reset requests.')),
+                ]
+              : requests.map((request) {
+                  final row = request.data();
+                  final username = '${row['username'] ?? ''}'.trim();
+                  final createdAt = row['createdAt'];
+                  final timestamp = createdAt is Timestamp
+                      ? createdAt.toDate().toLocal().toString().substring(0, 16)
+                      : 'Recently';
+                  return ListTile(
+                    title: Text('@$username'),
+                    subtitle: Text('Requested $timestamp'),
+                    trailing: FilledButton.tonalIcon(
+                      onPressed: username.isEmpty
+                          ? null
+                          : () async {
+                              final changed = await onResetByUsername(username);
+                              if (!changed || !context.mounted) return;
+                              try {
+                                await request.reference.update({
+                                  'status': 'resolved',
+                                  'updatedByUid': administratorUid,
+                                  'resolvedAt': FieldValue.serverTimestamp(),
+                                  'updatedAt': FieldValue.serverTimestamp(),
+                                });
+                              } on FirebaseException catch (error) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        firestoreActionError(
+                                          error,
+                                          'Closing the password reset request',
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                      icon: const Icon(Icons.key_outlined),
+                      label: const Text('Reset'),
+                    ),
+                  );
+                }).toList(),
+        ),
+      );
+    },
+  );
+}
 
 String? _employeeCodeError(String? input) {
   final value = (input ?? '').trim();

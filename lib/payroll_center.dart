@@ -1306,7 +1306,7 @@ class _MonthlyPayrollPageState extends State<MonthlyPayrollPage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Choose an employee to review or process one account at a time, or keep All employees selected for the monthly batch. Pay days are Monday to Saturday, with designated holidays paid. Approved unpaid leave and payroll adjustments affect the total.',
+                'Payroll uses the approved monthly attendance snapshot: check-ins, full and half days, approved paid or unpaid leave, admin regularizations, and paid holidays. Changes to attendance or leave require the month to be reopened and approved again before payroll can be finalized.',
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),

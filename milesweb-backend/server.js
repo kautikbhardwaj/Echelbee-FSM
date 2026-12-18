@@ -195,10 +195,12 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
       }
       const now = Date.now(),
         key = token.uid + ":" + name;
+      const requestLimit = name === "primaryQuery" ? 120 :
+        name === "primaryGetDocument" || name === "primaryGetOwnProfile" ? 90 : 30;
       const bucket = buckets.get(key);
       if (!bucket || now - bucket.start >= 60000)
         buckets.set(key, { start: now, count: 1 });
-      else if (++bucket.count > 30)
+      else if (++bucket.count > requestLimit)
         throw new ApiError("resource-exhausted", "Wait a minute and retry.");
       if (buckets.size > 10000)
         for (const [key, value] of buckets)

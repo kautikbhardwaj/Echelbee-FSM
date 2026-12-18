@@ -1364,6 +1364,10 @@ class _AdminEmployeeWorkViewState extends State<_AdminEmployeeWorkView> {
                   ),
                 ),
               ),
+              if (visibleJobs.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                _EmployeeWorkDateChart(jobs: visibleJobs),
+              ],
               if (visibleJobs.isEmpty)
                 const Padding(
                   padding: EdgeInsets.only(top: 30),
@@ -1444,6 +1448,151 @@ class _AdminEmployeeWorkViewState extends State<_AdminEmployeeWorkView> {
         },
       );
     },
+  );
+}
+
+class _EmployeeWorkDateChart extends StatelessWidget {
+  const _EmployeeWorkDateChart({required this.jobs});
+
+  final List<_WorkOrderRecord> jobs;
+
+  @override
+  Widget build(BuildContext context) {
+    final daily = <String, ({int service, int installation, DateTime date})>{};
+    for (final job in jobs) {
+      final date = _fieldWorkDate(job.data());
+      if (date == null) continue;
+      final key =
+          '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+      final current = daily[key] ?? (service: 0, installation: 0, date: date);
+      daily[key] = _fieldWorkIsInstallation(job.data())
+          ? (
+              service: current.service,
+              installation: current.installation + 1,
+              date: date,
+            )
+          : (
+              service: current.service + 1,
+              installation: current.installation,
+              date: date,
+            );
+    }
+    final days = daily.values.toList()
+      ..sort((a, b) => a.date.compareTo(b.date));
+    final peak = days.fold<int>(
+      1,
+      (value, day) => math.max(value, day.service + day.installation),
+    );
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Completed work by date',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Daily service calls and installations for the selected employee and period.',
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                _ChartLegend(color: colors.primary, label: 'Service calls'),
+                const SizedBox(width: 18),
+                _ChartLegend(color: colors.tertiary, label: 'Installations'),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 144,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (final day in days)
+                      SizedBox(
+                        width: 46,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Text(
+                                '${day.service + day.installation}',
+                                style: Theme.of(context).textTheme.labelSmall,
+                              ),
+                              const SizedBox(height: 4),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: SizedBox(
+                                  height: math.max(
+                                    4,
+                                    96 *
+                                        (day.service + day.installation) /
+                                        peak,
+                                  ),
+                                  width: 28,
+                                  child: Column(
+                                    children: [
+                                      if (day.installation > 0)
+                                        Container(
+                                          height: 96 * day.installation / peak,
+                                          color: colors.tertiary,
+                                        ),
+                                      if (day.service > 0)
+                                        Container(
+                                          height: 96 * day.service / peak,
+                                          color: colors.primary,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                '${day.date.day}/${day.date.month}',
+                                style: Theme.of(context).textTheme.labelSmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChartLegend extends StatelessWidget {
+  const _ChartLegend({required this.color, required this.label});
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(3),
+        ),
+      ),
+      const SizedBox(width: 6),
+      Text(label, style: Theme.of(context).textTheme.labelMedium),
+    ],
   );
 }
 
