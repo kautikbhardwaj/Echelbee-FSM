@@ -594,26 +594,10 @@ class _PortalHeader extends StatelessWidget {
             ],
           ),
           const Spacer(),
-          if (screenWidth >= 700)
-            _DesignDirectionSwitcher(palette: palette)
-          else
-            PopupMenuButton<bool>(
-              tooltip: 'Choose design direction',
-              onSelected: _setPortalDesign,
-              itemBuilder: (context) => [
-                CheckedPopupMenuItem<bool>(
-                  value: true,
-                  checked: _isElegantTheme(_portalTheme.value),
-                  child: const Text('Elegant'),
-                ),
-                CheckedPopupMenuItem<bool>(
-                  value: false,
-                  checked: !_isElegantTheme(_portalTheme.value),
-                  child: const Text('Simple'),
-                ),
-              ],
-              icon: Icon(Icons.palette_outlined, color: palette.headerText),
-            ),
+          _DesignDirectionSwitcher(
+            palette: palette,
+            compact: screenWidth < 700,
+          ),
           IconButton(
             tooltip: _isDarkTheme(_portalTheme.value)
                 ? 'Switch to light mode'
@@ -737,9 +721,10 @@ class _PortalHeader extends StatelessWidget {
 }
 
 class _DesignDirectionSwitcher extends StatelessWidget {
-  const _DesignDirectionSwitcher({required this.palette});
+  const _DesignDirectionSwitcher({required this.palette, this.compact = false});
 
   final _PortalThemePalette palette;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -756,12 +741,16 @@ class _DesignDirectionSwitcher extends StatelessWidget {
         children: [
           _DirectionChoice(
             label: 'Elegant',
+            icon: Icons.auto_awesome_outlined,
+            compact: compact,
             selected: selectedElegant,
             palette: palette,
             onTap: () => _setPortalDesign(true),
           ),
           _DirectionChoice(
             label: 'Simple',
+            icon: Icons.view_agenda_outlined,
+            compact: compact,
             selected: !selectedElegant,
             palette: palette,
             onTap: () => _setPortalDesign(false),
@@ -775,12 +764,16 @@ class _DesignDirectionSwitcher extends StatelessWidget {
 class _DirectionChoice extends StatelessWidget {
   const _DirectionChoice({
     required this.label,
+    required this.icon,
+    required this.compact,
     required this.selected,
     required this.palette,
     required this.onTap,
   });
 
   final String label;
+  final IconData icon;
+  final bool compact;
   final bool selected;
   final _PortalThemePalette palette;
   final VoidCallback onTap;
@@ -790,17 +783,33 @@ class _DirectionChoice extends StatelessWidget {
     color: selected ? palette.surface : Colors.transparent,
     borderRadius: BorderRadius.circular(20),
     child: InkWell(
+      excludeFromSemantics: false,
       onTap: onTap,
       borderRadius: BorderRadius.circular(20),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? palette.onSurface : palette.onSurfaceVariant,
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+      child: Tooltip(
+        message: label,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 9 : 12,
+            vertical: compact ? 8 : 7,
           ),
+          child: compact
+              ? Icon(
+                  icon,
+                  size: 16,
+                  semanticLabel: label,
+                  color: selected ? palette.primary : palette.onSurfaceVariant,
+                )
+              : Text(
+                  label,
+                  style: TextStyle(
+                    color: selected
+                        ? palette.onSurface
+                        : palette.onSurfaceVariant,
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
         ),
       ),
     ),
