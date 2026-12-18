@@ -2124,7 +2124,8 @@ class AdminUsersPage extends StatelessWidget {
   ) async {
     final username = '${doc.data()['username'] ?? ''}';
     final role = '${doc.data()['role'] ?? 'employee'}';
-    final isRootAdmin = username.trim().toLowerCase() == 'echelbee' &&
+    final isRootAdmin =
+        username.trim().toLowerCase() == 'echelbee' &&
         const {'admin', 'superadmin'}.contains(role);
     if (!isRootAdmin && !const {'employee', 'admin'}.contains(role)) {
       return false;
@@ -2924,9 +2925,11 @@ class _AttendanceRegularizationPage extends StatefulWidget {
 class _AttendanceRegularizationPageState
     extends State<_AttendanceRegularizationPage> {
   final Set<String> _dates = <String>{};
+  final Set<String> _employeeUids = <String>{};
   final TextEditingController _reasonController = TextEditingController();
-  String? _employeeUid;
   bool _saving = false;
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _availableEmployees =
+      const [];
 
   @override
   void dispose() {
@@ -3017,53 +3020,187 @@ class _AttendanceRegularizationPageState
     }
   }
 
+  Future<void> _chooseEmployees(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> employees,
+  ) async {
+    final selected = await showDialog<Set<String>>(
+      context: context,
+      builder: (dialogContext) {
+        final pending = Set<String>.of(_employeeUids);
+        return StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('Select employees'),
+            content: SizedBox(
+              width: 520,
+              height: 480,
+              child: Column(
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: () => setDialogState(() {
+                            pending
+                              ..clear()
+                              ..addAll(employees.map((doc) => doc.id));
+                          }),
+                          child: const Text('Select all active'),
+                        ),
+                        TextButton(
+                          onPressed: () => setDialogState(pending.clear),
+                          child: const Text('Clear selection'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      children: employees.map((doc) {
+                        final data = doc.data();
+                        return CheckboxListTile(
+                          value: pending.contains(doc.id),
+                          title: Text(
+                            data['fullName'] as String? ?? 'Employee',
+                          ),
+                          subtitle: Text(
+                            'ID ${data['employeeId'] ?? '—'} · @${data['username'] ?? '—'}',
+                          ),
+                          onChanged: (checked) => setDialogState(() {
+                            if (checked == true) {
+                              pending.add(doc.id);
+                            } else {
+                              pending.remove(doc.id);
+                            }
+                          }),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('${pending.length} employee(s) selected'),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, pending),
+                child: const Text('Use selected employees'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (selected != null && mounted) {
+      setState(() {
+        _employeeUids
+          ..clear()
+          ..addAll(selected);
+      });
+    }
+  }
+
+  String _employeeName(String uid) {
+    for (final doc in _availableEmployees) {
+      if (doc.id == uid) return '${doc.data()['fullName'] ?? 'Employee'}';
+    }
+    return 'Employee';
+  }
+
   Future<void> _regularize() async {
-    final uid = _employeeUid;
+    final selectedEmployees = _employeeUids.toSet();
     final dates = _dates.toList()..sort();
     final reason = _reasonController.text.trim();
-    if (uid == null || dates.isEmpty || reason.isEmpty) {
+    if (selectedEmployees.isEmpty || dates.isEmpty || reason.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Select an employee, at least one date, and add a reason.',
+            'Select employees, at least one date, and add a reason.',
           ),
         ),
       );
       return;
     }
+    final names = _availableEmployees
+        .where((doc) => selectedEmployees.contains(doc.id))
+        .map((doc) => '${doc.data()['fullName'] ?? 'Employee'}')
+        .toList();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Regularize ${selectedEmployees.length} employees?'),
+        content: SingleChildScrollView(
+          child: Text(
+            'Mark ${dates.length} selected date(s) as full-day present for:\n\n${names.join('\n')}\n\nOriginal punches remain unchanged. Each correction is logged with the reason.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Regularize selected'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _saving = true);
     try {
-      final result = await callFsmBackend('bulkAttendanceReview', {
-        'userId': uid,
-        'dates': dates,
-        'decision': 'approve_present',
-        'reason': reason,
-      });
-      final results = (result['results'] as List? ?? const [])
-          .whereType<Map>()
-          .map((row) => Map<String, dynamic>.from(row))
-          .toList();
-      final saved = results.where((row) => row['saved'] == true).length;
-      final errors = results
-          .where((row) => row['saved'] != true)
-          .map((row) => '${row['date']}: ${row['message'] ?? 'Could not save'}')
-          .join('\n');
+      var saved = 0;
+      var failed = 0;
+      final errors = <String>[];
+      for (final uid in selectedEmployees) {
+        try {
+          final result = await callFsmBackend('bulkAttendanceReview', {
+            'userId': uid,
+            'dates': dates,
+            'decision': 'approve_present',
+            'reason': reason,
+          });
+          final results = (result['results'] as List? ?? const [])
+              .whereType<Map>()
+              .map((row) => Map<String, dynamic>.from(row))
+              .toList();
+          saved += results.where((row) => row['saved'] == true).length;
+          for (final row in results.where((row) => row['saved'] != true)) {
+            failed++;
+            errors.add(
+              '${_employeeName(uid)} · ${row['date']}: ${row['message'] ?? 'Could not save'}',
+            );
+          }
+        } catch (error) {
+          failed += dates.length;
+          errors.add('${_employeeName(uid)}: $error');
+        }
+      }
       widget.onCompleted();
       if (!mounted) return;
-      if (saved == dates.length) {
+      if (failed == 0) {
         setState(() {
           _dates.clear();
+          _employeeUids.clear();
           _reasonController.clear();
         });
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            errors.isEmpty
-                ? '$saved date(s) marked full-day present.'
-                : '$saved date(s) marked full-day present. Some dates need review: $errors',
+            failed == 0
+                ? '$saved attendance record(s) regularized for ${selectedEmployees.length} employees.'
+                : '$saved record(s) saved; $failed need review. ${errors.take(4).join(' · ')}',
           ),
-          duration: const Duration(seconds: 8),
+          duration: const Duration(seconds: 10),
         ),
       );
     } on FirebaseException catch (error) {
@@ -3114,13 +3251,12 @@ class _AttendanceRegularizationPageState
               ('${b.data()['fullName'] ?? ''}').toLowerCase(),
             ),
           );
+      _availableEmployees = employees;
       if (employees.isEmpty) {
         return const Center(child: Text('No active employees are available.'));
       }
       final employeeIds = employees.map((doc) => doc.id).toSet();
-      final selectedUid = employeeIds.contains(_employeeUid)
-          ? _employeeUid
-          : employees.first.id;
+      _employeeUids.removeWhere((uid) => !employeeIds.contains(uid));
       return ListView(
         padding: const EdgeInsets.all(18),
         children: [
@@ -3140,27 +3276,39 @@ class _AttendanceRegularizationPageState
                     'Mark one or more past dates as a full day present. The original punches remain unchanged; each correction is saved with the administrator and reason.',
                   ),
                   const SizedBox(height: 18),
-                  DropdownButtonFormField<String>(
-                    value: selectedUid,
-                    decoration: const InputDecoration(
-                      labelText: 'Employee',
-                      prefixIcon: Icon(Icons.person_outline),
-                    ),
-                    items: employees
-                        .map(
-                          (doc) => DropdownMenuItem<String>(
-                            value: doc.id,
-                            child: Text(
-                              '${doc.data()['fullName'] ?? 'Employee'} · ${doc.data()['employeeId'] ?? 'No ID'}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: _saving
+                  OutlinedButton.icon(
+                    onPressed: _saving
                         ? null
-                        : (value) => setState(() => _employeeUid = value),
+                        : () => _chooseEmployees(employees),
+                    icon: const Icon(Icons.groups_outlined),
+                    label: Text(
+                      _employeeUids.isEmpty
+                          ? 'Select employees'
+                          : '${_employeeUids.length} employee(s) selected',
+                    ),
                   ),
+                  if (_employeeUids.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: employees
+                          .where((doc) => _employeeUids.contains(doc.id))
+                          .map(
+                            (doc) => InputChip(
+                              label: Text(
+                                '${doc.data()['fullName'] ?? 'Employee'}',
+                              ),
+                              onDeleted: _saving
+                                  ? null
+                                  : () => setState(
+                                      () => _employeeUids.remove(doc.id),
+                                    ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   OutlinedButton.icon(
                     onPressed: _saving ? null : _chooseDates,

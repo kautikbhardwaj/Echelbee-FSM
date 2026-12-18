@@ -19,6 +19,15 @@ Map<String, dynamic> workflowMap(Object? value) =>
     value is Map ? Map<String, dynamic>.from(value) : {};
 List<Map<String, dynamic>> workflowRows(Object? value) =>
     value is List ? value.map(workflowMap).toList() : [];
+String attendanceCalendarCode(Object? value) {
+  final code = '$value'.trim().toUpperCase();
+  if (code == 'REG') return 'P';
+  if (const {'CL', 'SL', 'LOP', 'LEAVE', 'UNPAID LEAVE'}.contains(code)) {
+    return 'L';
+  }
+  return code;
+}
+
 String workflowTime(Object? value) {
   final parsed = value is Timestamp
       ? value.toDate()
@@ -1904,7 +1913,7 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
                                         context: context,
                                         builder: (ctx) => AlertDialog(
                                           title: Text(
-                                            '${r['date']} · ${r['code']}',
+                                            '${r['date']} · ${attendanceCalendarCode(r['code'])}',
                                           ),
                                           content: SingleChildScrollView(
                                             child: Text(
@@ -1935,7 +1944,7 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
                                             ? 'Upcoming'
                                             : r['active'] == false
                                             ? 'Outside service'
-                                            : '${r['code']}${r['late'] == true ? ' · LA' : ''}${r['early'] == true ? ' · ED' : ''}',
+                                            : '${attendanceCalendarCode(r['code'])}${r['late'] == true ? ' · LA' : ''}${r['early'] == true ? ' · ED' : ''}',
                                         style: Theme.of(context)
                                             .textTheme
                                             .labelSmall,
@@ -1952,7 +1961,7 @@ class _AttendanceWorkflowPageState extends State<AttendanceWorkflowPage> {
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 16),
                     child: Text(
-                      'P Present · A Absent · HD Half day · CL Casual · SL Sick · WO Weekly off · H Holiday · LA Late · ED Early · MC Missing check-in · MO Missing checkout · LOP Unpaid · REG Regularized',
+                      'P Present · A Absent · HD Half day · L Leave · WO Weekly off · H Holiday · LA Late · ED Early · MC Missing check-in · MO Missing checkout',
                     ),
                   ),
                 ],
