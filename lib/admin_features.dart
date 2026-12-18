@@ -4487,7 +4487,6 @@ class _EmployeeAttendanceHistoryPageState
       db
           .collection('leaveRequests')
           .where('userId', isEqualTo: widget.employeeUid)
-          .where('status', isEqualTo: 'approved')
           .get(),
     ]);
     final marks = <String, String>{};
@@ -4520,6 +4519,7 @@ class _EmployeeAttendanceHistoryPageState
     }
     for (final doc in results[2].docs) {
       final row = doc.data();
+      if (row['status'] != 'approved') continue;
       final from = row['startDate']?.toString();
       final to = row['endDate']?.toString();
       if (from == null || to == null) continue;
