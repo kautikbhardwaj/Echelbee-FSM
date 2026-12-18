@@ -59,6 +59,7 @@ class AdminOverviewPage extends StatefulWidget {
 }
 
 class _AdminOverviewPageState extends State<AdminOverviewPage> {
+  bool _workspaceHome = false;
   late Future<_AdminDashboardData> _data;
   _AdminDashboardData? _lastGoodData;
   Timer? _refreshTimer;
@@ -166,109 +167,184 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
           children: [
-            _DashboardHero(
-              administratorName: widget.administratorName,
-              date: _todayKey(),
-              onRefresh: _refresh,
-              onOpenAttendance: widget.onOpenAttendance,
-              onOpenFieldWork: () => widget.onOpenFieldOperations('All'),
-              employeeCount: data?.employees,
-              checkedIn: data?.checkedIn,
+            Align(
+              alignment: Alignment.centerRight,
+              child: SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    icon: Icon(Icons.insights_outlined),
+                    label: Text('Insights'),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    icon: Icon(Icons.apps_outlined),
+                    label: Text('Workspace'),
+                  ),
+                ],
+                selected: {_workspaceHome},
+                onSelectionChanged: (selection) =>
+                    setState(() => _workspaceHome = selection.first),
+              ),
             ),
-            const SizedBox(height: 14),
-            WorkflowMachineSummary(onOpen: () => widget.onOpenTab(8)),
-            ListTile(
-              leading: const Icon(Icons.approval_outlined),
-              title: const Text('Monthly attendance approval'),
-              subtitle: const Text(
-                'Review, resolve and lock attendance before payroll',
+            const SizedBox(height: 10),
+            if (_workspaceHome) ...[
+              _DashboardHero(
+                administratorName: widget.administratorName,
+                date: _todayKey(),
+                onRefresh: _refresh,
+                onOpenAttendance: widget.onOpenAttendance,
+                onOpenFieldWork: () => widget.onOpenFieldOperations('All'),
+                employeeCount: data?.employees,
+                checkedIn: data?.checkedIn,
               ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => widget.onOpenTab(9),
-            ),
-            if (snapshot.hasError && data == null) ...[
-              _AdminNotice(
-                text: snapshot.error is FirebaseException
-                    ? firestoreActionError(
-                        snapshot.error as FirebaseException,
-                        'Loading dashboard data',
-                      )
-                    : 'Dashboard data could not be loaded. Check your connection and Admin access.',
-                isError: true,
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (data == null && !snapshot.hasError) ...[
-              const SizedBox(height: 28),
-              const Center(child: CircularProgressIndicator()),
-            ],
-            if (data != null) ...[
-              StreamBuilder<List<Map<String, dynamic>>>(
-                stream: const PrimaryDataStore().watchQuery(
-                  collectionPath: 'lateArrivalPenaltyRequests',
-                  filters: [
-                    {'field': 'status', 'operator': '==', 'value': 'pending'},
-                  ],
-                ),
-                builder: (context, pendingSnapshot) {
-                  final count = pendingSnapshot.data?.length ?? 0;
-                  if (count == 0) return const SizedBox.shrink();
-                  return Card(
-                    color: Theme.of(context).colorScheme.tertiaryContainer,
-                    child: ListTile(
-                      leading: const Icon(Icons.rule_folder_outlined),
-                      title: Text(
-                        '$count late-arrival deduction(s) need review',
-                      ),
-                      subtitle: const Text(
-                        'No leave or payroll deduction is applied until you approve.',
-                      ),
-                      trailing: const Icon(Icons.arrow_forward),
-                      onTap: () => widget.onOpenTab(2),
-                    ),
-                  );
-                },
-              ),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final hrm = _AdminHrmSummary(
-                    data: data,
-                    onOpenTab: widget.onOpenTab,
-                    onOpenAttendance: widget.onOpenAttendance,
-                    onOpenNotifications: widget.onOpenNotifications,
-                  );
-                  final fieldWork = _AdminFieldWorkSummary(
-                    onOpen: widget.onOpenFieldOperations,
-                  );
-                  if (constraints.maxWidth < 980) {
-                    return Column(
-                      children: [hrm, const SizedBox(height: 14), fieldWork],
+              const SizedBox(height: 14),
+              _AdminWorkspaceLauncher(onOpenTab: widget.onOpenTab),
+              const SizedBox(height: 14),
+              if (data != null)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final hrm = _AdminHrmSummary(
+                      data: data,
+                      onOpenTab: widget.onOpenTab,
+                      onOpenAttendance: widget.onOpenAttendance,
+                      onOpenNotifications: widget.onOpenNotifications,
                     );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: hrm),
-                      const SizedBox(width: 14),
-                      Expanded(child: fieldWork),
-                    ],
-                  );
-                },
-              ),
-              if (!data.supportAlertsAvailable) ...[
-                const SizedBox(height: 8),
-                const _AdminNotice(
-                  text: 'Support alert counts are unavailable until the updated Firestore rules are published.',
+                    final fieldWork = _AdminFieldWorkSummary(
+                      onOpen: widget.onOpenFieldOperations,
+                    );
+                    if (constraints.maxWidth < 980) {
+                      return Column(
+                        children: [hrm, const SizedBox(height: 14), fieldWork],
+                      );
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: hrm),
+                        const SizedBox(width: 14),
+                        Expanded(child: fieldWork),
+                      ],
+                    );
+                  },
                 ),
+              if (data == null && !snapshot.hasError)
+                const Center(child: CircularProgressIndicator()),
+              if (snapshot.hasError && data == null)
+                _AdminNotice(
+                  text: snapshot.error is FirebaseException
+                      ? firestoreActionError(
+                          snapshot.error as FirebaseException,
+                          'Loading dashboard data',
+                        )
+                      : 'Dashboard data could not be loaded. Check your connection and Admin access.',
+                  isError: true,
+                ),
+            ] else ...[
+              _DashboardHero(
+                administratorName: widget.administratorName,
+                date: _todayKey(),
+                onRefresh: _refresh,
+                onOpenAttendance: widget.onOpenAttendance,
+                onOpenFieldWork: () => widget.onOpenFieldOperations('All'),
+                employeeCount: data?.employees,
+                checkedIn: data?.checkedIn,
+              ),
+              const SizedBox(height: 14),
+              WorkflowMachineSummary(onOpen: () => widget.onOpenTab(8)),
+              ListTile(
+                leading: const Icon(Icons.approval_outlined),
+                title: const Text('Monthly attendance approval'),
+                subtitle: const Text(
+                  'Review, resolve and lock attendance before payroll',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => widget.onOpenTab(9),
+              ),
+              if (snapshot.hasError && data == null) ...[
+                _AdminNotice(
+                  text: snapshot.error is FirebaseException
+                      ? firestoreActionError(
+                          snapshot.error as FirebaseException,
+                          'Loading dashboard data',
+                        )
+                      : 'Dashboard data could not be loaded. Check your connection and Admin access.',
+                  isError: true,
+                ),
+                const SizedBox(height: 12),
               ],
+              if (data == null && !snapshot.hasError) ...[
+                const SizedBox(height: 28),
+                const Center(child: CircularProgressIndicator()),
+              ],
+              if (data != null) ...[
+                StreamBuilder<List<Map<String, dynamic>>>(
+                  stream: const PrimaryDataStore().watchQuery(
+                    collectionPath: 'lateArrivalPenaltyRequests',
+                    filters: [
+                      {'field': 'status', 'operator': '==', 'value': 'pending'},
+                    ],
+                  ),
+                  builder: (context, pendingSnapshot) {
+                    final count = pendingSnapshot.data?.length ?? 0;
+                    if (count == 0) return const SizedBox.shrink();
+                    return Card(
+                      color: Theme.of(context).colorScheme.tertiaryContainer,
+                      child: ListTile(
+                        leading: const Icon(Icons.rule_folder_outlined),
+                        title: Text(
+                          '$count late-arrival deduction(s) need review',
+                        ),
+                        subtitle: const Text(
+                          'No leave or payroll deduction is applied until you approve.',
+                        ),
+                        trailing: const Icon(Icons.arrow_forward),
+                        onTap: () => widget.onOpenTab(2),
+                      ),
+                    );
+                  },
+                ),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final hrm = _AdminHrmSummary(
+                      data: data,
+                      onOpenTab: widget.onOpenTab,
+                      onOpenAttendance: widget.onOpenAttendance,
+                      onOpenNotifications: widget.onOpenNotifications,
+                    );
+                    final fieldWork = _AdminFieldWorkSummary(
+                      onOpen: widget.onOpenFieldOperations,
+                    );
+                    if (constraints.maxWidth < 980) {
+                      return Column(
+                        children: [hrm, const SizedBox(height: 14), fieldWork],
+                      );
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: hrm),
+                        const SizedBox(width: 14),
+                        Expanded(child: fieldWork),
+                      ],
+                    );
+                  },
+                ),
+                if (!data.supportAlertsAvailable) ...[
+                  const SizedBox(height: 8),
+                  const _AdminNotice(
+                    text: 'Support alert counts are unavailable until the updated Firestore rules are published.',
+                  ),
+                ],
+              ],
+              const SizedBox(height: 14),
+              AdminSalesSummary(onOpen: widget.onOpenSalesCenter),
+              const SizedBox(height: 12),
+              AdminMarketingSummary(
+                onOpen: widget.onOpenSalesCenter,
+                administratorUid: FirebaseAuth.instance.currentUser?.uid ?? '',
+              ),
             ],
-            const SizedBox(height: 14),
-            AdminSalesSummary(onOpen: widget.onOpenSalesCenter),
-            const SizedBox(height: 12),
-            AdminMarketingSummary(
-              onOpen: widget.onOpenSalesCenter,
-              administratorUid: FirebaseAuth.instance.currentUser?.uid ?? '',
-            ),
           ],
         ),
       );
@@ -382,6 +458,130 @@ class _AdminDashboardData {
   final int pendingLatePenalties;
   final int supportAlerts;
   final bool supportAlertsAvailable;
+}
+
+class _AdminWorkspaceLauncher extends StatelessWidget {
+  const _AdminWorkspaceLauncher({required this.onOpenTab});
+
+  final AdminTabCallback onOpenTab;
+
+  static const _items = <(String, String, IconData, int)>[
+    ('Dashboard', 'Today at a glance', Icons.dashboard_outlined, 0),
+    ('Employees', 'Team and attendance', Icons.people_outline, 1),
+    ('Leave', 'Requests and balances', Icons.event_note_outlined, 2),
+    ('Field Work', 'Service and installation', Icons.handyman_outlined, 3),
+    ('Sales', 'Leads, tenders and quotes', Icons.auto_graph_rounded, 4),
+    ('Communications', 'Calls and messages', Icons.forum_outlined, 5),
+    (
+      'Location Tracking',
+      'Team location and routes',
+      Icons.location_searching_outlined,
+      6,
+    ),
+    ('More', 'Payroll and administration', Icons.grid_view_rounded, 7),
+    ('Machines', 'Customer machine records', Icons.print_outlined, 8),
+    (
+      'Attendance approval',
+      'Review and regularize',
+      Icons.approval_outlined,
+      9,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Your workspace',
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Open any area directly',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final columns = constraints.maxWidth >= 1100
+                    ? 5
+                    : constraints.maxWidth >= 680
+                    ? 4
+                    : constraints.maxWidth >= 430
+                    ? 3
+                    : 2;
+                return GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: _items.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    mainAxisExtent: 98,
+                  ),
+                  itemBuilder: (context, index) {
+                    final (title, subtitle, icon, tab) = _items[index];
+                    return Material(
+                      color: scheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(16),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () => onOpenTab(tab),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Icon(icon, color: scheme.primary, size: 22),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _AdminHrmSummary extends StatelessWidget {

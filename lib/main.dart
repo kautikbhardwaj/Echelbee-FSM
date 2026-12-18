@@ -41,7 +41,7 @@ part 'password_sign_in.dart';
 const _supportEmail = 'support@echelbee.in';
 const _secureStorage = FlutterSecureStorage();
 const _employeeSessionLease = Duration(hours: 24);
-const _employeeAppVersion = '1.1.57+74';
+const _employeeAppVersion = '1.1.60+77';
 
 String _createSessionId() {
   final random = math.Random.secure();
@@ -498,7 +498,10 @@ class EchElBeeApp extends StatelessWidget {
         fillColor: palette.surface,
         labelStyle: TextStyle(color: palette.onSurfaceVariant, fontSize: 15),
         hintStyle: TextStyle(color: palette.onSurfaceVariant, fontSize: 15),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 15,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(palette.isElegant ? 17 : 11),
           borderSide: BorderSide(color: palette.outline),
@@ -557,15 +560,24 @@ class EchElBeeApp extends StatelessWidget {
         labelColor: palette.primary,
         unselectedLabelColor: palette.onSurfaceVariant,
         labelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-        unselectedLabelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+        ),
         indicatorColor: palette.primary,
       ),
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
         backgroundColor: palette.surface,
         selectedItemColor: palette.primary,
         unselectedItemColor: palette.onSurfaceVariant,
-        selectedLabelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-        unselectedLabelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        selectedLabelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+        ),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
         type: BottomNavigationBarType.fixed,
       ),
       dialogTheme: DialogThemeData(
@@ -5329,6 +5341,8 @@ class DashboardTab extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 22),
+        _EmployeeWorkspaceLauncher(onNavigate: onNavigate),
+        const SizedBox(height: 22),
         const _SectionTitle(
           title: 'Quick actions',
           subtitle: 'Common tasks for your day',
@@ -5363,6 +5377,152 @@ class DashboardTab extends StatelessWidget {
           onTap: () => onNavigate(4),
         ),
       ],
+    );
+  }
+}
+
+class _EmployeeWorkspaceLauncher extends StatefulWidget {
+  const _EmployeeWorkspaceLauncher({required this.onNavigate});
+
+  final ValueChanged<int> onNavigate;
+
+  @override
+  State<_EmployeeWorkspaceLauncher> createState() =>
+      _EmployeeWorkspaceLauncherState();
+}
+
+class _EmployeeWorkspaceLauncherState
+    extends State<_EmployeeWorkspaceLauncher> {
+  bool _showAllTabs = false;
+
+  static const _details = <(String, String, IconData)>[
+    ('Home', 'Daily overview', Icons.home_outlined),
+    ('Attendance', 'Punches and calendar', Icons.fact_check_outlined),
+    ('Leave', 'Apply and check status', Icons.event_note_outlined),
+    ('My work', 'Assigned service calls', Icons.assignment_outlined),
+    ('Profile', 'Your account details', Icons.person_outline),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 900
+            ? 5
+            : constraints.maxWidth >= 560
+            ? 3
+            : 2;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Your workspace',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      Text(
+                        'Jump straight to any part of the app',
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Overview')),
+                    ButtonSegment(
+                      value: true,
+                      icon: Icon(Icons.apps_outlined),
+                      label: Text('All tabs'),
+                    ),
+                  ],
+                  selected: {_showAllTabs},
+                  onSelectionChanged: (selection) =>
+                      setState(() => _showAllTabs = selection.first),
+                ),
+              ],
+            ),
+            if (_showAllTabs) ...[
+              const SizedBox(height: 10),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: _details.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                  mainAxisExtent: 92,
+                ),
+                itemBuilder: (context, index) {
+                  final (title, subtitle, icon) = _details[index];
+                  return Material(
+                    color: scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(16),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => widget.onNavigate(index),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(
+                          children: [
+                            Icon(
+                              icon,
+                              color: const Color(0xFF167D70),
+                              size: 24,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    subtitle,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right,
+                              size: 18,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
