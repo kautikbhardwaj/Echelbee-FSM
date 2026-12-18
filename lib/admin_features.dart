@@ -4443,6 +4443,11 @@ class _EmployeeAttendanceHistoryPageState
   static const int _locationPageSize = 100;
 
   DateTime _selectedDay = indiaBusinessTime(DateTime.now());
+  late DateTime _calendarMonth = DateTime(
+    _selectedDay.year,
+    _selectedDay.month,
+  );
+  late Future<Map<String, String>> _calendarMarksFuture;
   DateTimeRange? _locationRange;
   String _locationSourceFilter = 'all';
   String _locationStatusFilter = 'all';
@@ -4461,7 +4466,268 @@ class _EmployeeAttendanceHistoryPageState
   void initState() {
     super.initState();
     _historyFuture = _loadInitialDay();
+    _calendarMarksFuture = _loadCalendarMarks(_calendarMonth);
   }
+
+  Future<Map<String, String>> _loadCalendarMarks(DateTime month) async {
+    final start = _keyFromDate(DateTime(month.year, month.month, 1));
+    final end = _keyFromDate(DateTime(month.year, month.month + 1, 0));
+    final db = FirebaseFirestore.instance;
+    final results = await Future.wait([
+      db
+          .collection('attendance')
+          .where('workDate', isGreaterThanOrEqualTo: start)
+          .where('workDate', isLessThanOrEqualTo: end)
+          .get(),
+      db
+          .collection('attendanceDays')
+          .where('workDate', isGreaterThanOrEqualTo: start)
+          .where('workDate', isLessThanOrEqualTo: end)
+          .get(),
+      db
+          .collection('leaveRequests')
+          .where('userId', isEqualTo: widget.employeeUid)
+          .where('status', isEqualTo: 'approved')
+          .get(),
+    ]);
+    final marks = <String, String>{};
+    for (final doc in results[1].docs) {
+      final row = doc.data();
+      if (row['userId'] != widget.employeeUid) continue;
+      final date = row['workDate']?.toString();
+      final status = (row['attendanceStatus'] ?? '').toString().toLowerCase();
+      if (date == null || date.compareTo(start) < 0 || date.compareTo(end) > 0)
+        continue;
+      if (status.contains('half'))
+        marks[date] = 'HD';
+      else if (status.contains('leave'))
+        marks[date] = 'L';
+      else if (status.contains('absent'))
+        marks[date] = 'A';
+      else if (status.isNotEmpty)
+        marks[date] = 'P';
+    }
+    for (final doc in results[0].docs) {
+      final row = doc.data();
+      if (row['userId'] != widget.employeeUid || row['voided'] == true)
+        continue;
+      final date = row['workDate']?.toString();
+      if (date == null || date.compareTo(start) < 0 || date.compareTo(end) > 0)
+        continue;
+      if (row['eventType'] == 'checkIn' || row['eventType'] == 'checkOut') {
+        marks[date] = 'P';
+      }
+    }
+    for (final doc in results[2].docs) {
+      final row = doc.data();
+      final from = row['startDate']?.toString();
+      final to = row['endDate']?.toString();
+      if (from == null || to == null) continue;
+      final first = from.compareTo(start) < 0 ? start : from;
+      final last = to.compareTo(end) > 0 ? end : to;
+      if (first.compareTo(last) > 0) continue;
+      var day = DateTime.parse(first);
+      final lastDay = DateTime.parse(last);
+      while (!day.isAfter(lastDay)) {
+        final key = _keyFromDate(day);
+        if (marks[key] != 'P') {
+          final portion = row['leavePortion']?.toString() ?? 'full';
+          marks[key] = portion == 'full' ? 'L' : 'HD';
+        }
+        day = day.add(const Duration(days: 1));
+      }
+    }
+    final today = indiaBusinessTime(DateTime.now());
+    for (
+      var day = DateTime(month.year, month.month, 1);
+      day.month == month.month;
+      day = day.add(const Duration(days: 1))
+    ) {
+      final key = _keyFromDate(day);
+      if (day.isBefore(DateTime(today.year, today.month, today.day)) &&
+          day.weekday != DateTime.sunday &&
+          !marks.containsKey(key)) {
+        marks[key] = 'A';
+      }
+    }
+    return marks;
+  }
+
+  void _changeCalendarMonth(int offset) {
+    final next = DateTime(_calendarMonth.year, _calendarMonth.month + offset);
+    final today = indiaBusinessTime(DateTime.now());
+    if (next.isAfter(DateTime(today.year, today.month))) return;
+    setState(() {
+      _calendarMonth = next;
+      _calendarMarksFuture = _loadCalendarMarks(next);
+    });
+  }
+
+  Widget _attendanceCalendar() => FutureBuilder<Map<String, String>>(
+    future: _calendarMarksFuture,
+    builder: (context, snapshot) {
+      final marks = snapshot.data ?? const <String, String>{};
+      final first = DateTime(_calendarMonth.year, _calendarMonth.month, 1);
+      final leading = first.weekday % 7;
+      final days = DateTime(
+        _calendarMonth.year,
+        _calendarMonth.month + 1,
+        0,
+      ).day;
+      final cells = ((leading + days + 6) ~/ 7) * 7;
+      final theme = Theme.of(context);
+      Color markColor(String? code) => switch (code) {
+        'P' => const Color(0xFF16845B),
+        'A' => theme.colorScheme.error,
+        'HD' => const Color(0xFFB7791F),
+        'L' => theme.colorScheme.primary,
+        _ => theme.colorScheme.onSurfaceVariant,
+      };
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: () => _changeCalendarMonth(-1),
+                    icon: const Icon(Icons.chevron_left),
+                    tooltip: 'Previous month',
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        '${_monthName(_calendarMonth.month)} ${_calendarMonth.year}',
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => _changeCalendarMonth(1),
+                    icon: const Icon(Icons.chevron_right),
+                    tooltip: 'Next month',
+                  ),
+                ],
+              ),
+              Row(
+                children: ['S', 'M', 'T', 'W', 'T', 'F', 'S']
+                    .map(
+                      (d) => Expanded(
+                        child: Center(
+                          child: Text(
+                            d,
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: 4),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: cells,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 7,
+                  childAspectRatio: 1.02,
+                ),
+                itemBuilder: (context, index) {
+                  final number = index - leading + 1;
+                  if (number < 1 || number > days)
+                    return const SizedBox.shrink();
+                  final date = DateTime(
+                    _calendarMonth.year,
+                    _calendarMonth.month,
+                    number,
+                  );
+                  final key = _keyFromDate(date);
+                  final code = marks[key];
+                  final selected = key == _workDate;
+                  return Tooltip(
+                    message: code == null ? key : '$key · $code',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: () => _reloadHistory(selectedDay: date),
+                      child: Container(
+                        margin: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? theme.colorScheme.primaryContainer
+                              : null,
+                          borderRadius: BorderRadius.circular(9),
+                          border: selected
+                              ? Border.all(
+                                  color: theme.colorScheme.primary,
+                                  width: 1.5,
+                                )
+                              : null,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '$number',
+                              style: TextStyle(
+                                fontWeight: selected
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                            if (code != null)
+                              Container(
+                                margin: const EdgeInsets.only(top: 2),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: markColor(code)
+                                      .withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  code,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.bold,
+                                    color: markColor(code),
+                                  ),
+                                ),
+                              )
+                            else
+                              const SizedBox(height: 14),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              if (snapshot.hasError)
+                const Text('Attendance markings could not be loaded.'),
+              const SizedBox(height: 6),
+              const Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  _CalendarLegend(color: Color(0xFF16845B), label: 'P Present'),
+                  _CalendarLegend(color: Color(0xFFB3261E), label: 'A Absent'),
+                  _CalendarLegend(
+                    color: Color(0xFFB7791F),
+                    label: 'HD Half day',
+                  ),
+                  _CalendarLegend(color: Color(0xFF6750A4), label: 'L Leave'),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 
   Future<_EmployeeDayHistory> _loadInitialDay() async {
     final page = await _loadDay();
@@ -4478,7 +4744,14 @@ class _EmployeeAttendanceHistoryPageState
     bool clearLocationRange = false,
   }) {
     setState(() {
-      if (selectedDay != null) _selectedDay = selectedDay;
+      if (selectedDay != null) {
+        _selectedDay = selectedDay;
+        if (selectedDay.year != _calendarMonth.year ||
+            selectedDay.month != _calendarMonth.month) {
+          _calendarMonth = DateTime(selectedDay.year, selectedDay.month);
+          _calendarMarksFuture = _loadCalendarMarks(_calendarMonth);
+        }
+      }
       if (clearLocationRange) {
         _locationRange = null;
       } else if (locationRange != null) {
@@ -5177,17 +5450,7 @@ class _EmployeeAttendanceHistoryPageState
           employeeUid: widget.employeeUid,
           administratorUid: widget.administratorUid,
         ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: CalendarDatePicker(
-              initialDate: _selectedDay,
-              firstDate: DateTime(2020),
-              lastDate: DateTime.now(),
-              onDateChanged: (date) => _reloadHistory(selectedDay: date),
-            ),
-          ),
-        ),
+        _attendanceCalendar(),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
           child: Row(
