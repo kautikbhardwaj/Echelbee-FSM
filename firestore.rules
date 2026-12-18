@@ -27,6 +27,16 @@ service cloud.firestore {
         && (employeeData().get('exitDateAt', null) == null
           || request.time < employeeData().exitDateAt);
     }
+    function locationTrackableAccountActive() {
+      return signedIn()
+        && exists(userDoc(request.auth.uid))
+        && employeeData().accountStatus == 'active'
+        && employeeData().get('isDeleted', false) != true
+        && employeeData().role in ['employee', 'admin']
+        && employeeData().username != 'echelbee'
+        && (employeeData().get('exitDateAt', null) == null
+          || request.time < employeeData().exitDateAt);
+    }
     function employeeWithinExitGrace() {
       return signedIn()
         && exists(userDoc(request.auth.uid))
@@ -66,6 +76,9 @@ service cloud.firestore {
     }
     function activeEmployee() {
       return employeeAccountActive() && employeeSessionActive();
+    }
+    function activeLocationAccount() {
+      return locationTrackableAccountActive() && employeeSessionActive();
     }
     function validLocationCheckIn(uid, workDate) {
       let checkInPath = /databases/$(database)/documents/attendance/$(uid + '_' + workDate + '_in');
@@ -184,7 +197,7 @@ service cloud.firestore {
       return employeeWithinExitGrace() && employeeSessionActive();
     }
     function canClaimEmployeeSession() {
-      return employeeAccountActive() || employeeWithinExitGrace();
+      return employeeAccountActive() || employeeWithinExitGrace() || locationTrackableAccountActive();
     }
     function validProfile() {
       return request.resource.data.keys().hasAll([
@@ -389,7 +402,9 @@ service cloud.firestore {
           && archive.latest.archivedAt == request.time
           && archive.latest.archivedByUid == request.auth.uid;
       }
-      allow create: if attendanceEditable(request.resource.data.userId, request.resource.data.workDate) && activeEmployee() && validEmployeePunch();
+      allow create: if attendanceEditable(request.resource.data.userId, request.resource.data.workDate)
+        && ((activeEmployee() && validEmployeePunch())
+          || (activeLocationAccount() && request.resource.data.userId == request.auth.uid && validEmployeePunch()));
       allow create: if attendanceEditable(request.resource.data.userId, request.resource.data.workDate) && admin()
         && (validAdminApprovedPunch() || validAdminStandardPunch());
       allow update: if attendanceEditable(resource.data.userId, resource.data.workDate) && admin() && resource.data.get('networkStatus','') == 'offline'
@@ -1362,7 +1377,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt','lastActivityAt'])
         && request.resource.data.updatedAt == request.time
         && request.resource.data.lastActivityAt == request.time;
-      allow delete: if self(uid) && employeeSessionActive();
+      allow delete: if self(uid) && activeLocationAccount();
     }
 
     match /employeeSessionEvents/{eventId} {
@@ -1445,7 +1460,7 @@ service cloud.firestore {
     match /locationAttemptEvents/{attemptId} {
       allow get, list: if admin();
       allow create: if (
-          activeEmployee()
+          activeLocationAccount()
           && request.resource.data.source in ['automatic', 'employee_manual_response']
           && request.resource.data.userId == request.auth.uid
           && request.resource.data.sessionId == get(
@@ -1639,15 +1654,15 @@ service cloud.firestore {
           || request.resource.data.source in ['automatic', 'admin_fetch']);
       }
       // The encrypted outbox checks a deterministic ID before its first upload.
-      allow get: if activeEmployee() && locationId.matches('^' + request.auth.uid + '_(auto|request|punch)_[A-Za-z0-9_-]+$')
+      allow get: if activeLocationAccount() && locationId.matches('^' + request.auth.uid + '_(auto|request|punch)_[A-Za-z0-9_-]+$')
         && !exists(/databases/$(database)/documents/locations/$(locationId));
       allow read: if admin()
-        || (activeEmployee() && resource.data.userId == request.auth.uid);
-      allow create: if activeEmployee()
+        || (activeLocationAccount() && resource.data.userId == request.auth.uid);
+      allow create: if activeLocationAccount()
         && request.resource.data.userId == request.auth.uid
         && validAttendanceSession()
         && (validCurrentLocationSchema() || validLegacyLocationSchema());
-      allow update: if activeEmployee()
+      allow update: if activeLocationAccount()
         && resource.data.userId == request.auth.uid
         && locationSessionMatches(resource.data.authSessionId)
         && request.resource.data.authSessionId == resource.data.authSessionId
@@ -1780,11 +1795,11 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time;
       }
       allow get, list: if admin()
-        || (activeEmployee() && request.auth.uid == uid);
-      allow create: if activeEmployee()
+        || (activeLocationAccount() && request.auth.uid == uid);
+      allow create: if activeLocationAccount()
         && request.auth.uid == uid
         && validNewCurrentLocation();
-      allow update: if activeEmployee()
+      allow update: if activeLocationAccount()
         && request.auth.uid == uid
         && ((validNewCurrentLocation()
             && request.resource.data.capturedAt is timestamp
@@ -1825,7 +1840,7 @@ service cloud.firestore {
         && (!exists(checkOutPath)
           || get(checkOutPath).data.get('voided', false) == true);
       }
-      allow get: if admin() || (activeEmployee() && request.auth.uid == uid);
+      allow get: if admin() || (activeLocationAccount() && request.auth.uid == uid);
       allow list: if admin();
       allow create: if admin() && validNewActiveOverride();
       allow update: if admin() && (
@@ -1951,7 +1966,7 @@ service cloud.firestore {
         && request.resource.data.attemptDate is string
         && request.resource.data.attemptDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
       }
-      allow get: if admin() || (activeEmployee() && request.auth.uid == uid);
+      allow get: if admin() || (activeLocationAccount() && request.auth.uid == uid);
       allow list: if admin();
       allow create: if admin()
         && validNewAdminRequest()
@@ -1994,7 +2009,7 @@ service cloud.firestore {
             && request.resource.data.consecutiveFailureCount
               == resource.data.get('consecutiveFailureCount', 0))
         );
-      allow update: if activeEmployee()
+      allow update: if activeLocationAccount()
         && request.auth.uid == uid
         && resource.data.userId == uid
         && resource.data.status == 'pending'
@@ -2053,9 +2068,9 @@ service cloud.firestore {
         && request.resource.data.reportedAt == request.time;
     }
     match /monitoringPreferences/{uid} {
-      allow get: if admin() || (activeEmployee() && request.auth.uid == uid);
+      allow get: if admin() || (activeLocationAccount() && request.auth.uid == uid);
       allow list: if admin();
-      allow create, update: if activeEmployee()
+      allow create, update: if activeLocationAccount()
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly([
           'userId', 'locationEnabled', 'callsEnabled', 'updatedAt'

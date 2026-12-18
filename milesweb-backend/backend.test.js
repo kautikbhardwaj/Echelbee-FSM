@@ -105,6 +105,27 @@ test("password login, same-install upgrade, second device denial, admin revocati
   assert.notEqual(next.sessionId, result.sessionId);
 });
 
+test("non-root administrator can register a tracked mobile session; echelbee cannot", async () => {
+  const suffix = randomBytes(8).toString("hex");
+  const adminUid = `tracked-admin-${suffix}`;
+  const rootUid = `tracked-root-${suffix}`;
+  const password = hex();
+  const adminEmail = `${adminUid}@example.invalid`;
+  await getAuth().createUser({ uid: adminUid, email: adminEmail, password });
+  await getAuth().createUser({ uid: rootUid, email: `${rootUid}@example.invalid`, password });
+  await db.doc(`users/${adminUid}`).set({ username: "pramod", role: "admin", accountStatus: "active" });
+  await db.doc(`users/${rootUid}`).set({ username: "echelbee", role: "admin", accountStatus: "active" });
+  const data = { deviceId: hex(), hardwareDeviceId: hex(), proof: hex(), deviceLabel: "Admin phone", platform: "android", appVersion: "61" };
+  const adminToken = await getAuth().verifyIdToken(await login("signInWithPassword", { email: adminEmail, password }));
+  const session = await backend.claimEmployeeDevice.run({ auth: { uid: adminUid, token: adminToken }, data });
+  assert.equal(session.sessionId.length, 64);
+  const rootToken = await getAuth().verifyIdToken(await login("signInWithPassword", { email: `${rootUid}@example.invalid`, password }));
+  await assert.rejects(
+    backend.claimEmployeeDevice.run({ auth: { uid: rootUid, token: rootToken }, data: { ...data, deviceId: hex(), hardwareDeviceId: hex(), proof: hex() } }),
+    { code: "permission-denied" },
+  );
+});
+
 test("administrator passwords can be reset by another admin while echelbee stays support-only", async () => {
   const suffix = randomBytes(8).toString("hex");
   const actorUid = `reset-actor-${suffix}`;

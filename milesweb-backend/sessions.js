@@ -60,7 +60,8 @@ function createSessionService({ db, authApi }) {
       const p = profile.data() || {};
       const now = Date.now();
       if (
-        p.role !== "employee" ||
+        !["employee", "admin"].includes(String(p.role || "").toLowerCase()) ||
+        (String(p.username || "").trim().toLowerCase() === "echelbee") ||
         p.accountStatus !== "active" ||
         p.isDeleted ||
         (p.exitDateAt &&
@@ -141,10 +142,9 @@ function createSessionService({ db, authApi }) {
     const uid = data?.uid;
     if (
       typeof uid !== "string" ||
-      !/^[A-Za-z0-9_-]{1,128}$/.test(uid) ||
-      uid === auth.uid
+      !/^[A-Za-z0-9_-]{1,128}$/.test(uid)
     )
-      throw new ApiError("invalid-argument", "Choose an employee.");
+      throw new ApiError("invalid-argument", "Choose an account.");
     const audit = db.collection("auditLogs").doc();
     await db.runTransaction(async (tx) => {
       const [actor, target] = await tx.getAll(

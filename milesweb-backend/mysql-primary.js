@@ -183,6 +183,39 @@ function createMysqlPrimaryActions(store) {
     if (!event || typeof event !== "object" || Array.isArray(event)) {
       throw new ApiError("invalid-argument", "The offline event is invalid.");
     }
+    if (who.admin && (event.type === "location_capture" || String(event.type || "").startsWith("attendance_"))) {
+      if (String(who.profile.username || "").trim().toLowerCase() === "echelbee") {
+        throw new ApiError("permission-denied", "This account is excluded from work location and attendance tracking.");
+      }
+      const session = await store.getDocument(`activeEmployeeSessions/${who.uid}`);
+      if (session?.data?.status !== "active" || !auth.token?.fsmSession || session.data.sessionId !== auth.token.fsmSession) {
+        throw new ApiError("unauthenticated", "This administrator device session is no longer active.");
+      }
+      if (event.type === "location_capture") {
+        const payload = event.payload || {};
+        const day = payload.workDate;
+        if (payload.authSessionId !== auth.token.fsmSession || !/^\d{4}-\d{2}-\d{2}$/.test(day || "")) {
+          throw new ApiError("permission-denied", "A location fix must belong to this signed-in shift.");
+        }
+        const checkIn = await store.getDocument(`attendance/${who.uid}_${day}_in`);
+        const checkOut = await store.getDocument(`attendance/${who.uid}_${day}_out`);
+        const captured = parseDate(payload.capturedAt || event.occurredAt);
+        const start = parseDate(checkIn?.data?.eventAt);
+        const end = checkOut?.data?.voided !== true ? parseDate(checkOut?.data?.eventAt) : null;
+        if (!checkIn || checkIn.data?.voided === true || start === null || captured === null || captured < start || captured > Date.now() + 60000) {
+          throw new ApiError("permission-denied", "Location is only accepted during a checked-in shift.");
+        }
+        if (end !== null && (!Number.isFinite(end) || captured > end)) {
+          const override = await store.getDocument(`locationOverrides/${who.uid}`);
+          const row = override?.data || {};
+          const enabled = parseDate(row.enabledAt);
+          const expires = parseDate(row.expiresAt);
+          if (end === null || enabled === null || expires === null || captured < end || captured < enabled || captured > expires || expires > enabled + 86400000 || row.workDate !== day || row.status !== "active") {
+            throw new ApiError("permission-denied", "Location collection ended at checkout.");
+          }
+        }
+      }
+    }
     try {
       return await store.appendSyncEvent({
         eventId: event.eventId,

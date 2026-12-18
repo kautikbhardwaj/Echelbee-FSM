@@ -1242,8 +1242,15 @@ class AdminShell extends StatefulWidget {
   State<AdminShell> createState() => _AdminShellState();
 }
 
-class _AdminShellState extends State<AdminShell> {
+class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   int _index = 0;
+  String _adminShiftSessionId = '';
+  String? _adminShiftDeviceId;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
+  _adminShiftSessionSubscription;
+  Timer? _adminShiftHeartbeat;
+  bool _adminShiftReady = false;
+  bool _adminShiftClaiming = false;
   final _employeeAttendanceKey = GlobalKey<_AdminEmployeeAttendancePageState>();
   Timer? _trashPurgeTimer;
   Timer? _monthlyPayrollTimer;
@@ -1254,6 +1261,8 @@ class _AdminShellState extends State<AdminShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (_canAdminUseLocation) unawaited(_initializeAdminShift());
     final notificationLink = kIsWeb
         ? Uri.base.queryParameters['notification']
         : null;
@@ -1283,6 +1292,182 @@ class _AdminShellState extends State<AdminShell> {
       const Duration(hours: 6),
       (_) => _purgeTrash(),
     );
+  }
+
+  bool get _canAdminUseLocation =>
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android &&
+      '${widget.profile['username'] ?? ''}'.trim().toLowerCase() != 'echelbee';
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _adminShiftReady) {
+      unawaited(_heartbeatAdminShift());
+      unawaited(_resumeAdminShiftMonitoring());
+    }
+  }
+
+  Future<void> _initializeAdminShift() async {
+    if (_adminShiftClaiming || _adminShiftReady || !_canAdminUseLocation)
+      return;
+    _adminShiftClaiming = true;
+    try {
+      final uid = widget.user.uid;
+      final native = const MethodChannel('in.echelbee.fsm/monitoring');
+      final device = await native.invokeMapMethod<String, dynamic>(
+        'getStableDeviceProfile',
+        {'uid': uid},
+      );
+      final hardwareId = device?['deviceId'] as String?;
+      final deviceKey = 'registered_employee_device_${widget.user.uid}';
+      var deviceId = await _secureStorage.read(key: deviceKey);
+      if (deviceId == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(deviceId)) {
+        deviceId =
+            hardwareId != null && RegExp(r'^[0-9a-f]{64}$').hasMatch(hardwareId)
+            ? hardwareId
+            : _createSessionId();
+        await _secureStorage.write(key: deviceKey, value: deviceId);
+      }
+      final proofKey = 'employee_installation_proof_$uid';
+      var proof = await _secureStorage.read(key: proofKey);
+      if (proof == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(proof)) {
+        proof = _createSessionId();
+        await _secureStorage.write(key: proofKey, value: proof);
+      }
+      final result = await callFsmBackend('claimEmployeeDevice', {
+        'deviceId': deviceId,
+        'hardwareDeviceId': deviceId,
+        'proof': proof,
+        'deviceLabel': (device?['deviceLabel'] as String? ?? 'Android device')
+            .characters
+            .take(100)
+            .toString(),
+        'appVersion': _employeeAppVersion,
+        'platform': 'android',
+      });
+      final token = result['token'] as String?;
+      if (token != null)
+        await FirebaseAuth.instance.signInWithCustomToken(token);
+      if (!mounted) return;
+      _adminShiftDeviceId = deviceId;
+      _adminShiftSessionId = result['sessionId'] as String;
+      final reference = FirebaseFirestore.instance
+          .collection('activeEmployeeSessions')
+          .doc(uid);
+      _adminShiftSessionSubscription = reference.snapshots().listen((snapshot) {
+        if (!mounted || snapshot.metadata.isFromCache) return;
+        if (!snapshot.exists ||
+            snapshot.data()?['sessionId'] != _adminShiftSessionId) {
+          unawaited(_endAdminShiftSession(stopMonitoring: true));
+        }
+      });
+      setState(() => _adminShiftReady = true);
+      _adminShiftHeartbeat = Timer.periodic(
+        const Duration(minutes: 10),
+        (_) => unawaited(_heartbeatAdminShift()),
+      );
+      await _resumeAdminShiftMonitoring();
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          _adminShiftReady = false;
+          _adminShiftClaiming = false;
+        });
+      if (mounted) {
+        Future<void>.delayed(const Duration(seconds: 20), () {
+          if (mounted && !_adminShiftReady) unawaited(_initializeAdminShift());
+        });
+      }
+    } finally {
+      _adminShiftClaiming = false;
+    }
+  }
+
+  Future<void> _heartbeatAdminShift() async {
+    if (!_adminShiftReady || _adminShiftDeviceId == null) return;
+    final reference = FirebaseFirestore.instance
+        .collection('activeEmployeeSessions')
+        .doc(widget.user.uid);
+    try {
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final snapshot = await transaction.get(reference);
+        if (!snapshot.exists ||
+            snapshot.data()?['sessionId'] != _adminShiftSessionId ||
+            snapshot.data()?['deviceId'] != _adminShiftDeviceId) {
+          throw StateError('Admin device session ended.');
+        }
+        transaction.update(reference, {
+          'lastActivityAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+    } on FirebaseException {
+      /* Firestore retries when connectivity returns. */
+    } on StateError {
+      await _endAdminShiftSession(stopMonitoring: true);
+      if (mounted) await FirebaseAuth.instance.signOut();
+    }
+  }
+
+  Future<void> _resumeAdminShiftMonitoring() async {
+    if (!_adminShiftReady || _adminShiftSessionId.isEmpty) return;
+    final day = indiaBusinessDateKey(DateTime.now());
+    try {
+      final docs = await Future.wait([
+        FirebaseFirestore.instance
+            .collection('attendance')
+            .doc('${widget.user.uid}_${day}_in')
+            .get(),
+        FirebaseFirestore.instance
+            .collection('attendance')
+            .doc('${widget.user.uid}_${day}_out')
+            .get(),
+      ]);
+      final checkedIn = docs[0].exists && docs[0].data()?['voided'] != true;
+      final checkedOut = docs[1].exists && docs[1].data()?['voided'] != true;
+      if (checkedIn && !checkedOut) {
+        await const MethodChannel('in.echelbee.fsm/monitoring')
+            .invokeMethod<bool>('startWorkMonitoring', {
+              'uid': widget.user.uid,
+              'employeeName': widget.profile['fullName'] ?? 'Administrator',
+              'sessionId': _adminShiftSessionId,
+              'punchInitiated': true,
+              'monitorCalls': false,
+            });
+      }
+    } catch (_) {
+      /* A missing shift or unavailable network never starts monitoring. */
+    }
+  }
+
+  Future<void> _endAdminShiftSession({bool stopMonitoring = false}) async {
+    _adminShiftHeartbeat?.cancel();
+    await _adminShiftSessionSubscription?.cancel();
+    if (stopMonitoring && _canAdminUseLocation) {
+      try {
+        await const MethodChannel('in.echelbee.fsm/monitoring')
+            .invokeMethod<bool>('stopLocation');
+        await const MethodChannel('in.echelbee.fsm/monitoring')
+            .invokeMethod<bool>('stopCallMonitoring');
+      } catch (_) {
+        /* Session revocation is still handled by the server. */
+      }
+    }
+    if (_adminShiftSessionId.isNotEmpty) {
+      try {
+        await callFsmBackend('endEmployeeDevices', {'uid': widget.user.uid});
+      } catch (_) {
+        /* The next authenticated login can reclaim this account. */
+      }
+    }
+    _adminShiftSessionId = '';
+    _adminShiftReady = false;
+  }
+
+  Future<void> _adminSignOut() async {
+    await _endAdminShiftSession(stopMonitoring: true);
+    await clearMilesWebSession();
+    await FirebaseAuth.instance.signOut();
   }
 
   void _indexMachines(QuerySnapshot<Map<String, dynamic>> snapshot) {
@@ -1377,6 +1562,9 @@ class _AdminShellState extends State<AdminShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _adminShiftHeartbeat?.cancel();
+    unawaited(_adminShiftSessionSubscription?.cancel());
     _trashPurgeTimer?.cancel();
     _monthlyPayrollTimer?.cancel();
     unawaited(_machineIndexSubscription?.cancel());
@@ -1539,8 +1727,17 @@ class _AdminShellState extends State<AdminShell> {
                             ),
                           ),
                         ),
-                        onSignOut: () => FirebaseAuth.instance.signOut(),
+                        onSignOut: _adminSignOut,
                       ),
+                      if (_canAdminUseLocation && _index == 0)
+                        _AdminSelfAttendancePanel(
+                          user: widget.user,
+                          profile: widget.profile,
+                          sessionId: _adminShiftSessionId,
+                          sessionReady: _adminShiftReady,
+                          sessionClaiming: _adminShiftClaiming,
+                          onRetry: () => unawaited(_initializeAdminShift()),
+                        ),
                       if (wide && !elegant)
                         _PortalTopNavigation(
                           destinations: _adminNavigation,
@@ -1676,9 +1873,12 @@ class AdminUsersPage extends StatelessWidget {
           .getDocument('users/$employeeUid')
           .timeout(const Duration(seconds: 12));
       final profile = employee['data'] as Map<String, dynamic>? ?? const {};
-      if (profile['role'] != 'employee' ||
+      if (!['employee', 'admin'].contains(profile['role']) ||
+          '${profile['username'] ?? ''}'.trim().toLowerCase() == 'echelbee' ||
           profile['accountStatus'] != 'active') {
-        throw StateError('This employee account is not active.');
+        throw StateError(
+          'This account is not eligible for work location tracking.',
+        );
       }
       final receipt = await requestEmployeeLocationFix(
         firestore: FirebaseFirestore.instance,
@@ -1743,14 +1943,18 @@ class AdminUsersPage extends StatelessWidget {
     _AdminUserRecord employee,
   ) async {
     final data = employee.data();
-    if (data['role'] != 'employee' || employee.id == currentUid) return;
-    final name = data['fullName'] as String? ?? 'this employee';
+    if (!['employee', 'admin'].contains(data['role']) ||
+        '${data['username'] ?? ''}'.trim().toLowerCase() == 'echelbee' ||
+        employee.id == currentUid) {
+      return;
+    }
+    final name = data['fullName'] as String? ?? 'this account';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Sign out from all devices?'),
         content: Text(
-          '$name will be signed out from the registered app session when the device reconnects. Their employee and work records will remain unchanged.',
+          '$name will be signed out from registered app sessions. Their account and work records will remain unchanged.',
         ),
         actions: [
           TextButton(
@@ -2235,7 +2439,11 @@ class AdminUsersPage extends StatelessWidget {
                           Text(
                             '@${data['username'] ?? '—'}  ·  ${role == 'admin' ? 'Administrator' : role.replaceAll('_', ' ')}  ·  ${active ? 'Active' : 'Disabled'}',
                           ),
-                          if (role == 'employee') ...[
+                          if ((role == 'employee' || role == 'admin') &&
+                              '${data['username'] ?? ''}'
+                                      .trim()
+                                      .toLowerCase() !=
+                                  'echelbee') ...[
                             Text(
                               'Joined · ${employeeJoiningDate(data) == null ? '—' : employeeDateKey(employeeJoiningDate(data)!)}${employeeExitDate(data) == null ? '' : '  ·  Exit ${employeeDateKey(employeeExitDate(data)!)}'}',
                             ),
@@ -2279,16 +2487,6 @@ class AdminUsersPage extends StatelessWidget {
                               ),
                             ),
                           ],
-                          if (role == 'admin' && !isRootAccount)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton.icon(
-                                onPressed: () =>
-                                    unawaited(_resetPassword(context, doc)),
-                                icon: const Icon(Icons.lock_reset_outlined),
-                                label: const Text('Reset password'),
-                              ),
-                            ),
                         ],
                       ),
                       trailing: doc.id == currentUid
@@ -4987,17 +5185,78 @@ class _SummaryCard extends StatelessWidget {
   );
 }
 
+class _AdminSelfAttendancePanel extends StatelessWidget {
+  const _AdminSelfAttendancePanel({
+    required this.user,
+    required this.profile,
+    required this.sessionId,
+    required this.sessionReady,
+    required this.sessionClaiming,
+    required this.onRetry,
+  });
+
+  final User user;
+  final Map<String, dynamic> profile;
+  final String sessionId;
+  final bool sessionReady;
+  final bool sessionClaiming;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(
+        children: [
+          const Icon(Icons.location_on_outlined),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              sessionReady
+                  ? 'Work location is active only between check-in and check-out.'
+                  : 'Preparing secure attendance and location session…',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          if (sessionReady)
+            SizedBox(
+              width: 150,
+              child: _DailyPunchButton(
+                user: user,
+                sessionId: sessionId,
+                employeeName:
+                    profile['fullName']?.toString() ?? 'Administrator',
+                employeeId: profile['employeeId']?.toString() ?? '',
+                trackCalls: false,
+              ),
+            )
+          else if (sessionClaiming)
+            const SizedBox.square(
+              dimension: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            TextButton(onPressed: onRetry, child: const Text('Retry')),
+        ],
+      ),
+    ),
+  );
+}
+
 class _DailyPunchButton extends StatefulWidget {
   const _DailyPunchButton({
     required this.user,
     required this.sessionId,
     required this.employeeName,
     required this.employeeId,
+    this.trackCalls = true,
   });
   final User user;
   final String sessionId;
   final String employeeName;
   final String employeeId;
+  final bool trackCalls;
 
   @override
   State<_DailyPunchButton> createState() => _DailyPunchButtonState();
@@ -5299,6 +5558,7 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
                     'employeeName': widget.employeeName,
                     'sessionId': widget.sessionId,
                     'punchInitiated': true,
+                    'monitorCalls': widget.trackCalls,
                   });
           if (monitoringState?['started'] != true) {
             trackingStartFailure =
@@ -5309,6 +5569,7 @@ class _DailyPunchButtonState extends State<_DailyPunchButton> {
             'userId': uid,
             'locationEnabled': monitoringState?['started'] == true,
             'callsEnabled':
+                widget.trackCalls &&
                 monitoringState?['started'] == true &&
                 monitoringState?['calls'] == true &&
                 monitoringState?['numbers'] == true,

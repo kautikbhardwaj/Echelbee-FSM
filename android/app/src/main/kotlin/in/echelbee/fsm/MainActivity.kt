@@ -44,6 +44,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingWorkData: Triple<String, String, String>? = null
     private var pendingWorkResult: MethodChannel.Result? = null
     private var pendingWorkPunchInitiated = false
+    private var pendingWorkMonitorCalls = true
     private var telephonyManager: TelephonyManager? = null
     private var phoneStateListener: PhoneStateListener? = null
     private var adminCallChannel: MethodChannel? = null
@@ -187,6 +188,7 @@ class MainActivity : FlutterFragmentActivity() {
                         val name = call.argument<String>("employeeName") ?: "Employee"
                         val sessionId = call.argument<String>("sessionId")
                         val punchInitiated = call.argument<Boolean>("punchInitiated") == true
+                        val monitorCalls = call.argument<Boolean>("monitorCalls") != false
                         if (uid.isNullOrBlank() || sessionId.isNullOrBlank() || FirebaseAuth.getInstance().currentUser?.uid != uid) {
                             result.error("auth_mismatch", "A signed-in employee is required.", null)
                         } else {
@@ -196,20 +198,21 @@ class MainActivity : FlutterFragmentActivity() {
                                 ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
                                 !prompted.getBoolean("$uid:${Manifest.permission.POST_NOTIFICATIONS}", false)
                             ) requested.add(Manifest.permission.POST_NOTIFICATIONS)
-                            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED &&
+                            if (monitorCalls && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED &&
                                 !prompted.getBoolean("$uid:${Manifest.permission.READ_PHONE_STATE}", false)) {
                                 requested.add(Manifest.permission.READ_PHONE_STATE)
                             }
-                            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED &&
+                            if (monitorCalls && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED &&
                                 !prompted.getBoolean("$uid:${Manifest.permission.READ_CALL_LOG}", false)) {
                                 requested.add(Manifest.permission.READ_CALL_LOG)
                             }
                             if (requested.isEmpty()) {
-                                finishWorkMonitoring(uid, name, sessionId, punchInitiated, result)
+                                finishWorkMonitoring(uid, name, sessionId, punchInitiated, monitorCalls, result)
                             } else {
                                 pendingWorkData = Triple(uid, name, sessionId)
                                 pendingWorkResult = result
                                 pendingWorkPunchInitiated = punchInitiated
+                                pendingWorkMonitorCalls = monitorCalls
                                 prompted.edit().apply {
                                     requested.forEach { permission -> putBoolean("$uid:$permission", true) }
                                 }.apply()
@@ -581,14 +584,15 @@ class MainActivity : FlutterFragmentActivity() {
         name: String,
         sessionId: String,
         punchInitiated: Boolean,
+        monitorCalls: Boolean,
         result: MethodChannel.Result?,
     ) {
         val locationGranted =
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
                 ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val callsGranted =
+        val callsGranted = monitorCalls &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
-        val numbersGranted =
+        val numbersGranted = monitorCalls &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
         val permissionFailure = when {
             !locationGranted -> "location_permission_missing"
@@ -786,10 +790,12 @@ class MainActivity : FlutterFragmentActivity() {
                 val pending = pendingWorkData
                 val result = pendingWorkResult
                 val punchInitiated = pendingWorkPunchInitiated
+                val monitorCalls = pendingWorkMonitorCalls
                 pendingWorkData = null
                 pendingWorkResult = null
                 pendingWorkPunchInitiated = false
-                if (pending != null) finishWorkMonitoring(pending.first, pending.second, pending.third, punchInitiated, result)
+                pendingWorkMonitorCalls = true
+                if (pending != null) finishWorkMonitoring(pending.first, pending.second, pending.third, punchInitiated, monitorCalls, result)
                 else result?.error("missing_request", "Could not start scheduled monitoring.", null)
             }
         }

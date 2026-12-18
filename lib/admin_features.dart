@@ -6180,7 +6180,10 @@ class _EmployeeRouteMapTabState extends State<_EmployeeRouteMapTab> {
             }
             final names = <String, String>{
               for (final user in usersSnapshot.data!.docs)
-                if (user.data()['role'] == 'employee')
+                if (['employee', 'admin'].contains(user.data()['role']) &&
+                    '${user.data()['username'] ?? ''}'.trim().toLowerCase() !=
+                        'echelbee' &&
+                    user.data()['isDeleted'] != true)
                   user.id:
                       '${user.data()['fullName'] ?? user.data()['username'] ?? 'Employee'}',
             };
@@ -6476,7 +6479,9 @@ class _LocationHistoryDirectoryState extends State<_LocationHistoryDirectory> {
       final employees =
           snapshot.data!.docs.where((doc) {
             final row = doc.data();
-            if (row['role'] != 'employee' || row['isDeleted'] == true)
+            if (!['employee', 'admin'].contains(row['role']) ||
+                row['isDeleted'] == true ||
+                '${row['username'] ?? ''}'.trim().toLowerCase() == 'echelbee')
               return false;
             final name = (row['fullName'] ?? '').toString().toLowerCase();
             final code = (row['employeeId'] ?? '').toString().toLowerCase();
