@@ -83,22 +83,23 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
   Future<_AdminDashboardData> _load() async {
     final store = const PrimaryDataStore();
     final results = await Future.wait([
-      _allPrimaryDocuments(store, 'users'),
-      _allPrimaryDocuments(
+      _dashboardDocuments(store, 'users'),
+      _dashboardDocuments(
         store,
         'attendance',
         filters: [
           {'field': 'workDate', 'operator': '==', 'value': _todayKey()},
         ],
+        supplementFromFirestore: true,
       ),
-      _allPrimaryDocuments(
+      _dashboardDocuments(
         store,
         'leaveRequests',
         filters: [
           {'field': 'status', 'operator': '==', 'value': 'pending'},
         ],
       ),
-      _allPrimaryDocuments(
+      _dashboardDocuments(
         store,
         'lateArrivalPenaltyRequests',
         filters: [
@@ -129,6 +130,7 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
     final checkOuts = <String>{};
     for (final event in attendance) {
       final data = event['data'] as Map<String, dynamic>? ?? const {};
+      if (data['voided'] == true) continue;
       final uid = data['userId'] as String?;
       if (uid == null) continue;
       if (data['eventType'] == 'checkIn') checkIns.add(uid);
@@ -286,6 +288,72 @@ Future<List<Map<String, dynamic>>> _allPrimaryDocuments(
     rows.addAll(page);
     if (page.length < 500) return rows;
     offset += page.length;
+  }
+}
+
+Future<List<Map<String, dynamic>>> _dashboardDocuments(
+  PrimaryDataStore store,
+  String collectionPath, {
+  List<Map<String, dynamic>> filters = const [],
+  bool supplementFromFirestore = false,
+}) async {
+  List<Map<String, dynamic>> primary;
+  try {
+    primary = await _allPrimaryDocuments(
+      store,
+      collectionPath,
+      filters: filters,
+    );
+  } catch (_) {
+    return _firestoreDashboardDocuments(collectionPath, filters);
+  }
+  if (!supplementFromFirestore) return primary;
+
+  try {
+    final fallback = await _firestoreDashboardDocuments(
+      collectionPath,
+      filters,
+    );
+    final byPath = <String, Map<String, dynamic>>{
+      for (final row in fallback) '${row['path']}': row,
+      for (final row in primary) '${row['path']}': row,
+    };
+    return byPath.values.toList(growable: false);
+  } catch (_) {
+    return primary;
+  }
+}
+
+Future<List<Map<String, dynamic>>> _firestoreDashboardDocuments(
+  String collectionPath,
+  List<Map<String, dynamic>> filters,
+) async {
+  Query<Map<String, dynamic>> query = FirebaseFirestore.instance.collection(
+    collectionPath,
+  );
+  for (final filter in filters) {
+    if (filter['operator'] != '==') {
+      throw ArgumentError('Dashboard fallback supports equality filters only.');
+    }
+    query = query.where(filter['field'] as String, isEqualTo: filter['value']);
+  }
+  final rows = <Map<String, dynamic>>[];
+  DocumentSnapshot<Map<String, dynamic>>? cursor;
+  while (true) {
+    var pageQuery = query.orderBy(FieldPath.documentId).limit(500);
+    if (cursor != null) pageQuery = pageQuery.startAfterDocument(cursor);
+    final page = await pageQuery.get();
+    rows.addAll(
+      page.docs.map(
+        (doc) => {
+          'id': doc.id,
+          'path': '$collectionPath/${doc.id}',
+          'data': doc.data(),
+        },
+      ),
+    );
+    if (page.docs.length < 500) return rows;
+    cursor = page.docs.last;
   }
 }
 
