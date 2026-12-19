@@ -22,11 +22,12 @@ function createMachineWorkflows(c) {
   }
   async function identityMatch(brand, serial) {
     if (!serial) return null;
-    const sentinel = await db.doc('machineIdentities/' + digest([brand, serial])).get();
+    const sentinel = await db.doc('machineIdentities/' + digest(serial)).get();
     if (sentinel.exists) return sentinel.get('machineId');
-    // Read legacy IDs without replacing them: old report links and QR codes stay valid.
+    // Serial number is the global asset identity; manufacturer/model differences
+    // must not create a second machine record. Keep legacy IDs intact.
     const matches = await db.collection('machines').where('serialKey', 'in', [...new Set([serial, serial.toLowerCase()])]).get();
-    const same = matches.docs.filter(d => !d.get('isDeleted') && brandKey(d.get('brand') || d.get('manufacturer')) === brand);
+    const same = matches.docs.filter(d => !d.get('isDeleted') && !d.get('mergedInto'));
     if (same.length > 1) fail('failed-precondition', 'Several legacy records match this identity. An administrator must merge them first.');
     return same[0]?.id || null;
   }
@@ -59,11 +60,11 @@ function createMachineWorkflows(c) {
     const serial = serialKey(input.serialNumber), brand = brandKey(input.brand || input.manufacturer);
     const matchingId = await identityMatch(brand, serial);
     if (matchingId && who.role !== 'admin') await canRead(who, matchingId);
-    if (input.id && matchingId && input.id !== matchingId && requestedExisting) fail('already-exists', 'This manufacturer and serial number already belongs to another machine.');
+    if (input.id && matchingId && input.id !== matchingId && requestedExisting) fail('already-exists', 'This serial number already belongs to another machine record.');
     if(matchingId&&!requestedExisting)input.id=matchingId;
     const ref = db.doc('machines/' + (input.id ? id(input.id) : matchingId || db.collection('machines').doc().id));
     if (input.id && (requestedExisting || matchingId)) await canRead(who, input.id);
-    const identity = serial ? db.doc('machineIdentities/' + digest([brand, serial])) : null;
+    const identity = serial ? db.doc('machineIdentities/' + digest(serial)) : null;
     await db.runTransaction(async tx => {
       const refs = [ref, ...(identity ? [identity] : [])];
       const [prior, unique] = await tx.getAll(...refs);
@@ -89,9 +90,11 @@ function createMachineWorkflows(c) {
         tx.set(review, { machineId: ref.id, source, sourceId, proposedChanges: incoming, conflicts: conflicts.map(([field, value]) => ({ field, current: before[field], proposed: value })), status: 'pending', assignedToUsername: '', submittedByUsername: who.username, createdAt: stamp(),updatedAt:stamp() }, { merge: true });
         tx.update(ref, { needsReview: true, updatedAt: stamp() });
       } else {
-        if (before.serialKey && (before.serialKey !== serial || brandKey(before.brand || before.manufacturer) !== brand)) {
+        if (before.serialKey && before.serialKey !== serial) {
           if (who.role !== 'admin') fail('permission-denied', 'An administrator must change a registered machine identity.');
-          tx.delete(db.doc('machineIdentities/' + digest([brandKey(before.brand || before.manufacturer), before.serialKey])));
+          const priorIdentity = db.doc('machineIdentities/' + digest(before.serialKey));
+          const priorIdentitySnapshot = await tx.get(priorIdentity);
+          if (priorIdentitySnapshot.exists && priorIdentitySnapshot.get('machineId') === ref.id) tx.delete(priorIdentity);
         }
         const complete = !!(incoming.machineMake || (brand !== 'UNIDENTIFIED' ? brand : '')) && !!(incoming.organizationName || incoming.customerName);
         const previousContacts = Array.isArray(before.contactPersons) ? before.contactPersons : [];
@@ -188,12 +191,14 @@ function createMachineWorkflows(c) {
       const rows = await db.collection('machines').where(field, '==', organization).limit(100).get();
       records.push(...rows.docs);
     }
-    const seen = new Set(), machines = [];
+    const seen = new Set(), seenSerials = new Set(), machines = [];
     for (const doc of records) {
       const machine = doc.data(), storedOrganization = machine.organizationName || machine.customerName || '';
-      if (seen.has(doc.id) || machine.isDeleted || machine.mergedInto || normalize(storedOrganization) !== normalize(organization) || normalize(machine.siteAddress) !== normalize(address)) continue;
+      const normalizedSerial = serialKey(machine.serialNumber);
+      if (seen.has(doc.id) || (normalizedSerial && seenSerials.has(normalizedSerial)) || machine.isDeleted || machine.mergedInto || normalize(storedOrganization) !== normalize(organization) || normalize(machine.siteAddress) !== normalize(address)) continue;
       seen.add(doc.id);
-      machines.push({ id: doc.id, organizationName: storedOrganization, machineMake: machine.machineMake || machine.brand || machine.manufacturer || '', machineName: machine.model || machine.machineName || '', serialNumber: machine.serialNumber || '', address: machine.siteAddress || '', location: machine.location || '' });
+      if (normalizedSerial) seenSerials.add(normalizedSerial);
+      machines.push({ id: doc.id, organizationName: storedOrganization, machineMake: machine.machineMake || machine.brand || machine.manufacturer || '', machineName: machine.model || machine.machineName || '', serialNumber: machine.serialNumber || '', department: machine.department || '', address: machine.siteAddress || '', location: machine.location || '' });
     }
     machines.sort((a,b)=>(a.machineMake+' '+a.machineName+' '+a.serialNumber).localeCompare(b.machineMake+' '+b.machineName+' '+b.serialNumber));
     return { organization: machines.length ? organization : '', organizations: machines.length ? [organization] : [], machines: machines.slice(0,100) };
@@ -366,8 +371,8 @@ function createMachineWorkflows(c) {
       const [a,b,prior]=await tx.getAll(source,target,job);
       if(!a.exists||!b.exists||b.get('mergedInto'))fail('not-found','Choose an available source and destination.');
       if (prior.get('status') === 'completed') return;
-      const sourceBrand=brandKey(a.get('brand')||a.get('manufacturer')),targetBrand=brandKey(b.get('brand')||b.get('manufacturer'));
-      if(sourceBrand!=='UNIDENTIFIED'&&targetBrand!=='UNIDENTIFIED'&&sourceBrand!==targetBrand)fail('failed-precondition','RICOH and SHARP machine histories cannot be merged.');
+      const sourceSerial=serialKey(a.get('serialNumber')),targetSerial=serialKey(b.get('serialNumber'));
+      if(!sourceSerial||sourceSerial!==targetSerial)fail('failed-precondition','Only duplicate records with the same serial number can be merged.');
       if(a.get('mergedInto')&&a.get('mergedInto')!==targetId)fail('failed-precondition','This record was already merged elsewhere.');
       tx.set(job,{sourceId,targetId,status:'copying',reason:why,requestedByUsername:who.username,createdAt:prior.get('createdAt')||stamp(),updatedAt:stamp()},{merge:true});
       tx.set(target,{historyReaderUids:[...new Set([...(a.get('historyReaderUids')||[]),...(b.get('historyReaderUids')||[])])],updatedAt:stamp()},{merge:true});
@@ -378,9 +383,13 @@ function createMachineWorkflows(c) {
       const rows=await source.collection(collection).get();
       for(let offset=0;offset<rows.size;offset+=300){const batch=db.batch();for(const row of rows.docs.slice(offset,offset+300))batch.set(target.collection(collection).doc(sourceId+'_'+row.id),{...row.data(),mergedFromMachineId:sourceId,originalRecordId:row.id},{merge:true});await batch.commit();}
     }
+    for(const collection of ['serviceCalls','installations']){
+      const rows=await db.collection(collection).where('machineId','==',sourceId).get();
+      for(let offset=0;offset<rows.size;offset+=300){const batch=db.batch();for(const row of rows.docs.slice(offset,offset+300))batch.set(row.ref,{machineId:targetId,mergedFromMachineId:sourceId,updatedAt:stamp()},{merge:true});await batch.commit();}
+    }
     await db.runTransaction(async tx=>{
       const [a,b,completed]=await tx.getAll(source,target,job);if(completed.get('status')==='completed')return;if(!a.exists||!b.exists)fail('not-found','Machine disappeared during merge.');
-      const serial=serialKey(a.get('serialNumber'));if(serial)tx.set(db.doc('machineIdentities/'+digest([brandKey(a.get('brand')||a.get('manufacturer')),serial])),{machineId:targetId,aliasMachineId:sourceId,updatedAt:stamp()});
+      const serial=serialKey(a.get('serialNumber'));if(serial)tx.set(db.doc('machineIdentities/'+digest(serial)),{machineId:targetId,aliasMachineId:sourceId,serialKey:serial,updatedAt:stamp()});
       tx.update(source,{mergedInto:targetId,mergedAt:stamp(),mergedByUsername:who.username,updatedAt:stamp()});tx.update(job,{status:'completed',completedAt:stamp(),updatedAt:stamp()});
       tx.create(target.collection('timeline').doc(),{type:'machine_merged',sourceMachineId:sourceId,actorUid:who.uid,actorUsername:who.username,reason:why,createdAt:stamp()});audit(tx,who,'machine_merged',target.path,{sourceId},{targetId},why);
     });return {merged:true,machineId:targetId};
@@ -415,6 +424,7 @@ function createMachineWorkflows(c) {
     const serialNumber = work.machineSerialNumber || values.MachineSerialNumber || values.SerialNumber || values.machineSerialNumber || values.serialNumber || values.serial || values['Machine Serial Number'] || '';
     const model = work.machineModel || values.MachineModel || values.Model || values.machineModel || values.model || values['Machine Model'] || '';
     const machineMake = work.machineMake || work.machineBrand || values.MachineMake || values.machineMake || values.brand || values.Manufacturer || '';
+    const department = work.department || values.Department || values.department || '';
     if(!work.customerId&&(work.customerName||work.organizationName)){
       work.customerId=await ensureCustomer({customerName:work.customerName||work.organizationName,siteAddress:work.address||work.organizationAddress||'',contactPhone:work.customerPhone||work.phone||'',contactName:work.contactPerson||'',contactEmail:work.customerEmail||''},owner);
       await event.data.after.ref.set({customerId:work.customerId},{merge:true});
@@ -431,7 +441,7 @@ function createMachineWorkflows(c) {
     const prior = await db.doc('machineSourceEvents/' + marker).get(); if (prior.exists) return;
     const contactName = work.contactPerson || work.contactName || '';
     const contactPhone = work.customerPhone || work.phone || work.contactPhone || '';
-    const machineId = await upsert(owner, { id: work.machineId || null, machineMake, serialNumber, model, brand: machineMake || work.machineBrand || values.brand || model, customerName: work.customerName || work.organizationName || '', organizationName: work.organizationName || work.customerName || '', customerId: work.customerId || '', siteAddress: work.address || work.organizationAddress || '', contactName, contactPhone, contactEmail: work.customerEmail || '', contactPersons: contactName && contactPhone ? [{ name: contactName, phone: contactPhone, email: work.customerEmail || '', source: work.source || work.workType || 'service' }] : [], location: work.location || '', remarks: 'Linked from ' + (work.workType || 'service') + ' work order' }, { source: work.source || work.workType || 'service', sourceId: event.params.id });
+    const machineId = await upsert(owner, { id: work.machineId || null, machineMake, serialNumber, model, ...(department ? { department } : {}), brand: machineMake || work.machineBrand || values.brand || model, customerName: work.customerName || work.organizationName || '', organizationName: work.organizationName || work.customerName || '', customerId: work.customerId || '', siteAddress: work.address || work.organizationAddress || '', contactName, contactPhone, contactEmail: work.customerEmail || '', contactPersons: contactName && contactPhone ? [{ name: contactName, phone: contactPhone, email: work.customerEmail || '', source: work.source || work.workType || 'service' }] : [], location: work.location || '', remarks: 'Linked from ' + (work.workType || 'service') + ' work order' }, { source: work.source || work.workType || 'service', sourceId: event.params.id });
     const machine = db.doc('machines/' + machineId);
     await db.runTransaction(async tx => {
       const [markerDoc, m] = await tx.getAll(prior.ref, machine);

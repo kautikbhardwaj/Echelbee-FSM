@@ -264,6 +264,125 @@ void showMachineHistory(
   );
 }
 
+class _MachineServiceOrders extends StatelessWidget {
+  const _MachineServiceOrders({required this.machineId});
+  final String machineId;
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) => StreamBuilder<List<Map<String, dynamic>>>(
+    stream: const PrimaryDataStore().watchQuery(
+      collectionPath: 'serviceCalls',
+      filters: [
+        {'field': 'machineId', 'operator': '==', 'value': machineId},
+      ],
+      orderBy: 'createdAt',
+      descending: true,
+      limit: 200,
+    ),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const Center(child: Text('Service call status is unavailable.'));
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final rows = snapshot.data!
+          .where(
+            (row) =>
+                row['isDeleted'] != true &&
+                (row['workType'] ?? 'service') != 'installation',
+          )
+          .toList();
+      if (rows.isEmpty) {
+        return const Center(
+          child: Text('No service calls recorded for this machine.'),
+        );
+      }
+      final completed = rows
+          .where((row) => row['status'] == 'completed')
+          .length;
+      final held = rows
+          .where((row) => const {'hold', 'on_hold'}.contains(row['status']))
+          .length;
+      final pending = rows.length - completed - held;
+      final scheme = Theme.of(context).colorScheme;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Service calls', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            children: [
+              Chip(
+                label: Text('Pending · $pending'),
+                visualDensity: VisualDensity.compact,
+              ),
+              Chip(
+                label: Text('Completed · $completed'),
+                visualDensity: VisualDensity.compact,
+              ),
+              Chip(
+                label: Text('On hold · $held'),
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: rows.length,
+              itemBuilder: (context, index) {
+                final row = rows[index];
+                final status = row['status'] == 'completed'
+                    ? 'Completed'
+                    : const {'hold', 'on_hold'}.contains(row['status'])
+                    ? 'On hold'
+                    : 'Pending';
+                final when = _historyDate(row['createdAt']);
+                final issue = _first([
+                  row['description'],
+                  row['scope'],
+                  row['issue'],
+                ]);
+                return ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    '${row['serviceCallNumber'] ?? row['callNumber'] ?? row['title'] ?? 'Service call'}',
+                  ),
+                  subtitle: Text(
+                    [
+                      if (issue.isNotEmpty) issue,
+                      if (when != null)
+                        MaterialLocalizations.of(context)
+                            .formatShortDate(when.toLocal()),
+                    ].join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Text(
+                    status,
+                    style: TextStyle(
+                      color: status == 'Completed'
+                          ? scheme.tertiary
+                          : status == 'On hold'
+                          ? scheme.error
+                          : scheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
 class _MachineHistory extends StatelessWidget {
   const _MachineHistory({required this.machineId, required this.details});
   final String machineId;
@@ -299,6 +418,11 @@ class _MachineHistory extends StatelessWidget {
             ].where((v) => v.isNotEmpty).join(' · '),
           ),
           const Divider(height: 24),
+          SizedBox(
+            height: 210,
+            child: _MachineServiceOrders(machineId: machineId),
+          ),
+          const Divider(height: 20),
           Expanded(
             child: StreamBuilder<List<Map<String, dynamic>>>(
               stream: const PrimaryDataStore().watchQuery(
@@ -315,8 +439,9 @@ class _MachineHistory extends StatelessWidget {
                     ),
                   );
                 }
-                if (!snapshot.hasData)
+                if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
+                }
                 final entries = [...snapshot.data!]
                   ..sort((a, b) {
                     final aData = Map<String, dynamic>.from(

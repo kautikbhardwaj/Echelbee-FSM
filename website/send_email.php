@@ -42,6 +42,7 @@ try {
     if ($formType === 'service_call') {
         $organization = echelbee_form_value('organizationName', 150, true);
         $address = echelbee_form_value('organizationAddress', 500);
+        $department = echelbee_form_value('department', 150, true);
         $contact = echelbee_form_value('contactPersonName', 150, true);
         $make = echelbee_form_value('machineMake', 100, true);
         $model = echelbee_form_value('machineModel', 150, true);
@@ -76,7 +77,7 @@ try {
             // A stable content/time key prevents duplicate work orders on a retry
             // from the existing website form, which does not expose a request ID.
             $bucket = (string) floor(time() / 3600);
-            $requestId = 'web_' . substr(hash('sha256', json_encode(array($name, $email, $digits, $address, $location, $make, $model, $serial, $machineId, $issue, $bucket), JSON_INVALID_UTF8_SUBSTITUTE)), 0, 32);
+            $requestId = 'web_' . substr(hash('sha256', json_encode(array($name, $email, $digits, $address, $department, $location, $make, $model, $serial, $machineId, $issue, $bucket), JSON_INVALID_UTF8_SUBSTITUTE)), 0, 32);
         }
         if (!function_exists('echelbee_queue_service_request')) {
             echelbee_form_reply(false, 'Service requests are temporarily unavailable. Please call +91 78910 10104.', 503);
@@ -92,7 +93,7 @@ try {
         }
         $subject = 'Service call request - ' . preg_replace('/[\r\n]+/', ' ', $name);
         $message = "New service call request\n\n"
-            . "Organization: {$name}\nOrganization address: {$address}\nContact person: {$contact}\n"
+            . "Organization: {$name}\nOrganization address: {$address}\nDepartment: " . ($department !== '' ? $department : 'Not provided') . "\nContact person: {$contact}\n"
             . "Contact number: {$phone}\nLocation: {$location}\n"
             . "Machine make: {$make}\nMachine name / model: {$model}\nMachine serial number: {$serial}\n"
             . ($email !== '' ? "Email: {$email}\n" : '')
@@ -100,7 +101,7 @@ try {
             . "\nIssue description:\n{$issue}\n\nSubmitted from echelbee.in";
         $saved = echelbee_queue_service_request($requestId, array(
             'name' => $name, 'email' => $email, 'phone' => $phone, 'location' => $location,
-            'address' => $address, 'contact' => $contact, 'make' => $make, 'model' => $model, 'serial' => $serial,
+            'address' => $address, 'department' => $department, 'contact' => $contact, 'make' => $make, 'model' => $model, 'serial' => $serial,
             'issue' => $issue, 'machineId' => $machineId, 'to' => $toEmail,
             'subject' => $subject, 'message' => $message,
         ));

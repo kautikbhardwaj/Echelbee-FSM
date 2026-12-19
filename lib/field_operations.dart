@@ -97,8 +97,7 @@ Stream<List<_WorkOrderRecord>> _watchWorkOrders({String? employeeUid}) =>
               (job) => job.id.isNotEmpty && job.data()['isDeleted'] != true,
             )
             .where(
-              (job) =>
-                  _fieldWorkEngineerUids(job.data()).contains(employeeUid!),
+              (job) => _fieldWorkEngineerUids(job.data()).contains(employeeUid),
             )
             .toList(growable: false),
       );
@@ -4404,6 +4403,58 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
     }
   }
 
+  Future<void> _editDepartment(
+    BuildContext context,
+    _MachineRecord machine,
+  ) async {
+    final controller = TextEditingController(
+      text: '${machine.data()['department'] ?? ''}',
+    );
+    final department = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Machine department'),
+        content: TextField(
+          controller: controller,
+          maxLength: 150,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Department (optional)',
+            hintText: 'For example, Accounts or IT',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (department == null) return;
+    try {
+      await callFsmBackend('machineUpsert', {
+        'machine': {'id': machine.id, 'department': department},
+      });
+    } on FirebaseException catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              firestoreActionError(error, 'Updating the machine department'),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> _moveMachineToTrash(
     BuildContext context,
     _MachineRecord machine,
@@ -4490,6 +4541,7 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
           data['serialNumber'],
           data['siteAddress'],
           data['location'],
+          data['department'],
           data['customerId'],
         ].whereType<Object>().join(' ').toLowerCase().contains(query);
       }).toList();
@@ -4796,6 +4848,8 @@ class _AdminMachinesViewState extends State<_AdminMachinesView> {
                       for (final machine in assets)
                         _MachineAssetCard(
                           machine: machine,
+                          onEditDepartment: () =>
+                              _editDepartment(context, machine),
                           onHistory: () => showMachineHistory(
                             context,
                             machineId: machine.id,
@@ -4918,6 +4972,7 @@ class _MachineTag extends StatelessWidget {
 class _MachineAssetCard extends StatelessWidget {
   const _MachineAssetCard({
     required this.machine,
+    required this.onEditDepartment,
     required this.onHistory,
     required this.onChangePlan,
     required this.onDownloadQr,
@@ -4925,6 +4980,7 @@ class _MachineAssetCard extends StatelessWidget {
   });
 
   final _MachineRecord machine;
+  final VoidCallback onEditDepartment;
   final VoidCallback onHistory;
   final VoidCallback onChangePlan;
   final VoidCallback onDownloadQr;
@@ -5004,6 +5060,11 @@ class _MachineAssetCard extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
+                        if ('${data['department'] ?? ''}'.trim().isNotEmpty)
+                          _MachineTag(
+                            icon: Icons.business_center_outlined,
+                            label: 'Department · ${data['department']}',
+                          ),
                       ],
                     ),
                   ],
@@ -5017,11 +5078,20 @@ class _MachineAssetCard extends StatelessWidget {
               PopupMenuButton<String>(
                 tooltip: 'Machine actions',
                 onSelected: (action) {
+                  if (action == 'department') onEditDepartment();
                   if (action == 'basis') onChangePlan();
                   if (action == 'qr') onDownloadQr();
                   if (action == 'trash') onTrash();
                 },
                 itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'department',
+                    child: ListTile(
+                      leading: Icon(Icons.business_center_outlined),
+                      title: Text('Edit department'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
                   PopupMenuItem(
                     value: 'basis',
                     child: ListTile(
@@ -5069,6 +5139,7 @@ class _AddMachineDialogState extends State<_AddMachineDialog> {
   final _phone = TextEditingController();
   final _email = TextEditingController();
   final _address = TextEditingController();
+  final _department = TextEditingController();
   final _model = TextEditingController();
   final _serial = TextEditingController();
   String _serviceMode = 'on_call';
@@ -5080,6 +5151,7 @@ class _AddMachineDialogState extends State<_AddMachineDialog> {
     _phone.dispose();
     _email.dispose();
     _address.dispose();
+    _department.dispose();
     _model.dispose();
     _serial.dispose();
     super.dispose();
@@ -5118,6 +5190,8 @@ class _AddMachineDialogState extends State<_AddMachineDialog> {
         details: {
           'customerName': _customer.text.trim(),
           'siteAddress': _address.text.trim(),
+          if (_department.text.trim().isNotEmpty)
+            'department': _department.text.trim(),
           if (_model.text.trim().isNotEmpty) 'model': _model.text.trim(),
           if (_serial.text.trim().isNotEmpty)
             'serialNumber': _serial.text.trim(),
@@ -5163,6 +5237,7 @@ class _AddMachineDialogState extends State<_AddMachineDialog> {
             _field(_phone, 'Phone', required: false),
             _field(_email, 'Email', required: false),
             _field(_address, 'Installed site address'),
+            _field(_department, 'Department', required: false),
             _field(_model, 'Machine model', required: false),
             _field(_serial, 'Serial number', required: false),
             DropdownButtonFormField<String>(

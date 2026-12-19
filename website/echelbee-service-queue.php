@@ -251,6 +251,7 @@ function echelbee_service_machine_options(WP_REST_Request $request) {
         );
         $machines = array();
         $seen = array();
+        $seenSerials = array();
         foreach ($rows as $row) {
             if (empty($row['document']['name']) || !isset($row['document']['fields'])) continue;
             $fields = array();
@@ -260,14 +261,18 @@ function echelbee_service_machine_options(WP_REST_Request $request) {
             if ($normalizeName($storedName) !== $normalizeName($organization)) continue;
             if ($normalizeName($fields['siteAddress'] ?? '') !== $normalizeName($address)) continue;
             $id = substr((string) $row['document']['name'], strrpos((string) $row['document']['name'], '/') + 1);
-            if (isset($seen[$id])) continue;
+            $serialNumber = (string) ($fields['serialNumber'] ?? '');
+            $serialKey = strtoupper(preg_replace('/\s+/u', '', $serialNumber));
+            if (isset($seen[$id]) || ($serialKey !== '' && isset($seenSerials[$serialKey]))) continue;
             $seen[$id] = true;
+            if ($serialKey !== '') $seenSerials[$serialKey] = true;
             $machines[] = array(
                 'id' => $id,
                 'organizationName' => (string) $storedName,
                 'machineMake' => (string) ($fields['machineMake'] ?? $fields['brand'] ?? $fields['manufacturer'] ?? ''),
                 'machineName' => (string) ($fields['model'] ?? $fields['machineName'] ?? ''),
-                'serialNumber' => (string) ($fields['serialNumber'] ?? ''),
+                'serialNumber' => $serialNumber,
+                'department' => (string) ($fields['department'] ?? ''),
                 'address' => (string) ($fields['siteAddress'] ?? ''),
                 'location' => (string) ($fields['location'] ?? ''),
             );
@@ -352,6 +357,7 @@ function echelbee_create_service_ticket($requestId, $payload) {
         'customerPhone' => echelbee_firestore_string($payload['phone']),
         'address' => echelbee_firestore_string($address !== '' ? $address : $location),
         'location' => echelbee_firestore_string($location),
+        'department' => echelbee_firestore_string($payload['department'] ?? ''),
         'contactPerson' => echelbee_firestore_string($payload['contact'] ?? ''),
         'machineBrand' => echelbee_firestore_string($payload['make'] ?? ''),
         'machineModel' => echelbee_firestore_string($payload['model'] ?? ''),

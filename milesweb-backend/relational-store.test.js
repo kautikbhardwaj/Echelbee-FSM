@@ -8,9 +8,10 @@ test('relational migrations enforce identities and foreign keys while preserving
     store.project('customers/org-1',{name:'Synthetic Organization'});
     const machine={brand:'RICOH',model:'IM C3010',serialNumber:'TEST-001',customerName:'Synthetic Organization',customerId:'org-1',historyReaderUids:['test-1'],needsReview:false};
     assert.equal(store.project('machines/m-1',machine),true);assert.equal(store.project('machines/m-1',machine),false);
-    store.project('machines/m-2',machine);
+    store.project('machines/m-2',{...machine,brand:'SHARP'});
     assert.equal(store.integrity().conflicts,1);
-    assert.equal(store.listMachines({uid:'test-1',brand:'RICOH'}).total,2);
+    assert.equal(store.listMachines({uid:'test-1'}).total,2);
+    assert.equal(store.listMachines({uid:'test-1',brand:'SHARP'}).total,1);
     assert.equal(store.listMachines({uid:'another-engineer'}).total,0);
     store.project('machines/m-1/counterReadings/r-1',{submittedByUid:'test-1',observedAt:'2026-10-01T12:00:00Z',status:'pending_verification',counters:{total:100,printerColor:0},originalText:'Total 100'});
     store.project('machines/m-1/counterReadings/r-1',{submittedByUid:'test-1',observedAt:'2026-10-01T12:00:00Z',status:'verified',counters:{total:100,printerColor:0},originalText:'Total 100'});

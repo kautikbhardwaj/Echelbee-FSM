@@ -150,8 +150,8 @@ test('machine bulk import preserves missing identities, raw fields and retries w
 
 test('complete website service requests register one machine and retain additional contacts',async()=>{
  const serial=prefix+'-WEB-SERVICE-MACHINE';
- const makeWork=(contactPerson,customerPhone)=>({source:'website_service_form',workType:'service',status:'unassigned',customerName:'Synthetic Website Organization',organizationName:'Synthetic Website Organization',address:'12 Synthetic Road, Jaipur',location:'Jaipur',contactPerson,customerPhone,machineBrand:'SHARP',machineModel:'BP-20M31',machineSerialNumber:serial,customerEmail:'',updatedAt:Timestamp.now()});
- const firstRef=db.doc('serviceCalls/'+prefix+'_website_service_one'),first=makeWork('Synthetic Reporter One','+911234567890');
+ const makeWork=(contactPerson,customerPhone,machineBrand='SHARP',department='')=>({source:'website_service_form',workType:'service',status:'unassigned',customerName:'Synthetic Website Organization',organizationName:'Synthetic Website Organization',address:'12 Synthetic Road, Jaipur',location:'Jaipur',contactPerson,customerPhone,machineBrand,machineModel:'BP-20M31',machineSerialNumber:serial,department,customerEmail:'',updatedAt:Timestamp.now()});
+ const firstRef=db.doc('serviceCalls/'+prefix+'_website_service_one'),first=makeWork('Synthetic Reporter One','+911234567890','SHARP','Facilities');
  await firstRef.set(first);await machine.indexWorkOrder({params:{id:firstRef.id},data:{after:{data:()=>first,ref:firstRef}}});
  const firstLinked=(await firstRef.get()).get('machineId');assert.ok(firstLinked);
  const secondRef=db.doc('serviceCalls/'+prefix+'_website_service_two'),second=makeWork('Synthetic Reporter Two','+919876543210');
@@ -159,8 +159,10 @@ test('complete website service requests register one machine and retain addition
  const secondLinked=(await secondRef.get()).get('machineId');assert.equal(secondLinked,firstLinked);
  const record=(await db.doc('machines/'+firstLinked).get()).data();
  assert.equal(record.serialNumber,serial);
+ assert.equal(record.department,'Facilities');
  assert.deepEqual(record.contactPersons.map(person=>person.name).sort(),['Synthetic Reporter One','Synthetic Reporter Two']);
  assert.equal(record.contactPersons.length,2);
+ const crossMakeDuplicate=await machine.actions.machineUpsert({auth:auth(admin),data:{machine:{brand:'RICOH',serialNumber:serial,customerName:'Synthetic Website Organization'}}});assert.equal(crossMakeDuplicate.machineId,firstLinked);
  const incomplete=makeWork('Synthetic Reporter Three','+911112223334');delete incomplete.location;
  const incompleteRef=db.doc('serviceCalls/'+prefix+'_website_service_incomplete');await incompleteRef.set(incomplete);
  await machine.indexWorkOrder({params:{id:incompleteRef.id},data:{after:{data:()=>incomplete,ref:incompleteRef}}});

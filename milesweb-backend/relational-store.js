@@ -38,7 +38,7 @@ function openRelationalStore(filename){
         run('INSERT INTO employee_web_permissions VALUES(?,?,?,?) ON CONFLICT(uid) DO UPDATE SET enabled=excluded.enabled,revision=excluded.revision,payload=excluded.payload',id,data.webAccessEnabled===true?1:0,data.webAccessRevision||0,json);
       }else if(collection==='customers')run('INSERT INTO customers VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,payload=excluded.payload',id,data.name||data.customerName||'',json);
       else if(collection==='machines'){
-        const brand=brandKey(data.brand||data.manufacturer),model=text(data.model),modelId=model?digest([brand,model.toUpperCase()]):null,serial=serialKey(data.serialNumber),identity=serial&&!data.isDeleted&&!data.mergedInto?digest([brand,serial]):null;
+        const brand=brandKey(data.brand||data.manufacturer),model=text(data.model),modelId=model?digest([brand,model.toUpperCase()]):null,serial=serialKey(data.serialNumber),identity=serial&&!data.isDeleted&&!data.mergedInto?digest(serial):null;
         if(modelId)run('INSERT OR IGNORE INTO machine_models VALUES(?,?,?)',modelId,brand,model);
         const duplicate=identity?get('SELECT id FROM machines WHERE identity_key=? AND id<>?',identity,id):null;
         if(duplicate)run('INSERT OR REPLACE INTO integrity_conflicts VALUES(?,?,?,?,?,0)',digest(sourcePath),sourcePath,'Duplicate normalized machine identity',JSON.stringify({machineId:id,otherMachineId:duplicate.id}),at);

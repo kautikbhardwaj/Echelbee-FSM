@@ -130,6 +130,7 @@
     selecting = true;
     organization.value = item.organizationName || organization.value;
     make.value = item.machineMake || ''; model.value = item.machineName || ''; serial.value = item.serialNumber || '';
+    const department = field('serviceDepartment'); if (department && item.department) department.value = item.department;
     const address = field('serviceAddress'); if (address && item.address) address.value = item.address;
     const locationField = field('serviceLocation'); if (locationField && item.location) locationField.value = item.location;
     hiddenMachine.value = item.id;

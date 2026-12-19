@@ -134,6 +134,7 @@ $script = <<<'JS'
             make.value = item.machineMake || '';
             model.value = item.machineName || '';
             serial.value = item.serialNumber || '';
+            const department = document.getElementById('serviceDepartment'); if (department && item.department) department.value = item.department;
             const address = document.getElementById('serviceAddress'); if (address && item.address) address.value = item.address;
             const location = document.getElementById('serviceLocation'); if (location && item.location) location.value = item.location;
             if (machineField) machineField.value = item.id;
