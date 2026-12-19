@@ -56,6 +56,10 @@ enum _PortalTheme { elegantLight, elegantDark, simpleLight, simpleDark }
 final ValueNotifier<_PortalTheme> _portalTheme = ValueNotifier(
   _PortalTheme.elegantLight,
 );
+const _defaultPortalTextScale = 1.113;
+final ValueNotifier<double> _portalTextScale = ValueNotifier(
+  _defaultPortalTextScale,
+);
 
 class _PortalThemePalette {
   const _PortalThemePalette({
@@ -244,6 +248,15 @@ Future<void> _setPortalTheme(_PortalTheme theme) async {
   );
 }
 
+Future<void> _setPortalTextScale(double scale) async {
+  final normalized = scale.clamp(1.0, 1.5).toDouble();
+  _portalTextScale.value = normalized;
+  await _secureStorage.write(
+    key: 'portal_text_scale',
+    value: normalized.toStringAsFixed(3),
+  );
+}
+
 bool _isDarkTheme(_PortalTheme theme) =>
     theme == _PortalTheme.elegantDark || theme == _PortalTheme.simpleDark;
 
@@ -295,6 +308,11 @@ Future<void> _initializeFirebase() async {
   final savedTheme = await _secureStorage.read(key: 'portal_theme');
   final savedDesign = await _secureStorage.read(key: 'echelbee-portal-design');
   final legacyTheme = await _secureStorage.read(key: 'theme_mode');
+  final savedTextScale = await _secureStorage.read(key: 'portal_text_scale');
+  final parsedTextScale = double.tryParse(savedTextScale ?? '');
+  _portalTextScale.value = parsedTextScale == null
+      ? _defaultPortalTextScale
+      : parsedTextScale.clamp(1.0, 1.5).toDouble();
   final wasDark =
       savedTheme == _PortalTheme.elegantDark.name ||
       savedTheme == _PortalTheme.simpleDark.name ||
@@ -325,31 +343,34 @@ class EchElBeeApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<_PortalTheme>(
       valueListenable: _portalTheme,
-      builder: (context, portalTheme, _) => MaterialApp(
-        title: 'Ech El Bee FSM',
-        debugShowCheckedModeBanner: false,
-        theme: _themeFor(portalTheme),
-        builder: (context, child) {
-          final media = MediaQuery.of(context);
-          return MediaQuery(
-            data: media.copyWith(textScaler: const TextScaler.linear(1.06)),
-            child: child ?? const SizedBox.shrink(),
-          );
-        },
-        home: FutureBuilder<void>(
-          future: startup,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return const _MessagePage(
-                title: 'Couldn’t connect',
-                message: 'Ech El Bee could not start. Check your internet connection and reopen the app.',
-              );
-            }
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const _StartupPage();
-            }
-            return const AuthGate();
+      builder: (context, portalTheme, _) => ValueListenableBuilder<double>(
+        valueListenable: _portalTextScale,
+        builder: (context, textScale, _) => MaterialApp(
+          title: 'Ech El Bee FSM',
+          debugShowCheckedModeBanner: false,
+          theme: _themeFor(portalTheme),
+          builder: (context, child) {
+            final media = MediaQuery.of(context);
+            return MediaQuery(
+              data: media.copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child ?? const SizedBox.shrink(),
+            );
           },
+          home: FutureBuilder<void>(
+            future: startup,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return const _MessagePage(
+                  title: 'Couldn’t connect',
+                  message: 'Ech El Bee could not start. Check your internet connection and reopen the app.',
+                );
+              }
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const _StartupPage();
+              }
+              return const AuthGate();
+            },
+          ),
         ),
       ),
     );
@@ -675,6 +696,44 @@ class _PortalHeader extends StatelessWidget {
           _DesignDirectionSwitcher(
             palette: palette,
             compact: screenWidth < 700,
+          ),
+          PopupMenuButton<double>(
+            tooltip: 'Text size · ${(_portalTextScale.value * 100).round()}%',
+            onSelected: (value) => unawaited(_setPortalTextScale(value)),
+            itemBuilder: (context) {
+              final options = <double>{
+                for (var percent = 100; percent <= 150; percent += 5)
+                  percent / 100,
+                _defaultPortalTextScale,
+              }.toList()..sort();
+              return options
+                  .map(
+                    (value) => PopupMenuItem<double>(
+                      value: value,
+                      child: Text('${(value * 100).round()}%'),
+                    ),
+                  )
+                  .toList(growable: false);
+            },
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.text_fields_rounded, color: palette.headerText),
+                  if (!compact) ...[
+                    const SizedBox(width: 3),
+                    Text(
+                      '${(_portalTextScale.value * 100).round()}%',
+                      style: TextStyle(
+                        color: palette.headerText,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
           IconButton(
             tooltip: _isDarkTheme(_portalTheme.value)

@@ -77,17 +77,31 @@ class _EmployeeOption {
 }
 
 Stream<List<_WorkOrderRecord>> _watchWorkOrders({String? employeeUid}) =>
-    _watchAllPrimary(collectionPath: 'serviceCalls').map(
-      (rows) => rows
-          .map(_WorkOrderRecord.fromPrimaryRow)
-          .where((job) => job.id.isNotEmpty && job.data()['isDeleted'] != true)
-          .where(
-            (job) =>
-                employeeUid == null ||
-                _fieldWorkEngineerUids(job.data()).contains(employeeUid),
+    employeeUid == null
+    ? FirebaseFirestore.instance
+          .collection('serviceCalls')
+          .snapshots()
+          .map(
+            (snapshot) => snapshot.docs
+                .map(
+                  (document) =>
+                      _WorkOrderRecord(id: document.id, value: document.data()),
+                )
+                .where((job) => job.data()['isDeleted'] != true)
+                .toList(growable: false),
           )
-          .toList(growable: false),
-    );
+    : _watchAllPrimary(collectionPath: 'serviceCalls').map(
+        (rows) => rows
+            .map(_WorkOrderRecord.fromPrimaryRow)
+            .where(
+              (job) => job.id.isNotEmpty && job.data()['isDeleted'] != true,
+            )
+            .where(
+              (job) =>
+                  _fieldWorkEngineerUids(job.data()).contains(employeeUid!),
+            )
+            .toList(growable: false),
+      );
 
 Stream<List<_MachineRecord>> _watchMachines() =>
     _watchAllPrimary(collectionPath: 'machines').map(
