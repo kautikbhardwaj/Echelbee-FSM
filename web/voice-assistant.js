@@ -33,8 +33,16 @@
     return recognition;
   };
 
+  const normalizeWakePhrase = value => String(value || '')
+    .toLowerCase()
+    .replace(/\b(?:aitch|age)\s+(?:el|ell|l)\s+(?:bee|b)\b/g, 'hlb')
+    .replace(/\b(?:h|aitch)\s*(?:el|ell|l)\s*(?:bee|b)\b/g, 'hlb')
+    .replace(/\s+/g, ' ')
+    .trim();
+
   const containsWakePhrase = text =>
-    /\b(?:hey|hi|hello)\s+(?:hlb|h\s*l\s*b|echelbee|ech\s*el\s*bee|el\s*bee)\b/i.test(normalizeBrands(text));
+    /\b(?:hey|hi|hello)\s+(?:hlb|echelbee|ech\s+el\s+bee|el\s+bee)\b/i
+      .test(normalizeWakePhrase(normalizeBrands(text)));
 
   const releaseWake = () => {
     clearTimeout(wakeRestart);
@@ -61,13 +69,14 @@
     const recognition = makeRecognition(wakeCallbacks.language, true);
     wakeRecognizer = recognition;
     recognition.onresult = event => {
-      let phrase = '';
-      for (let i = event.resultIndex || 0; i < event.results.length; i++) {
+      const results = event.results || [];
+      const chunks = [];
+      for (let i = Math.max(0, results.length - 8); i < results.length; i++) {
         const result = event.results[i];
-        for (let j = 0; j < result.length; j++) {
-          const candidate = normalizeBrands(result[j].transcript || '');
-          if (candidate.length > phrase.length) phrase = candidate;
-          if (containsWakePhrase(candidate)) {
+        const alternatives = Array.from(result, item => normalizeBrands(item.transcript || ''));
+        const context = chunks.join(' ');
+        for (const candidate of alternatives) {
+          if (containsWakePhrase(`${context} ${candidate}`)) {
             wakeMode = false;
             releaseWake();
             window.speechSynthesis?.cancel();
@@ -75,6 +84,14 @@
             return;
           }
         }
+        const preferred = alternatives[0] || '';
+        chunks.push(preferred);
+      }
+      if (containsWakePhrase(chunks.join(' '))) {
+        wakeMode = false;
+        releaseWake();
+        window.speechSynthesis?.cancel();
+        wakeCallbacks.onWake();
       }
     };
     recognition.onerror = event => {
