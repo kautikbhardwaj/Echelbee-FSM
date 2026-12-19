@@ -33,6 +33,11 @@ test('counter extraction supports varied layouts, missing fields, zero and suppl
   assert.equal(colour.model,''); assert.equal(colour.counters.scanner,undefined);
   assert.ok(colour.warnings.includes('manufacturer_unidentified'));
 });
+test('uploaded service and machine sheets normalize total, BW, colour and scanner counters',()=>{
+  assert.deepEqual(d.normalizeCounterReadings({'MeterTotal':'65003','Meter_MFPBW_CPR':'58248','Meter_MFPColor_CPR':'9215','Meter_MFPBW_Fax':'388','Meter_MFPColor_Fax':'120','Meter_MFPBW_PRP':'12'}),{total:65003,bwTotal:58248,colorTotal:9215,scannerBw:388,scannerColor:120,bwOther:12,scanner:508});
+  assert.deepEqual(d.normalizeCounterReadings('Black & White: 65003; Color Total: 9215; Scans: 388'),{bwTotal:65003,colorTotal:9215,scanner:388});
+  assert.deepEqual(d.normalizeCounterReadings({total:'',scanner:'-2',fax:'no data'}),{});
+});
 test('counter totals and reset anomalies never silently overwrite earlier readings', () => {
   const parsed = d.parseCounterText('RICOH\nSerial Number: TEST112233\nCopier:Color 10\nPrinter:Color 20\nColor Total 40');
   assert.ok(parsed.warnings.includes('colour_components_do_not_match_total'));

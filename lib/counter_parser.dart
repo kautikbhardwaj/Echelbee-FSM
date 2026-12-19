@@ -164,6 +164,11 @@ Map<String, dynamic> parseCounterLocally(
       ? 'RICOH'
       : RegExp(r'\bSHARP\b', caseSensitive: false).hasMatch(text)
       ? 'SHARP'
+      : RegExp(
+          r'\bKONICA[\s_-]*MINOLTA\b|\bMINOLTA\b|\bKONICA\b',
+          caseSensitive: false,
+        ).hasMatch(text)
+      ? 'KONICA_MINOLTA'
       : 'UNIDENTIFIED';
   return {
     'brand': brand,

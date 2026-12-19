@@ -38,6 +38,23 @@ function createWorkflowEvents(c, { attendance, machines }) {
     await c.notification({recipientUid:row.userId,employee,category:'leave_'+row.status,title:'Leave request '+row.status.replace('_',' '),message:`${row.leaveType||'Leave'} · ${row.startDate} to ${row.endDate}. ${row.adminRemarks||row.reviewRemarks||''}`,eventId:c.digest([event.params.id,row.status,row.updatedAt?.toMillis?.()]),emailTo:employee.email||null,action:{kind:'leave',requestId:event.params.id}});
   }
   async function operationalTick(today){
+    const deletedMachines = await c.db.collection('machines').where('isDeleted', '==', true).get();
+    const expiredTrash = deletedMachines.docs.filter(doc => doc.get('purgeAfter') && c.millis(doc.get('purgeAfter')) <= Date.now());
+    for (const doc of expiredTrash) {
+      for (const childName of ['timeline', 'counterReadings', 'attachments']) {
+        const children = await doc.ref.collection(childName).get();
+        for (const child of children.docs) await child.ref.delete();
+      }
+      const reviewRows = await c.db.collection('machineReviewQueue').where('machineId', '==', doc.id).get();
+      for (const review of reviewRows.docs) await review.ref.delete();
+      const serialKey = doc.get('serialKey');
+      if (serialKey) {
+        const identityRef = c.db.doc('machineIdentities/' + c.digest(serialKey));
+        const identity = await identityRef.get();
+        if (identity.exists && identity.get('machineId') === doc.id) await identityRef.delete();
+      }
+      await doc.ref.delete();
+    }
     const versions=await attendance.policies(),policy=c.policyForDate(today,versions.base,versions.versions);
     const local=new Date(Date.now()+19800000),minute=local.getUTCHours()*60+local.getUTCMinutes();
     if(!policy.weeklyOffDays.includes(local.getUTCDay())){

@@ -21,6 +21,7 @@ import 'attendance_policy.dart';
 import 'attendance_archive.dart';
 import 'admin_features.dart';
 import 'admin_communications.dart';
+import 'admin_voice_assistant.dart';
 import 'android_app_updates.dart';
 import 'employee_lifecycle.dart';
 import 'field_operations.dart';
@@ -620,6 +621,7 @@ class _PortalHeader extends StatelessWidget {
     required this.onSignOut,
     this.pageTitle,
     this.onSettings,
+    this.onAssistant,
   });
 
   final String role;
@@ -628,6 +630,7 @@ class _PortalHeader extends StatelessWidget {
   final VoidCallback onNotifications;
   final VoidCallback onSignOut;
   final VoidCallback? onSettings;
+  final VoidCallback? onAssistant;
 
   @override
   Widget build(BuildContext context) {
@@ -735,6 +738,18 @@ class _PortalHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (onAssistant != null)
+            IconButton(
+              tooltip: 'Open voice assistant',
+              onPressed: onAssistant,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: BoxConstraints.tightFor(
+                width: compact ? 38 : 44,
+                height: compact ? 38 : 44,
+              ),
+              icon: Icon(Icons.mic_none_rounded, color: palette.headerText),
+            ),
           IconButton(
             tooltip: _isDarkTheme(_portalTheme.value)
                 ? 'Switch to light mode'
@@ -1874,6 +1889,13 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                           ),
                         ),
                         onSignOut: _adminSignOut,
+                        onAssistant: kIsWeb
+                            ? () => showDialog<void>(
+                                context: context,
+                                builder: (_) =>
+                                    const AdminVoiceAssistantDialog(),
+                              )
+                            : null,
                       ),
                       if (_canAdminUseLocation && _index == 0)
                         _AdminSelfAttendancePanel(

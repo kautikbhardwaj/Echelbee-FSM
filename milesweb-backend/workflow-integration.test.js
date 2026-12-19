@@ -79,6 +79,18 @@ test('machine merge rejects cross-brand histories and repeated merges do not dup
  await machine.actions.machineMerge({auth:auth(admin),data:input});assert.equal((await db.collection('machines/'+ricoh.machineId+'/timeline').get()).size,first);
 });
 
+test('machine directory consolidates legacy duplicate serials and preserves their service history',async()=>{
+ const serial=prefix+'-LEGACY-DUP',complete=prefix+'_legacy_complete',duplicate=prefix+'_legacy_duplicate';
+ await db.doc('machines/'+complete).set({brand:'SHARP',machineMake:'SHARP',model:'BP-20M31',serialNumber:serial,customerName:'Synthetic Machine Organization',organizationName:'Synthetic Machine Organization',siteAddress:'Jaipur',verificationStatus:'verified',isDeleted:false,createdAt:Timestamp.fromDate(new Date('2025-01-01T00:00:00Z'))});
+ await db.doc('machines/'+duplicate).set({brand:'SHARP',machineMake:'SHARP',model:'BP-20M31',serialNumber:serial,customerName:'Synthetic Machine Organization',organizationName:'Synthetic Machine Organization',isDeleted:false,createdAt:Timestamp.fromDate(new Date('2025-02-01T00:00:00Z'))});
+ await db.doc(`machines/${duplicate}/serviceHistory/legacy_service`).set({type:'service_call',performedAt:'2026-01-01'});
+ const directory=await machine.actions.machineDirectory({auth:auth(admin),data:{pageSize:500}});
+ assert.equal(directory.rows.filter(row=>row.serialNumber===serial).length,1);
+ assert.equal((await db.doc('machines/'+duplicate).get()).get('mergedInto'),complete);
+ const history=await db.collection('machines/'+complete+'/serviceHistory').get();
+ assert.ok(history.docs.some(row=>row.get('mergedFromMachineId')===duplicate));
+});
+
 test('carry-forward groups span months once and a waiver reverses the linked leave ledger',async()=>{
  const uid=prefix+'_carry';await db.doc('users/'+uid).set({username:'synthetic_carry',fullName:'Synthetic Carry',role:'employee',accountStatus:'active',dateOfJoining:'2026-01-01'});await db.doc('appSettings/organization').set({countingMode:'carry_forward'},{merge:true});
  for(const day of ['2026-09-28','2026-09-29','2026-10-01'])for(const[type,time]of [['checkIn','09:40:00'],['checkOut','17:45:00']])await db.doc(`attendance/${uid}_${day}_${type==='checkIn'?'in':'out'}`).set({userId:uid,workDate:day,eventType:type,eventAt:Timestamp.fromDate(new Date(day+'T'+time+'+05:30'))});

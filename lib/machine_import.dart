@@ -51,7 +51,25 @@ Future<void> importMachineSpreadsheet(BuildContext context) async {
     'contactName': 'Contact person',
     'contactPhone': 'Contact phone',
     'contactEmail': 'Contact email',
+    'contactPersons': 'Contact people (JSON)',
+    'counterSnapshot': 'Counter readings (JSON)',
+    'total': 'Total counter',
+    'bwTotal': 'Black & white total',
+    'colorTotal': 'Colour total',
+    'copierBw': 'Copier black & white',
+    'copierColor': 'Copier colour',
+    'printerBw': 'Printer black & white',
+    'printerColor': 'Printer colour',
+    'scanner': 'Scans',
+    'fax': 'Fax',
+    'duplex': 'Duplex counter',
+    'a3': 'A3 counter',
+    'a4': 'A4 counter',
+    'serviceHistory': 'Past service visits (JSON)',
     'serviceMode': 'AMC / on call',
+    'lastServiceDate': 'Last service date',
+    'lastServiceMeterReading': 'Latest meter reading',
+    'remarks': 'Service notes',
     'installationDate': 'Installation date',
     'contractNumber': 'Contract reference',
   };
@@ -179,20 +197,37 @@ Future<void> importMachineSpreadsheet(BuildContext context) async {
     );
     try {
       for (var offset = 0; offset < rows.length - 1; offset += 50) {
-        final chunk = rows
-            .skip(offset + 1)
-            .take(50)
-            .map(
-              (r) => <String, dynamic>{
-                for (final e in mapping.entries)
-                  if (e.value >= 0 && e.value < r.length) e.key: r[e.value],
-                'importOriginalColumns': {
-                  for (var i = 0; i < headers.length && i < r.length; i++)
-                    '${i + 1}. ${headers[i]}': r[i],
-                },
-              },
-            )
-            .toList();
+        final chunk = rows.skip(offset + 1).take(50).map((r) {
+          final values = <String, dynamic>{
+            for (final e in mapping.entries)
+              if (e.value >= 0 &&
+                  e.value < r.length &&
+                  e.key != 'contactPersons' &&
+                  e.key != 'counterSnapshot' &&
+                  e.key != 'serviceHistory')
+                e.key: r[e.value],
+            if (mapping['contactPersons'] != null &&
+                mapping['contactPersons']! >= 0 &&
+                mapping['contactPersons']! < r.length &&
+                r[mapping['contactPersons']!].trim().isNotEmpty)
+              'contactPersons': jsonDecode(r[mapping['contactPersons']!]),
+            if (mapping['counterSnapshot'] != null &&
+                mapping['counterSnapshot']! >= 0 &&
+                mapping['counterSnapshot']! < r.length &&
+                r[mapping['counterSnapshot']!].trim().isNotEmpty)
+              'counterSnapshot': jsonDecode(r[mapping['counterSnapshot']!]),
+            if (mapping['serviceHistory'] != null &&
+                mapping['serviceHistory']! >= 0 &&
+                mapping['serviceHistory']! < r.length &&
+                r[mapping['serviceHistory']!].trim().isNotEmpty)
+              'serviceHistory': jsonDecode(r[mapping['serviceHistory']!]),
+            'importOriginalColumns': {
+              for (var i = 0; i < headers.length && i < r.length; i++)
+                '${i + 1}. ${headers[i]}': r[i],
+            },
+          };
+          return values;
+        }).toList();
         final result = await callFsmBackend('machineBulkImport', {
           'batchId': batch,
           'offset': offset,

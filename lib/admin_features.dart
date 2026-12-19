@@ -251,7 +251,6 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                 checkedIn: data?.checkedIn,
               ),
               const SizedBox(height: 14),
-              WorkflowMachineSummary(onOpen: () => widget.onOpenTab(8)),
               ListTile(
                 leading: const Icon(Icons.approval_outlined),
                 title: const Text('Monthly attendance approval'),

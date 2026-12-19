@@ -46,7 +46,7 @@ class _CounterCollectionPageState extends State<CounterCollectionPage> {
     super.initState();
     final m = widget.machine ?? {};
     _brand = '${m['brand'] ?? 'UNIDENTIFIED'}';
-    if (!['RICOH', 'SHARP', 'UNIDENTIFIED'].contains(_brand))
+    if (!['RICOH', 'SHARP', 'KONICA_MINOLTA', 'UNIDENTIFIED'].contains(_brand))
       _brand = 'UNIDENTIFIED';
     _serial.text = '${m['serialNumber'] ?? ''}';
     _model.text = '${m['model'] ?? ''}';

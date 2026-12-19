@@ -10,7 +10,7 @@ const round = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 const serialKey = value => text(value).toUpperCase().replace(/[\s\u200b]/g, '');
 function brandKey(value) {
   const upper = text(value).toUpperCase();
-  return /\bRICOH\b/.test(upper) ? 'RICOH' : /\bSHARP\b/.test(upper) ? 'SHARP' : 'UNIDENTIFIED';
+  return /\bRICOH\b/.test(upper) ? 'RICOH' : /\bSHARP\b/.test(upper) ? 'SHARP' : /\bKONICA[\s_-]*MINOLTA\b|\bMINOLTA\b|\bKONICA\b/.test(upper) ? 'KONICA_MINOLTA' : 'UNIDENTIFIED';
 }
 function attendancePolicy(raw = {}) {
   const n = (key, fallback, max = 180) => Number.isFinite(Number(raw[key])) ? Math.max(0, Math.min(max, Number(raw[key]))) : fallback;
@@ -150,6 +150,44 @@ const COUNTER_ALIASES = [
   ['a4', /\bA4(?:\s*(?:counter|total|pages))?\b/i],
   ['total', /^\s*(?:[■□*]\s*)?(?:total(?:\s*(?:counter|count|pages|impressions))?|meter\s*(?:reading|total)|grand\s*total)\s*[: -]?/i],
 ];
+function normalizeCounterReadings(raw) {
+  const source = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) Object.assign(source, raw);
+  else if (typeof raw === 'string') {
+    for (const part of raw.split(/[;\n\r]+/)) {
+      const match = part.match(/^\s*(.*?)\s*[:=]\s*([\d, ]+)\s*$/);
+      if (match) source[match[1]] = match[2];
+    }
+    if (!Object.keys(source).length) {
+      const parsed = parseCounterText(raw);
+      Object.assign(source, parsed.counters || {});
+    }
+  }
+  const counters = {};
+  for (const [label, rawValue] of Object.entries(source)) {
+    const value = typeof rawValue === 'number' ? rawValue : /^\s*[\d, ]+\s*$/.test(String(rawValue)) ? Number(String(rawValue).replace(/[ ,]/g, '')) : NaN;
+    if (!Number.isSafeInteger(value) || value < 0) continue;
+    const key = String(label).trim(), normalized = key.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    let field = '';
+    if (/^(?:total|totalcounter|totalcount|totalpages|totalimpressions|metertotal|meterreading|grandtotal)$/.test(normalized)) field = 'total';
+    else if (/mfpbw(fax|scan)|mfpcolor(fax|scan)|mfpcolour(fax|scan)/.test(normalized)) field = /bw/.test(normalized) ? 'scannerBw' : 'scannerColor';
+    else if (/mfpbw/.test(normalized)) field = /prp|other/.test(normalized) ? 'bwOther' : 'bwTotal';
+    else if (/mfpcolor|mfpcolour/.test(normalized)) field = /prp|other/.test(normalized) ? 'colorOther' : 'colorTotal';
+    else if (/scan|scanner/.test(normalized)) field = 'scanner';
+    else if (/fax/.test(normalized)) field = 'fax';
+    else if (/duplex|doublesided/.test(normalized)) field = 'duplex';
+    else if (/a3/.test(normalized)) field = 'a3';
+    else if (/a4/.test(normalized)) field = 'a4';
+    else if (/colou?r/.test(normalized)) field = /copier|copy/.test(normalized) ? 'copierColor' : /printer|print/.test(normalized) ? 'printerColor' : 'colorTotal';
+    else if (/bw|blackandwhite|blackwhite|monochrome|monototal/.test(normalized)) field = /copier|copy/.test(normalized) ? 'copierBw' : /printer|print/.test(normalized) ? 'printerBw' : 'bwTotal';
+    else if (/^(?:copier|copy)$/.test(normalized)) field = 'copierBw';
+    else if (/^printer$/.test(normalized)) field = 'printerBw';
+    else if (/^[a-z][a-z0-9_]{0,50}$/i.test(key)) field = key;
+    if (field) counters[field] = value;
+  }
+  if (counters.scanner === undefined && (counters.scannerBw !== undefined || counters.scannerColor !== undefined)) counters.scanner = (counters.scannerBw || 0) + (counters.scannerColor || 0);
+  return counters;
+}
 function parseCounterText(raw, { confidence = null, lines = [], templates = [] } = {}) {
   raw = text(raw).slice(0, 100000);
   const rows = raw.replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean);
@@ -248,4 +286,4 @@ function counterUsage(readings,options={}){
   }
   return {totals,periods:[...periods.values()],verifiedReadings:ordered.length,firstObservedAt:ordered[0]?.observedAt||null,lastObservedAt:ordered.at(-1)?.observedAt||null};
 }
-module.exports = { IST, text, millis, dayKey, monthKey, digest, round, serialKey, brandKey, attendancePolicy, policyForDate, classifyPunches, monthDays, leaveBalances, payrollCalculation, parseCounterText, counterAnomalies, counterUsage };
+module.exports = { IST, text, millis, dayKey, monthKey, digest, serialKey, brandKey, attendancePolicy, policyForDate, classifyPunches, monthDays, leaveBalances, payrollCalculation, parseCounterText, normalizeCounterReadings, counterAnomalies, counterUsage };

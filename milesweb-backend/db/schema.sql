@@ -5,8 +5,8 @@ CREATE TABLE IF NOT EXISTS schema_versions(version INTEGER PRIMARY KEY, applied_
 CREATE TABLE IF NOT EXISTS principals(uid TEXT PRIMARY KEY, username TEXT, archived INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL DEFAULT '{}');
 CREATE UNIQUE INDEX IF NOT EXISTS active_principal_username ON principals(lower(username)) WHERE username IS NOT NULL AND username<>'' AND archived=0;
 CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY, name TEXT, payload TEXT NOT NULL DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS manufacturers(id TEXT PRIMARY KEY CHECK(id IN ('RICOH','SHARP','UNIDENTIFIED')));
-INSERT OR IGNORE INTO manufacturers VALUES('RICOH'),('SHARP'),('UNIDENTIFIED');
+CREATE TABLE IF NOT EXISTS manufacturers(id TEXT PRIMARY KEY CHECK(id IN ('RICOH','SHARP','KONICA_MINOLTA','UNIDENTIFIED')));
+INSERT OR IGNORE INTO manufacturers VALUES('RICOH'),('SHARP'),('KONICA_MINOLTA'),('UNIDENTIFIED');
 CREATE TABLE IF NOT EXISTS machine_models(id TEXT PRIMARY KEY, manufacturer_id TEXT NOT NULL REFERENCES manufacturers(id), model_name TEXT NOT NULL, UNIQUE(manufacturer_id,model_name));
 CREATE TABLE IF NOT EXISTS machines(id TEXT PRIMARY KEY, manufacturer_id TEXT NOT NULL REFERENCES manufacturers(id), model_id TEXT REFERENCES machine_models(id), customer_id TEXT REFERENCES customers(id), serial_key TEXT, identity_key TEXT UNIQUE, organization TEXT, location TEXT, service_mode TEXT, needs_review INTEGER NOT NULL DEFAULT 1, archived INTEGER NOT NULL DEFAULT 0, merged_into TEXT REFERENCES machines(id), payload TEXT NOT NULL DEFAULT '{}');
 CREATE INDEX IF NOT EXISTS machines_brand_location ON machines(manufacturer_id,location,archived);
@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS machine_readers(machine_id TEXT NOT NULL REFERENCES m
 CREATE TABLE IF NOT EXISTS counter_definitions(manufacturer_id TEXT NOT NULL REFERENCES manufacturers(id), field_key TEXT NOT NULL, label TEXT NOT NULL, PRIMARY KEY(manufacturer_id,field_key));
 CREATE VIEW IF NOT EXISTS ricoh_counter_definitions AS SELECT * FROM counter_definitions WHERE manufacturer_id='RICOH';
 CREATE VIEW IF NOT EXISTS sharp_counter_definitions AS SELECT * FROM counter_definitions WHERE manufacturer_id='SHARP';
+CREATE VIEW IF NOT EXISTS konica_minolta_counter_definitions AS SELECT * FROM counter_definitions WHERE manufacturer_id='KONICA_MINOLTA';
 CREATE TABLE IF NOT EXISTS counter_readings(id TEXT PRIMARY KEY, machine_id TEXT NOT NULL REFERENCES machines(id), observer_uid TEXT REFERENCES principals(uid), observed_at TEXT, epoch INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, payload TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS counter_machine_time ON counter_readings(machine_id,observed_at,status);
 CREATE TABLE IF NOT EXISTS counter_values(reading_id TEXT NOT NULL REFERENCES counter_readings(id), field_key TEXT NOT NULL, value INTEGER NOT NULL CHECK(value>=0), PRIMARY KEY(reading_id,field_key));

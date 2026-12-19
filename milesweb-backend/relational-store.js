@@ -13,6 +13,10 @@ function encode(value){
 function openRelationalStore(filename){
   if(filename!==':memory:')fs.mkdirSync(path.dirname(filename),{recursive:true,mode:0o700});
   const sql=new Database(filename,{enableForeignKeyConstraints:true,timeout:5000});
+  const manufacturerSchema=sql.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='manufacturers'").get()?.sql||'';
+  if(manufacturerSchema&&!manufacturerSchema.includes('KONICA_MINOLTA')){
+    sql.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE; CREATE TABLE manufacturers_expanded(id TEXT PRIMARY KEY CHECK(id IN (\'RICOH\',\'SHARP\',\'KONICA_MINOLTA\',\'UNIDENTIFIED\'))); INSERT INTO manufacturers_expanded SELECT id FROM manufacturers; DROP TABLE manufacturers; ALTER TABLE manufacturers_expanded RENAME TO manufacturers; COMMIT; PRAGMA foreign_keys=ON;');
+  }
   sql.exec(fs.readFileSync(path.join(__dirname,'db/schema.sql'),'utf8'));
   if(filename!==':memory:')fs.chmodSync(filename,0o600);
   const run=(query,...args)=>sql.prepare(query).run(...args);
@@ -105,7 +109,7 @@ function openRelationalStore(filename){
   }
   function statistics(reader=null){
     const scope=reader?' AND EXISTS(SELECT 1 FROM machine_readers r WHERE r.machine_id=m.id AND r.uid=?)':'',args=reader?[reader]:[],where='m.archived=0 AND m.merged_into IS NULL'+scope;
-    const counts={all:0,RICOH:0,SHARP:0,UNIDENTIFIED:0,incomplete:0,amc:0,on_call:0};
+    const counts={all:0,RICOH:0,SHARP:0,KONICA_MINOLTA:0,UNIDENTIFIED:0,incomplete:0,amc:0,on_call:0};
     for(const row of sql.prepare('SELECT manufacturer_id,service_mode,needs_review,model_id,serial_key,organization FROM machines m WHERE '+where).all(...args)){counts.all++;counts[row.manufacturer_id]++;counts[row.service_mode==='amc'?'amc':'on_call']++;if(row.needs_review||!row.model_id||!row.serial_key||!row.organization)counts.incomplete++;}
     return counts;
   }

@@ -74,8 +74,15 @@ Future<DocumentReference<Map<String, dynamic>>> registerMachine({
       ...details,
       'id': preferredId,
       'customerId': customerId,
-      if (upper.contains('RICOH') || upper.contains('SHARP'))
-        'brand': upper.contains('RICOH') ? 'RICOH' : 'SHARP',
+      if (upper.contains('RICOH') ||
+          upper.contains('SHARP') ||
+          upper.contains('KONICA') ||
+          upper.contains('MINOLTA'))
+        'brand': upper.contains('RICOH')
+            ? 'RICOH'
+            : upper.contains('SHARP')
+            ? 'SHARP'
+            : 'KONICA_MINOLTA',
     },
   });
   return database.collection('machines').doc(result['machineId'] as String);

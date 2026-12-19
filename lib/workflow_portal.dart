@@ -19,6 +19,11 @@ Map<String, dynamic> workflowMap(Object? value) =>
     value is Map ? Map<String, dynamic>.from(value) : {};
 List<Map<String, dynamic>> workflowRows(Object? value) =>
     value is List ? value.map(workflowMap).toList() : [];
+String machineBrandLabel(Object? value) => value == 'KONICA_MINOLTA'
+    ? 'Konica Minolta'
+    : value == 'UNIDENTIFIED'
+    ? 'Unidentified'
+    : '${value ?? 'Unidentified'}';
 String attendanceCalendarCode(Object? value) {
   final code = '$value'.trim().toUpperCase();
   if (code == 'REG') return 'P';
@@ -112,7 +117,7 @@ class _WorkflowMachineSummaryState extends State<WorkflowMachineSummary> {
           leading: const Icon(Icons.print_outlined),
           title: Text('Machine register · ${counts['all'] ?? 0} machines'),
           subtitle: Text(
-            'RICOH ${counts['RICOH'] ?? 0} · SHARP ${counts['SHARP'] ?? 0} · Unidentified ${counts['UNIDENTIFIED'] ?? 0}\n$pending record(s) need completion or verification',
+            'RICOH ${counts['RICOH'] ?? 0} · SHARP ${counts['SHARP'] ?? 0} · Konica Minolta ${counts['KONICA_MINOLTA'] ?? 0} · Unidentified ${counts['UNIDENTIFIED'] ?? 0}\n$pending record(s) need completion or verification',
           ),
           isThreeLine: true,
           trailing: const Icon(Icons.arrow_forward),
@@ -290,7 +295,9 @@ class MachineLifecyclePage extends StatefulWidget {
 class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
   final _search = TextEditingController();
   String _brand = '', _mode = '';
-  bool _incomplete = false;
+  bool _incomplete = false, _showTrash = false;
+  final Set<String> _busyOrganizations = {};
+  List<Map<String, dynamic>> _organizations = [];
   int _offset = 0;
   late Future<Map<String, dynamic>> _data;
   @override
@@ -310,19 +317,158 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
       'brand': _brand,
       'serviceMode': _mode,
       'incomplete': _incomplete,
+      'includeDeleted': _showTrash,
       'search': _search.text,
       'offset': _offset,
       'pageSize': 100,
     });
   });
+
+  List<Map<String, dynamic>> _visibleOrganizationMachines(
+    Map<String, dynamic> organization,
+  ) {
+    final search = _search.text.trim().toLowerCase();
+    return workflowRows(organization['machines']).where((machine) {
+      final brand = _machineBrandKey(
+        machine['brand'] ?? machine['manufacturer'],
+      );
+      final needsReview =
+          machine['needsReview'] == true ||
+          const {'incomplete', 'pending_verification', 'pending'}.contains(
+            '${machine['verificationStatus'] ?? ''}'.toLowerCase(),
+          );
+      return (_brand.isEmpty || brand == _brand) &&
+          (_mode.isEmpty || machine['serviceMode'] == _mode) &&
+          (!_incomplete || needsReview) &&
+          (search.isEmpty ||
+              [
+                machine['customerName'],
+                machine['organizationName'],
+                machine['model'],
+                machine['serialNumber'],
+                machine['location'],
+                machine['contactName'],
+                machine['contactPhone'],
+              ].any((value) => '$value'.toLowerCase().contains(search)));
+    }).toList();
+  }
+
+  String _machineBrandKey(Object? value) {
+    final normalized = '$value'.trim().toUpperCase().replaceAll(
+      RegExp(r'[ _-]+'),
+      ' ',
+    );
+    if (normalized.contains('RICOH')) return 'RICOH';
+    if (normalized.contains('SHARP')) return 'SHARP';
+    if (normalized.contains('KONICA') || normalized.contains('MINOLTA')) {
+      return 'KONICA_MINOLTA';
+    }
+    return 'UNIDENTIFIED';
+  }
+
+  Future<void> _setMachineAmc(
+    Map<String, dynamic> machine,
+    bool enabled,
+  ) async {
+    try {
+      await callFsmBackend('machineUpsert', {
+        'machine': {
+          'id': machine['id'],
+          'serviceMode': enabled ? 'amc' : 'on_call',
+        },
+      });
+      _reload();
+    } catch (error) {
+      if (mounted) workflowMessage(context, error);
+    }
+  }
+
+  Future<void> _setOrganizationAmc(
+    String key,
+    Map<String, dynamic> organization,
+    bool enabled,
+  ) async {
+    setState(() => _busyOrganizations.add(key));
+    try {
+      await callFsmBackend('machineOrganizationAmc', {
+        'customerId': organization['customerId'] ?? organization['id'],
+        'organizationName': organization['name'],
+        'enabled': enabled,
+      });
+      _reload();
+    } catch (error) {
+      if (mounted) workflowMessage(context, error);
+    } finally {
+      if (mounted) setState(() => _busyOrganizations.remove(key));
+    }
+  }
+
+  Future<void> _trashMachine(
+    Map<String, dynamic> machine, {
+    bool restore = false,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(restore ? 'Restore machine?' : 'Move machine to Deleted?'),
+        content: Text(
+          restore ? 'This machine will return to the main machine records.' : 'The machine and its service history will be retained in Deleted for one month. You can restore it during that period.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(restore ? 'Restore' : 'Move to Deleted'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await callFsmBackend('machineTrashSet', {
+        'machineId': machine['id'],
+        'restore': restore,
+      });
+      _reload();
+    } catch (error) {
+      if (mounted) workflowMessage(context, error);
+    }
+  }
+
   Future<void> _edit([Map<String, dynamic>? machine]) async {
     final m = machine ?? {};
+    final organizationNames =
+        _organizations
+            .map((organization) => '${organization['name'] ?? ''}')
+            .where((name) => name.trim().isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
+    final currentOrganization =
+        '${m['customerName'] ?? m['organizationName'] ?? ''}';
+    final organizationChoices = [
+      ...organizationNames,
+      'Create new organization',
+    ];
+    final isExistingOrganization = organizationNames.contains(
+      currentOrganization,
+    );
     final form = await workflowForm(
       context,
       machine == null ? 'Register machine' : 'Edit machine',
       {
-        'Organization': '${m['customerName'] ?? ''}',
-        'Manufacturer': m['brand'] == 'RICOH' || m['brand'] == 'SHARP'
+        'Organization': machine == null || !isExistingOrganization
+            ? 'Create new organization'
+            : currentOrganization,
+        'New organization name': machine == null || !isExistingOrganization
+            ? currentOrganization
+            : '',
+        'Manufacturer': m['brand'] == 'KONICA_MINOLTA'
+            ? 'KONICA MINOLTA'
+            : m['brand'] == 'RICOH' || m['brand'] == 'SHARP'
             ? '${m['brand']}'
             : 'Unidentified',
         'Model': '${m['model'] ?? ''}',
@@ -350,6 +496,8 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
             'ownershipType',
             'purchaseOrRental',
             'installationDate',
+            'lastServiceDate',
+            'lastServiceMeterReading',
             'warrantyStartDate',
             'warrantyEndDate',
             'amcStartDate',
@@ -362,6 +510,9 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
             'perPageColourRate',
             'assignedEngineerUsername',
             'installationEngineerUsername',
+            'firstServiceDate',
+            'lastServiceDate',
+            'lastServiceMeterReading',
             'nextServiceDate',
             'nextCounterDueDate',
           ])
@@ -385,21 +536,43 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
       numeric: {
         counterLabel('perPageBwRate'),
         counterLabel('perPageColourRate'),
+        counterLabel('lastServiceMeterReading'),
       },
       choices: {
-        'Manufacturer': ['Unidentified', 'RICOH', 'SHARP'],
+        'Organization': organizationChoices.isEmpty
+            ? ['Create new organization']
+            : organizationChoices,
+        'Manufacturer': ['Unidentified', 'RICOH', 'SHARP', 'KONICA MINOLTA'],
         'Service agreement': ['On call', 'AMC'],
       },
     );
     if (form == null || !mounted) return;
+    final selectedOrganization =
+        form['Organization'] == 'Create new organization'
+        ? (form['New organization name'] ?? '').trim()
+        : form['Organization']!.trim();
+    if (selectedOrganization.isEmpty) {
+      workflowMessage(context, 'Enter an organization name.');
+      return;
+    }
+    final selectedOrganizationData = _organizations
+        .cast<Map<String, dynamic>?>()
+        .firstWhere(
+          (organization) => organization?['name'] == selectedOrganization,
+          orElse: () => null,
+        );
     try {
-      await callFsmBackend('machineUpsert', {
+      final saved = await callFsmBackend('machineUpsert', {
         'machine': {
           'id': m['id'],
-          'customerName': form['Organization'],
-          'organizationName': form['Organization'],
+          'customerName': selectedOrganization,
+          'organizationName': selectedOrganization,
+          if (selectedOrganizationData?['id'] != null)
+            'customerId': selectedOrganizationData!['id'],
           'brand': form['Manufacturer'] == 'Unidentified'
               ? 'UNIDENTIFIED'
+              : form['Manufacturer'] == 'KONICA MINOLTA'
+              ? 'KONICA_MINOLTA'
               : form['Manufacturer'],
           'model': form['Model'],
           'serialNumber': form['Serial number'],
@@ -411,6 +584,11 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
           'contactEmail': form['Contact email'],
           'serviceMode': form['Service agreement'] == 'AMC' ? 'amc' : 'on_call',
           'remarks': form['Remarks'],
+          if (machine != null &&
+              (form['Reason for change'] ?? '').trim().isNotEmpty) ...{
+            'confirmVerifiedChange': true,
+            'reason': form['Reason for change'],
+          },
           for (final field in [
             'category',
             'machineType',
@@ -441,12 +619,17 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
             'nextCounterDueDate',
           ])
             field: form[counterLabel(field)],
-          if (machine != null) ...{
-            'confirmVerifiedChange': true,
-            'reason': form['Reason for change'],
-          },
         },
       });
+      if (mounted && machine != null && saved['machineId'] != machine['id']) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Serial number already exists. The duplicate unidentified record was moved to Deleted.',
+            ),
+          ),
+        );
+      }
       if (mounted) _reload();
     } catch (e) {
       if (mounted) workflowMessage(context, e);
@@ -636,6 +819,14 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
       builder: (data) {
         final counts = workflowMap(data['counts']);
         final rows = workflowRows(data['rows']);
+        _organizations = workflowRows(data['organizations']);
+        final organizations = _organizations;
+        final showMachineResults =
+            _brand.isNotEmpty ||
+            _mode.isNotEmpty ||
+            _incomplete ||
+            _showTrash ||
+            _search.text.trim().isNotEmpty;
         return ListView(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 96),
           children: [
@@ -643,7 +834,13 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final brand in ['', 'RICOH', 'SHARP', 'UNIDENTIFIED'])
+                for (final brand in [
+                  '',
+                  'RICOH',
+                  'SHARP',
+                  'KONICA_MINOLTA',
+                  'UNIDENTIFIED',
+                ])
                   ChoiceChip(
                     selected: _brand == brand,
                     label: Text(
@@ -651,6 +848,8 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
                           ? 'All machines'
                           : brand == 'UNIDENTIFIED'
                           ? 'Unidentified'
+                          : brand == 'KONICA_MINOLTA'
+                          ? 'Konica Minolta'
                           : brand} · ${counts[brand.isEmpty ? 'all' : brand] ?? 0}',
                     ),
                     onSelected: (_) {
@@ -668,6 +867,17 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
                     _reload();
                   },
                 ),
+                if (widget.administrator)
+                  FilterChip(
+                    selected: _showTrash,
+                    avatar: const Icon(Icons.delete_outline),
+                    label: Text('Deleted · ${counts['deleted'] ?? 0}'),
+                    onSelected: (value) {
+                      _offset = 0;
+                      _showTrash = value;
+                      _reload();
+                    },
+                  ),
               ],
             ),
             const SizedBox(height: 16),
@@ -718,6 +928,87 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
                   ),
               ],
             ),
+            if (widget.administrator &&
+                !showMachineResults &&
+                !_showTrash &&
+                organizations.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              ...organizations.map((organization) {
+                final total = (organization['machineCount'] as num? ?? 0)
+                    .toInt();
+                final amcCount = (organization['amcCount'] as num? ?? 0)
+                    .toInt();
+                final allAmc = total > 0 && amcCount == total;
+                final org = <String, dynamic>{
+                  'id': organization['customerId'] ?? organization['id'],
+                  'customerId':
+                      organization['customerId'] ?? organization['id'],
+                  'name': organization['name'],
+                };
+                final key = '${org['customerId'] ?? organization['name']}';
+                final organizationMachines = _visibleOrganizationMachines(
+                  organization,
+                );
+                return Card(
+                  child: ExpansionTile(
+                    leading: const Icon(Icons.apartment_outlined),
+                    title: Text('${organization['name']}'),
+                    childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    children: [
+                      SwitchListTile.adaptive(
+                        title: const Text(
+                          'Apply AMC to the whole organization',
+                        ),
+                        subtitle: Text(
+                          '$amcCount of $total machines covered${amcCount > 0 && amcCount < total ? ' · Mixed coverage' : ''}',
+                        ),
+                        value: allAmc,
+                        onChanged: _busyOrganizations.contains(key)
+                            ? null
+                            : (enabled) =>
+                                  _setOrganizationAmc(key, org, enabled),
+                      ),
+                      const Divider(),
+                      for (final machine in organizationMachines)
+                        ListTile(
+                          title: Text(
+                            '${machine['model'] ?? machine['machineMake'] ?? 'Machine'} · ${machine['serialNumber'] ?? 'Serial not recorded'}',
+                          ),
+                          subtitle: Text(
+                            '${machine['location'] ?? machine['siteAddress'] ?? 'Location not recorded'} · ${machine['serviceMode'] == 'amc' ? 'AMC' : 'On call'}\nLast service: ${machine['lastServiceDate'] ?? '—'} · counter: ${machine['lastServiceMeterReading'] ?? '—'}',
+                          ),
+                          isThreeLine: true,
+                          trailing: Wrap(
+                            spacing: 0,
+                            children: [
+                              Switch.adaptive(
+                                value: machine['serviceMode'] == 'amc',
+                                onChanged: (enabled) =>
+                                    _setMachineAmc(machine, enabled),
+                              ),
+                              IconButton(
+                                tooltip: 'Edit machine',
+                                icon: const Icon(Icons.edit_outlined),
+                                onPressed: () => _edit(machine),
+                              ),
+                              IconButton(
+                                tooltip: 'Move machine to Deleted',
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () => _trashMachine(machine),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (organizationMachines.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Text('No machines match the current filters.'),
+                        ),
+                    ],
+                  ),
+                );
+              }),
+            ],
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -764,47 +1055,124 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
                   ),
               ],
             ),
-            if (rows.isEmpty)
+            if (widget.administrator &&
+                showMachineResults &&
+                rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(40),
+                child: Text('No machines match the selected filters.'),
+              ),
+            if (widget.administrator &&
+                !showMachineResults &&
+                !_showTrash &&
+                organizations.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(40),
+                child: Text('No machines match this view.'),
+              ),
+            if ((!widget.administrator || _showTrash) && rows.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(40),
                 child: Text(
                   'No machines match this view. Register a machine or collect a counter photo.',
                 ),
               ),
-            ...rows.map(
-              (m) => Card(
-                child: ListTile(
-                  contentPadding: const EdgeInsets.all(16),
-                  leading: CircleAvatar(
-                    child: Icon(
-                      m['brand'] == 'UNIDENTIFIED'
-                          ? Icons.help_outline
-                          : Icons.print_outlined,
-                    ),
-                  ),
-                  title: Text(
-                    '${m['customerName'] ?? 'Organization not recorded'} · ${m['model'] ?? m['machineMake'] ?? 'Machine name pending'}',
-                  ),
-                  subtitle: Text(
-                    '${m['machineMake'] ?? m['brand'] ?? 'UNIDENTIFIED'} · Serial ${m['serialNumber'] ?? 'pending'}\n${m['location'] ?? m['siteAddress'] ?? ''}\n${m['verificationStatus'] ?? 'Needs verification'} · ${m['serviceMode'] == 'amc' ? 'AMC' : 'On call'}\nLast verified counter: ${workflowTime(m['lastCounterObservedAt'])}',
-                  ),
-                  isThreeLine: true,
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () =>
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => MachineLifecycleDetail(
-                            machineId: '${m['id']}',
-                            administrator: widget.administrator,
+            if (!widget.administrator || _showTrash || showMachineResults)
+              ...rows.map(
+                (m) => Card(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ListTile(
+                        contentPadding: const EdgeInsets.all(16),
+                        leading: CircleAvatar(
+                          child: Icon(
+                            m['brand'] == 'UNIDENTIFIED'
+                                ? Icons.help_outline
+                                : Icons.print_outlined,
                           ),
                         ),
-                      ).then((_) {
-                        if (mounted) _reload();
-                      }),
+                        title: Text(
+                          '${m['customerName'] ?? 'Organization not recorded'} · ${m['model'] ?? m['machineMake'] ?? 'Machine name pending'}',
+                        ),
+                        subtitle: Text(
+                          '${m['machineMake'] ?? machineBrandLabel(m['brand'])} · Serial ${m['serialNumber'] ?? 'pending'}\n${m['location'] ?? m['siteAddress'] ?? ''}\n${m['verificationStatus'] ?? 'Needs verification'} · ${m['serviceMode'] == 'amc' ? 'AMC' : 'On call'}\nLast service: ${m['lastServiceDate'] ?? '—'} · meter ${m['lastServiceMeterReading'] ?? '—'} · verified counter: ${workflowTime(m['lastCounterObservedAt'])}',
+                        ),
+                        isThreeLine: true,
+                        trailing: widget.administrator && _showTrash
+                            ? IconButton(
+                                tooltip: 'Restore machine',
+                                icon: const Icon(Icons.restore),
+                                onPressed: () =>
+                                    _trashMachine(m, restore: true),
+                              )
+                            : widget.administrator
+                            ? PopupMenuButton<String>(
+                                onSelected: (action) {
+                                  if (action == 'edit') _edit(m);
+                                  if (action == 'delete') _trashMachine(m);
+                                  if (action == 'restore')
+                                    _trashMachine(m, restore: true);
+                                },
+                                itemBuilder: (_) => _showTrash
+                                    ? const [
+                                        PopupMenuItem(
+                                          value: 'restore',
+                                          child: Text('Restore'),
+                                        ),
+                                      ]
+                                    : const [
+                                        PopupMenuItem(
+                                          value: 'edit',
+                                          child: Text('Edit machine'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'delete',
+                                          child: Text('Move to Deleted'),
+                                        ),
+                                      ],
+                              )
+                            : const Icon(Icons.chevron_right),
+                        onTap: () =>
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => MachineLifecycleDetail(
+                                  machineId: '${m['id']}',
+                                  administrator: widget.administrator,
+                                ),
+                              ),
+                            ).then((_) {
+                              if (mounted) _reload();
+                            }),
+                      ),
+                      if (widget.administrator && !_showTrash)
+                        SwitchListTile.adaptive(
+                          dense: true,
+                          secondary: const Icon(
+                            Icons.assignment_turned_in_outlined,
+                          ),
+                          title: const Text('AMC for this machine'),
+                          subtitle: Text(
+                            m['serviceMode'] == 'amc'
+                                ? 'Covered under AMC'
+                                : 'On-call service',
+                          ),
+                          value: m['serviceMode'] == 'amc',
+                          onChanged: (enabled) => _setMachineAmc(m, enabled),
+                        ),
+                      if (widget.administrator && _showTrash)
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.schedule_outlined),
+                          title: Text(
+                            'Permanently deleted after ${m['purgeAfter'] ?? 'one month'} unless restored',
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            ),
           ],
         );
       },
@@ -826,7 +1194,6 @@ class MachineLifecycleDetail extends StatefulWidget {
 
 class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
   late Future<Map<String, dynamic>> _data;
-  String? _selectedContactPhone;
   @override
   void initState() {
     super.initState();
@@ -836,6 +1203,18 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
   void _reload() => setState(() {
     _data = callFsmBackend('machineDetails', {'machineId': widget.machineId});
   });
+
+  Future<void> _setPrimaryContact(String contactId) async {
+    try {
+      await callFsmBackend('machineUpsert', {
+        'machine': {'id': widget.machineId, 'primaryContactId': contactId},
+      });
+      if (mounted) _reload();
+    } catch (error) {
+      if (mounted) workflowMessage(context, error);
+    }
+  }
+
   Future<void> _activity() async {
     final types = [
       'preventive_maintenance',
@@ -1060,25 +1439,29 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
         final m = workflowMap(data['machine']);
         final counters = workflowRows(data['counters']);
         final contacts = workflowRows(m['contactPersons']);
-        if (contacts.isEmpty && '${m['contactName'] ?? ''}'.isNotEmpty) {
+        if (contacts.isEmpty &&
+            ('${m['contactName'] ?? ''}'.isNotEmpty ||
+                '${m['contactPhone'] ?? ''}'.isNotEmpty)) {
           contacts.add({
             'name': m['contactName'],
             'phone': m['contactPhone'] ?? '',
             'email': m['contactEmail'] ?? '',
           });
         }
-        final contactPhones = contacts
-            .map((person) => '${person['phone'] ?? ''}')
-            .where((phone) => phone.isNotEmpty)
-            .toSet();
-        final selectedContact = contactPhones.contains(_selectedContactPhone)
-            ? _selectedContactPhone
-            : (contactPhones.isEmpty ? null : contactPhones.first);
+        for (final person in contacts) {
+          person['id'] ??=
+              '${'${person['phone'] ?? ''}'.replaceAll(RegExp(r'\D'), '')}|${'${person['name'] ?? ''}'.trim().toLowerCase()}';
+        }
+        final contactIds = contacts.map((person) => '${person['id']}').toSet();
+        final selectedPrimaryContact =
+            contactIds.contains('${m['primaryContactId'] ?? ''}')
+            ? '${m['primaryContactId']}'
+            : '';
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
             Text(
-              '${m['machineMake'] ?? m['brand'] ?? 'UNIDENTIFIED'} ${m['model'] ?? ''}',
+              '${m['machineMake'] ?? machineBrandLabel(m['brand'])} ${m['model'] ?? ''}',
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             Text(
@@ -1211,36 +1594,57 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
               'Machine details',
               style: Theme.of(context).textTheme.titleLarge,
             ),
-            if (contacts.length > 1)
+            if (widget.administrator && contacts.isNotEmpty)
               DropdownButtonFormField<String>(
-                initialValue: selectedContact,
+                initialValue: selectedPrimaryContact,
                 decoration: const InputDecoration(
-                  labelText: 'Service contact people',
+                  labelText: 'Primary service contact',
                   prefixIcon: Icon(Icons.contacts_outlined),
                 ),
-                items: contacts
-                    .where((person) => '${person['phone'] ?? ''}'.isNotEmpty)
-                    .map(
-                      (person) => DropdownMenuItem<String>(
-                        value: '${person['phone']}',
-                        child: Text(
-                          '${person['name'] ?? 'Contact'} · ${person['phone']}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                items: [
+                  const DropdownMenuItem<String>(
+                    value: '',
+                    child: Text('Select primary contact'),
+                  ),
+                  ...contacts.map(
+                    (person) => DropdownMenuItem<String>(
+                      value: '${person['id']}',
+                      child: Text(
+                        '${'${person['name'] ?? ''}'.trim().isEmpty ? 'Contact name not recorded' : person['name']} · ${'${person['phone'] ?? ''}'.isEmpty ? 'Number not recorded' : person['phone']}',
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    )
-                    .toList(),
-                onChanged: (phone) =>
-                    setState(() => _selectedContactPhone = phone),
+                    ),
+                  ),
+                ],
+                onChanged: (id) {
+                  if (id != null) _setPrimaryContact(id);
+                },
               )
             else if (contacts.isNotEmpty)
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.contacts_outlined),
-                title: const Text('Service contact'),
+                title: const Text('Primary service contact'),
                 subtitle: Text(
-                  '${contacts.first['name'] ?? ''} · ${contacts.first['phone'] ?? ''}',
+                  '${m['primaryContactName'] ?? 'Not selected'} · ${m['primaryContactPhone'] ?? ''}',
                 ),
+              ),
+            if (contacts.isNotEmpty)
+              ExpansionTile(
+                leading: const Icon(Icons.groups_outlined),
+                title: Text('All reported contacts · ${contacts.length}'),
+                children: [
+                  for (final person in contacts)
+                    ListTile(
+                      dense: true,
+                      title: Text(
+                        '${'${person['name'] ?? ''}'.trim().isEmpty ? 'Name not recorded' : person['name']}',
+                      ),
+                      subtitle: Text(
+                        '${'${person['phone'] ?? ''}'.isEmpty ? 'Number not recorded' : person['phone']}',
+                      ),
+                    ),
+                ],
               ),
             ...[
                   'branch',
@@ -1249,8 +1653,12 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
                   'contactName',
                   'contactPhone',
                   'contactEmail',
+                  'primaryContactName',
+                  'primaryContactPhone',
                   'serviceMode',
                   'installationDate',
+                  'lastServiceDate',
+                  'lastServiceMeterReading',
                   'amcStartDate',
                   'amcEndDate',
                   'contractNumber',
@@ -1294,6 +1702,38 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
               'Counter readings',
               style: Theme.of(context).textTheme.titleLarge,
             ),
+            if (workflowMap(m['lastReportedCounters']).isNotEmpty)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Latest uploaded counters · ${workflowTime(m['lastReportedCounterAt'])}',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: workflowMap(m['lastReportedCounters']).entries
+                            .map(
+                              (entry) => Chip(
+                                label: Text(
+                                  '${counterLabel(entry.key)}: ${entry.value}',
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                      Text(
+                        'Source: ${m['lastReportedCounterSource'] ?? 'upload'} · ${m['lastReportedCounterStatus'] ?? 'reported'}',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (counters.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(16),
@@ -1380,16 +1820,20 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
             ...workflowRows(data['service']).map(
               (r) => Card(
                 child: ListTile(
-                  onTap: () => openMachineWorkReport(
-                    context,
-                    '${r['workOrderId'] ?? r['sourceWorkOrderId'] ?? r['id']}',
-                  ),
-                  trailing: const Icon(Icons.picture_as_pdf_outlined),
+                  onTap: (r['workOrderId'] ?? r['sourceWorkOrderId']) == null
+                      ? null
+                      : () => openMachineWorkReport(
+                          context,
+                          '${r['workOrderId'] ?? r['sourceWorkOrderId']}',
+                        ),
+                  trailing: (r['workOrderId'] ?? r['sourceWorkOrderId']) == null
+                      ? const Icon(Icons.history)
+                      : const Icon(Icons.picture_as_pdf_outlined),
                   title: Text(
-                    '${r['serviceCallNumber'] ?? r['workType'] ?? 'Service report'} · ${r['status'] ?? 'completed'}',
+                    '${r['serviceCallNumber'] ?? (r['sourcePage'] != null ? 'Handwritten page ${r['sourcePage']}' : r['workType'] ?? 'Service report')} · ${r['status'] ?? 'completed'}',
                   ),
                   subtitle: Text(
-                    '${workflowTime(r['performedAt'] ?? r['completedAt'])}\n${r['engineerUsername'] ?? r['engineerName'] ?? ''}\n${r['remarks'] ?? r['action'] ?? ''}\nParts: ${r['replacementParts'] ?? r['parts'] ?? []}',
+                    '${workflowTime(r['performedAt'] ?? r['completedAt'])}\n${r['issue'] ?? ''}\n${r['diagnosis'] ?? ''}\n${r['action'] ?? r['remarks'] ?? ''}\nMeter: ${r['meterReading'] ?? 'not recorded'} · Parts: ${r['replacementParts'] ?? r['parts'] ?? []}${r['technician'] == null ? '' : '\nEngineer: ${r['technician']}'}${r['totalCharge'] == null ? '' : '\nRecorded total: ₹${r['totalCharge']}'}${r['partsSubtotal'] == null && r['serviceCharge'] == null && r['gst'] == null ? '' : '\nCharges: parts ₹${r['partsSubtotal'] ?? 0}, service ₹${r['serviceCharge'] ?? 0}, GST ₹${r['gst'] ?? 0}'}',
                   ),
                 ),
               ),
