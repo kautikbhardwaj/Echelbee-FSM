@@ -20,6 +20,12 @@ with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,6) as z:
  z.write(root/'website/send_email.php','public_html/send_email.php')
  z.write(root/'website/echelbee-service-queue.php','public_html/wp-content/mu-plugins/echelbee-service-queue.php')
  z.write(root/'website/service-machine-form.js','public_html/wp-content/mu-plugins/echelbee-service-machine-form.js')
+ z.write(root/'website/service-form-fields.html','public_html/service-form-fields.html')
+ z.write(root/'website/update-service-form.php','public_html/update-service-form.php')
 assert not any('/private/' in n or 'qa-private' in n or n.endswith('.env') for n in entries)
-result={'build':args.build,'version':version['version'],'archive':archive.name,'size':archive.stat().st_size,'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'files':len(entries)+1}
+with zipfile.ZipFile(archive) as z:
+ files=sum(1 for item in z.infolist() if not item.is_dir())
+ names=[item.filename for item in z.infolist() if not item.is_dir()]
+assert not any('/private/' in n or 'qa-private' in n or n.endswith('.env') for n in names)
+result={'build':args.build,'version':version['version'],'archive':archive.name,'size':archive.stat().st_size,'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'files':files}
 (out/f'build{args.build}-bundle-manifest.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result))
