@@ -468,7 +468,7 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
       ...rows.map(
         (r) => [
           '${r['customerName'] ?? ''}',
-          '${r['brand'] ?? 'UNIDENTIFIED'}',
+          '${r['machineMake'] ?? r['brand'] ?? 'UNIDENTIFIED'}',
           '${r['model'] ?? ''}',
           '${r['serialNumber'] ?? ''}',
           '${r['location'] ?? ''}',
@@ -783,10 +783,10 @@ class _MachineLifecyclePageState extends State<MachineLifecyclePage> {
                     ),
                   ),
                   title: Text(
-                    '${m['customerName'] ?? 'Organization not recorded'} · ${m['model'] ?? 'Model pending'}',
+                    '${m['customerName'] ?? 'Organization not recorded'} · ${m['model'] ?? m['machineMake'] ?? 'Machine name pending'}',
                   ),
                   subtitle: Text(
-                    '${m['brand'] ?? 'UNIDENTIFIED'} · Serial ${m['serialNumber'] ?? 'pending'}\n${m['location'] ?? m['siteAddress'] ?? ''}\n${m['verificationStatus'] ?? 'Needs verification'} · ${m['serviceMode'] == 'amc' ? 'AMC' : 'On call'}\nLast verified counter: ${workflowTime(m['lastCounterObservedAt'])}',
+                    '${m['machineMake'] ?? m['brand'] ?? 'UNIDENTIFIED'} · Serial ${m['serialNumber'] ?? 'pending'}\n${m['location'] ?? m['siteAddress'] ?? ''}\n${m['verificationStatus'] ?? 'Needs verification'} · ${m['serviceMode'] == 'amc' ? 'AMC' : 'On call'}\nLast verified counter: ${workflowTime(m['lastCounterObservedAt'])}',
                   ),
                   isThreeLine: true,
                   trailing: const Icon(Icons.chevron_right),
@@ -943,7 +943,7 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
         for (final m in workflowRows(
           result['rows'],
         ).where((r) => r['id'] != widget.machineId))
-          '${m['brand']} · ${m['serialNumber'] ?? 'Serial pending'} · ${m['model'] ?? ''} · ${m['customerName'] ?? ''} (${m['id']})':
+          '${m['machineMake'] ?? m['brand']} · ${m['serialNumber'] ?? 'Serial pending'} · ${m['model'] ?? ''} · ${m['customerName'] ?? ''} (${m['id']})':
               '${m['id']}',
       };
       if (!mounted) return;
@@ -1078,7 +1078,7 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
           padding: const EdgeInsets.all(20),
           children: [
             Text(
-              '${m['brand'] ?? 'UNIDENTIFIED'} ${m['model'] ?? ''}',
+              '${m['machineMake'] ?? m['brand'] ?? 'UNIDENTIFIED'} ${m['model'] ?? ''}',
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             Text(

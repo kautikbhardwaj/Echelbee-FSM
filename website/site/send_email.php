@@ -7,6 +7,15 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     die('Direct access not permitted');
 }
 
+// Use the WordPress intake queue as the sole handler so service calls are
+// written to the FSM database as well as emailed. This also accepts the current
+// organization/contact/machine field names and keeps model/serial optional.
+$primaryHandler = dirname(__DIR__) . '/send_email.php';
+if (is_readable($primaryHandler)) {
+    require $primaryHandler;
+    exit;
+}
+
 // Set response header
 header('Content-Type: application/json');
 

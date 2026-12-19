@@ -43,6 +43,7 @@ try {
         $organization = echelbee_form_value('organizationName', 150, true);
         $address = echelbee_form_value('organizationAddress', 500);
         $contact = echelbee_form_value('contactPersonName', 150, true);
+        $make = echelbee_form_value('machineMake', 100, true);
         $model = echelbee_form_value('machineModel', 150, true);
         $serial = echelbee_form_value('machineSerialNumber', 150, true);
         $name = $organization !== '' ? $organization : echelbee_form_value('customerName', 150, true);
@@ -56,12 +57,16 @@ try {
             echelbee_form_reply(true, 'Service request received.', 200);
         }
         $legacyForm = !array_key_exists('organizationName', $_POST);
-        if ($name === '' || $phone === '' || $location === '' || $issue === '' ||
+        if ($name === '' || $phone === '' || $location === '' || $issue === '' || $make === '' ||
             (!$legacyForm && ($address === '' || $contact === ''))) {
             echelbee_form_reply(false, 'Please complete all required fields.', 422);
         }
         if ($emailInput !== '' && !is_email($email)) {
             echelbee_form_reply(false, 'Please enter a valid email address.', 422);
+        }
+        if ($machineId !== '' && function_exists('echelbee_validate_service_machine_selection')
+            && !echelbee_validate_service_machine_selection($machineId, $name, $address)) {
+            echelbee_form_reply(false, 'Please choose a saved machine belonging to this organization and address, or enter a new machine.', 422);
         }
         $digits = preg_replace('/\D/', '', $phone);
         if (strlen($digits) < 7 || strlen($digits) > 15 || !preg_match('/^[+0-9() .-]+$/', $phone)) {
@@ -71,7 +76,7 @@ try {
             // A stable content/time key prevents duplicate work orders on a retry
             // from the existing website form, which does not expose a request ID.
             $bucket = (string) floor(time() / 3600);
-            $requestId = 'web_' . substr(hash('sha256', json_encode(array($name, $email, $digits, $address, $location, $serial, $issue, $bucket), JSON_INVALID_UTF8_SUBSTITUTE)), 0, 32);
+            $requestId = 'web_' . substr(hash('sha256', json_encode(array($name, $email, $digits, $address, $location, $make, $model, $serial, $machineId, $issue, $bucket), JSON_INVALID_UTF8_SUBSTITUTE)), 0, 32);
         }
         if (!function_exists('echelbee_queue_service_request')) {
             echelbee_form_reply(false, 'Service requests are temporarily unavailable. Please call +91 78910 10104.', 503);
@@ -89,13 +94,13 @@ try {
         $message = "New service call request\n\n"
             . "Organization: {$name}\nOrganization address: {$address}\nContact person: {$contact}\n"
             . "Contact number: {$phone}\nLocation: {$location}\n"
-            . "Machine model: {$model}\nMachine serial number: {$serial}\n"
+            . "Machine make: {$make}\nMachine name / model: {$model}\nMachine serial number: {$serial}\n"
             . ($email !== '' ? "Email: {$email}\n" : '')
             . ($machineId !== '' ? "Machine reference: {$machineId}\n" : '')
             . "\nIssue description:\n{$issue}\n\nSubmitted from echelbee.in";
         $saved = echelbee_queue_service_request($requestId, array(
             'name' => $name, 'email' => $email, 'phone' => $phone, 'location' => $location,
-            'address' => $address, 'contact' => $contact, 'model' => $model, 'serial' => $serial,
+            'address' => $address, 'contact' => $contact, 'make' => $make, 'model' => $model, 'serial' => $serial,
             'issue' => $issue, 'machineId' => $machineId, 'to' => $toEmail,
             'subject' => $subject, 'message' => $message,
         ));

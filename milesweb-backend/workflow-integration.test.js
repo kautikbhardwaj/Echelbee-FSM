@@ -150,7 +150,7 @@ test('machine bulk import preserves missing identities, raw fields and retries w
 
 test('complete website service requests register one machine and retain additional contacts',async()=>{
  const serial=prefix+'-WEB-SERVICE-MACHINE';
- const makeWork=(contactPerson,customerPhone)=>({source:'website_service_form',workType:'service',status:'unassigned',customerName:'Synthetic Website Organization',organizationName:'Synthetic Website Organization',address:'12 Synthetic Road, Jaipur',location:'Jaipur',contactPerson,customerPhone,machineModel:'SHARP BP-20M31',machineSerialNumber:serial,customerEmail:'',updatedAt:Timestamp.now()});
+ const makeWork=(contactPerson,customerPhone)=>({source:'website_service_form',workType:'service',status:'unassigned',customerName:'Synthetic Website Organization',organizationName:'Synthetic Website Organization',address:'12 Synthetic Road, Jaipur',location:'Jaipur',contactPerson,customerPhone,machineBrand:'SHARP',machineModel:'BP-20M31',machineSerialNumber:serial,customerEmail:'',updatedAt:Timestamp.now()});
  const firstRef=db.doc('serviceCalls/'+prefix+'_website_service_one'),first=makeWork('Synthetic Reporter One','+911234567890');
  await firstRef.set(first);await machine.indexWorkOrder({params:{id:firstRef.id},data:{after:{data:()=>first,ref:firstRef}}});
  const firstLinked=(await firstRef.get()).get('machineId');assert.ok(firstLinked);
@@ -165,6 +165,22 @@ test('complete website service requests register one machine and retain addition
  const incompleteRef=db.doc('serviceCalls/'+prefix+'_website_service_incomplete');await incompleteRef.set(incomplete);
  await machine.indexWorkOrder({params:{id:incompleteRef.id},data:{after:{data:()=>incomplete,ref:incompleteRef}}});
  assert.equal((await incompleteRef.get()).get('machineId'),undefined);
+});
+
+test('website service call creates a machine with make alone when model and serial are omitted',async()=>{
+ const work={source:'website_service_form',workType:'service',status:'unassigned',customerName:'Synthetic Make Only Organization',organizationName:'Synthetic Make Only Organization',address:'19 Synthetic Road, Jaipur',location:'Jaipur',contactPerson:'Synthetic Make Only Contact',customerPhone:'+919111222333',machineMake:'RICOH',machineModel:'',machineSerialNumber:'',description:'Synthetic intake without optional identity fields',updatedAt:Timestamp.now()};
+ const ref=db.doc('serviceCalls/'+prefix+'_website_make_only');await ref.set(work);
+ await machine.indexWorkOrder({params:{id:ref.id},data:{after:{data:()=>work,ref}}});
+ const linked=(await ref.get()).get('machineId');assert.ok(linked);
+ const record=(await db.doc('machines/'+linked).get()).data();
+ assert.equal(record.machineMake,'RICOH');assert.equal(record.model,'');assert.equal(record.serialNumber,'');
+ assert.equal(record.organizationName,'Synthetic Make Only Organization');
+ assert.equal(record.contactPersons[0].name,'Synthetic Make Only Contact');
+ const history=await db.doc('machines/'+linked).collection('timeline').get();assert.equal(history.size,2);assert.ok(history.docs.some(row=>row.get('workOrderId')===ref.id));
+ const noMake={...work,customerName:'Synthetic Missing Make Organization',organizationName:'Synthetic Missing Make Organization',contactPerson:'Synthetic Missing Make Contact',customerPhone:'+919111222334',location:'Jaipur'};delete noMake.machineMake;
+ const noMakeRef=db.doc('serviceCalls/'+prefix+'_website_missing_make');await noMakeRef.set(noMake);
+ await machine.indexWorkOrder({params:{id:noMakeRef.id},data:{after:{data:()=>noMake,ref:noMakeRef}}});
+ assert.equal((await noMakeRef.get()).get('machineId'),undefined);
 });
 
 

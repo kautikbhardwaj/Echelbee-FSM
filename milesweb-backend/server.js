@@ -36,7 +36,7 @@ function decodeMysqlValue(value, db) {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decodeMysqlValue(item, db)]));
 }
 
-function createHttpServer({ authApi, sessions, worker, relational, primaryStore = null, identity = null, allowedOrigins = [] }) {
+function createHttpServer({ authApi, sessions, worker, relational, primaryStore = null, identity = null, allowedOrigins = [], publicServiceMachineOptions = null }) {
   const buckets = new Map();
   const statuses = {
     "invalid-argument": 400,
@@ -91,6 +91,31 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
       .split("/")
       .filter(Boolean)
       .pop();
+    const pathname = new URL(req.url, "http://localhost").pathname.replace(/\/+$/, "");
+    if (req.method === "POST" && pathname === "/v1/public/service-machine-options") {
+      const key = (req.socket.remoteAddress || "unknown") + ":publicServiceMachineOptions";
+      const now = Date.now(), bucket = buckets.get(key);
+      if (!bucket || now - bucket.start >= 600000) buckets.set(key, { start: now, count: 1 });
+      else if (++bucket.count > 30) {
+        res.writeHead(429);
+        return res.end(JSON.stringify({ error: { code: "resource-exhausted", message: "Please wait before checking saved machines again." } }));
+      }
+      try {
+        let body = "";
+        for await (const chunk of req) {
+          body += chunk;
+          if (Buffer.byteLength(body) > 8192) throw new ApiError("invalid-argument", "Request is too large.");
+        }
+        let data;
+        try { data = JSON.parse(body); } catch { throw new ApiError("invalid-argument", "Invalid lookup request."); }
+        const result = await publicServiceMachineOptions(data);
+        return res.end(JSON.stringify(result));
+      } catch (error) {
+        const code = Object.hasOwn(statuses, error.code) ? error.code : "internal";
+        res.writeHead(statuses[code] || 500);
+        return res.end(JSON.stringify({ error: { code, message: code === "internal" ? "Saved machine lookup is unavailable." : error.message } }));
+      }
+    }
     if (req.method === "GET" && name === "health") {
       const primary = primaryStore ? await primaryStore.status() : { configured: false, ready: false };
       const workerStatus = worker.status();
@@ -108,7 +133,6 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
         milesWebIdentityReady: Boolean(identity),
       }));
     }
-    const pathname = new URL(req.url, "http://localhost").pathname.replace(/\/+$/, "");
     if (req.method === "POST" && ["/v1/auth/sign-in", "/v1/auth/sign-out", "/v1/auth/session"].includes(pathname)) {
       try {
         if (!identity) throw new ApiError("unavailable", "MilesWeb sign-in is not enabled yet.");
@@ -431,7 +455,7 @@ async function main() {
       return result;
     };
   }
-  const server = createHttpServer({ authApi, sessions, worker, relational, primaryStore, identity });
+  const server = createHttpServer({ authApi, sessions, worker, relational, primaryStore, identity, publicServiceMachineOptions: machines.publicServiceMachineOptions });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>
     console.log("FSM backend build 72 listening on port " + port),

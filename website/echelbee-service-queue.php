@@ -112,6 +112,190 @@ function echelbee_firestore_string($value) {
     return array('stringValue' => (string) $value);
 }
 
+function echelbee_firestore_decode_value($value) {
+    if (!is_array($value)) return null;
+    if (array_key_exists('stringValue', $value)) return $value['stringValue'];
+    if (array_key_exists('booleanValue', $value)) return (bool) $value['booleanValue'];
+    if (array_key_exists('integerValue', $value)) return (int) $value['integerValue'];
+    if (array_key_exists('doubleValue', $value)) return (float) $value['doubleValue'];
+    if (array_key_exists('nullValue', $value)) return null;
+    if (isset($value['mapValue']['fields'])) {
+        $result = array();
+        foreach ($value['mapValue']['fields'] as $key => $entry) $result[$key] = echelbee_firestore_decode_value($entry);
+        return $result;
+    }
+    if (isset($value['arrayValue']['values'])) {
+        return array_map('echelbee_firestore_decode_value', $value['arrayValue']['values']);
+    }
+    return null;
+}
+
+function echelbee_machine_lookup_rate_limited() {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+    $key = 'eb_machine_lookup_' . substr(hash('sha256', $ip), 0, 32);
+    $state = get_transient($key);
+    $now = time();
+    if (!is_array($state) || ($now - (int) ($state['started'] ?? 0)) >= 600) {
+        set_transient($key, array('started' => $now, 'count' => 1), 10 * MINUTE_IN_SECONDS);
+        return true;
+    }
+    if ((int) ($state['count'] ?? 0) >= 30) return false;
+    $state['count'] = (int) ($state['count'] ?? 0) + 1;
+    set_transient($key, $state, 10 * MINUTE_IN_SECONDS);
+    return true;
+}
+
+function echelbee_machine_lookup_query($token, $projectId, $field, $organization, $collection = 'machines') {
+    $url = 'https://firestore.googleapis.com/v1/projects/' . rawurlencode($projectId)
+        . '/databases/(default)/documents:runQuery';
+    $query = array('structuredQuery' => array(
+        'from' => array(array('collectionId' => $collection)),
+        'where' => array('fieldFilter' => array(
+            'field' => array('fieldPath' => $field), 'op' => 'EQUAL', 'value' => echelbee_firestore_string($organization),
+        )),
+        'limit' => 100,
+    ));
+    $response = wp_remote_post($url, array(
+        'timeout' => 12,
+        'headers' => array('Authorization' => 'Bearer ' . $token, 'Content-Type' => 'application/json'),
+        'body' => wp_json_encode($query),
+    ));
+    if (is_wp_error($response) || wp_remote_retrieve_response_code($response) < 200
+        || wp_remote_retrieve_response_code($response) >= 300) {
+        throw new RuntimeException('Saved machine lookup is unavailable.');
+    }
+    $rows = json_decode(wp_remote_retrieve_body($response), true);
+    if (!is_array($rows)) throw new RuntimeException('Saved machine lookup returned invalid data.');
+    return $rows;
+}
+
+function echelbee_validate_service_machine_selection($machineId, $organization, $address) {
+    if (!is_string($machineId) || !preg_match('/^[A-Za-z0-9_-]{1,150}$/', $machineId)) return false;
+    list($token, $projectId) = echelbee_firestore_access_token();
+    $url = 'https://firestore.googleapis.com/v1/projects/' . rawurlencode($projectId)
+        . '/databases/(default)/documents/machines/' . rawurlencode($machineId);
+    $response = wp_remote_get($url, array('timeout' => 12, 'headers' => array('Authorization' => 'Bearer ' . $token)));
+    if (is_wp_error($response) || wp_remote_retrieve_response_code($response) !== 200) return false;
+    $document = json_decode(wp_remote_retrieve_body($response), true);
+    if (!is_array($document) || !isset($document['fields'])) return false;
+    $fields = array();
+    foreach ($document['fields'] as $key => $value) $fields[$key] = echelbee_firestore_decode_value($value);
+    if (!empty($fields['isDeleted']) || !empty($fields['mergedInto'])) return false;
+    $normalize = function ($value) { return strtolower(trim(preg_replace('/\s+/u', ' ', (string) $value))); };
+    return $normalize($fields['organizationName'] ?? $fields['customerName'] ?? '') === $normalize($organization)
+        && $normalize($fields['siteAddress'] ?? '') === $normalize($address);
+}
+
+function echelbee_service_machine_options(WP_REST_Request $request) {
+    if (!echelbee_machine_lookup_rate_limited()) {
+        return new WP_Error('rate_limited', 'Please wait before checking saved machines again.', array('status' => 429));
+    }
+    $proxy = wp_remote_post(home_url('/fsm-api/v1/public/service-machine-options'), array(
+        'timeout' => 15,
+        'headers' => array('Content-Type' => 'application/json'),
+        'body' => wp_json_encode($request->get_json_params()),
+    ));
+    if (is_wp_error($proxy)) return new WP_Error('lookup_unavailable', 'Saved machine lookup is temporarily unavailable.', array('status' => 503));
+    $proxyCode = (int) wp_remote_retrieve_response_code($proxy);
+    $proxyBody = json_decode(wp_remote_retrieve_body($proxy), true);
+    if ($proxyCode < 200 || $proxyCode >= 300 || !is_array($proxyBody)) {
+        return new WP_Error('lookup_unavailable', 'Saved machine lookup is temporarily unavailable.', array('status' => 503));
+    }
+    return new WP_REST_Response($proxyBody, 200);
+    $input = $request->get_json_params();
+    $organization = sanitize_text_field(substr(trim((string) ($input['organizationName'] ?? '')), 0, 150));
+    $address = sanitize_text_field(substr(trim((string) ($input['organizationAddress'] ?? '')), 0, 500));
+    $contactName = sanitize_text_field(substr(trim((string) ($input['contactName'] ?? '')), 0, 150));
+    $phone = preg_replace('/\D+/', '', (string) ($input['contactNumber'] ?? ''));
+    if ($organization === '' && (strlen($contactName) < 2 || strlen($phone) < 7 || strlen($phone) > 15)) return new WP_REST_Response(array('organization' => '', 'organizations' => array(), 'machines' => array()), 200);
+    $normalizeName = function ($value) {
+        return strtolower(trim(preg_replace('/\s+/u', ' ', (string) $value)));
+    };
+    $normalizePhone = function ($value) {
+        $digits = preg_replace('/\D+/', '', (string) $value);
+        return strlen($digits) >= 10 ? substr($digits, -10) : $digits;
+    };
+    try {
+        list($token, $projectId) = echelbee_firestore_access_token();
+        if ($organization === '') {
+            $organizations = array();
+            $phoneValues = array_values(array_unique(array((string) ($input['contactNumber'] ?? ''), $phone)));
+            foreach (array('customers', 'machines') as $collection) {
+                foreach ($phoneValues as $phoneValue) {
+                    $field = $collection === 'customers' ? 'phone' : 'contactPhone';
+                    foreach (echelbee_machine_lookup_query($token, $projectId, $field, $phoneValue, $collection) as $row) {
+                        if (empty($row['document']['fields'])) continue;
+                        $fields = array();
+                        foreach ($row['document']['fields'] as $key => $value) $fields[$key] = echelbee_firestore_decode_value($value);
+                        if (!empty($fields['isDeleted']) || !empty($fields['mergedInto'])) continue;
+                        $contacts = array(array('name' => $fields['contactName'] ?? '', 'phone' => $fields['phone'] ?? $fields['contactPhone'] ?? ''));
+                        foreach (is_array($fields['contactPersons'] ?? null) ? $fields['contactPersons'] : array() as $person) if (is_array($person)) $contacts[] = $person;
+                        $matched = false;
+                        foreach ($contacts as $person) {
+                            if ($normalizeName($person['name'] ?? '') === $normalizeName($contactName)
+                                && $normalizePhone($person['phone'] ?? '') === $normalizePhone($phone)) { $matched = true; break; }
+                        }
+                        if (!$matched) continue;
+                        $name = (string) ($fields['organizationName'] ?? $fields['name'] ?? $fields['customerName'] ?? '');
+                        if ($name !== '') $organizations[$normalizeName($name)] = $name;
+                    }
+                }
+            }
+            natcasesort($organizations);
+            return new WP_REST_Response(array('organization' => '', 'organizations' => array_values(array_slice($organizations, 0, 30)), 'machines' => array()), 200);
+        }
+        if (strlen($address) < 4) return new WP_REST_Response(array('organization' => '', 'organizations' => array(), 'machines' => array()), 200);
+        $rows = array_merge(
+            echelbee_machine_lookup_query($token, $projectId, 'organizationName', $organization),
+            echelbee_machine_lookup_query($token, $projectId, 'customerName', $organization)
+        );
+        $machines = array();
+        $seen = array();
+        foreach ($rows as $row) {
+            if (empty($row['document']['name']) || !isset($row['document']['fields'])) continue;
+            $fields = array();
+            foreach ($row['document']['fields'] as $key => $value) $fields[$key] = echelbee_firestore_decode_value($value);
+            if (!empty($fields['isDeleted']) || !empty($fields['mergedInto'])) continue;
+            $storedName = $fields['organizationName'] ?? $fields['customerName'] ?? '';
+            if ($normalizeName($storedName) !== $normalizeName($organization)) continue;
+            if ($normalizeName($fields['siteAddress'] ?? '') !== $normalizeName($address)) continue;
+            $id = substr((string) $row['document']['name'], strrpos((string) $row['document']['name'], '/') + 1);
+            if (isset($seen[$id])) continue;
+            $seen[$id] = true;
+            $machines[] = array(
+                'id' => $id,
+                'organizationName' => (string) $storedName,
+                'machineMake' => (string) ($fields['machineMake'] ?? $fields['brand'] ?? $fields['manufacturer'] ?? ''),
+                'machineName' => (string) ($fields['model'] ?? $fields['machineName'] ?? ''),
+                'serialNumber' => (string) ($fields['serialNumber'] ?? ''),
+                'address' => (string) ($fields['siteAddress'] ?? ''),
+                'location' => (string) ($fields['location'] ?? ''),
+            );
+        }
+        usort($machines, function ($a, $b) {
+            return strcasecmp($a['machineMake'] . ' ' . $a['machineName'] . ' ' . $a['serialNumber'], $b['machineMake'] . ' ' . $b['machineName'] . ' ' . $b['serialNumber']);
+        });
+        return new WP_REST_Response(array('organization' => $machines ? $organization : '', 'organizations' => $machines ? array($organization) : array(), 'machines' => array_slice($machines, 0, 100)), 200);
+    } catch (Throwable $error) {
+        error_log('[Echelbee FSM machine lookup] ' . substr(preg_replace('/[\r\n\t]+/', ' ', $error->getMessage()), 0, 160));
+        return new WP_Error('lookup_unavailable', 'Saved machine lookup is unavailable.', array('status' => 503));
+    }
+}
+
+add_action('rest_api_init', function () {
+    register_rest_route('echelbee/v1', '/service-machine-options', array(
+        'methods' => 'POST', 'callback' => 'echelbee_service_machine_options', 'permission_callback' => '__return_true',
+    ));
+});
+
+add_action('wp_enqueue_scripts', function () {
+    $relative = 'mu-plugins/echelbee-service-machine-form.js';
+    $path = trailingslashit(WP_CONTENT_DIR) . $relative;
+    if (is_readable($path)) {
+        wp_enqueue_script('echelbee-service-machine-form', content_url($relative), array(), (string) filemtime($path), true);
+    }
+});
+
 function echelbee_service_call_number($requestId) {
     global $wpdb;
     $table = $wpdb->prefix . 'echelbee_service_numbers';
@@ -163,11 +347,13 @@ function echelbee_create_service_ticket($requestId, $payload) {
         'serviceCallNumber' => echelbee_firestore_string($payload['serviceCallNumber']),
         'title' => echelbee_firestore_string('Service call - ' . $name),
         'customerName' => echelbee_firestore_string($name),
+        'organizationName' => echelbee_firestore_string($name),
         'customerEmail' => echelbee_firestore_string($payload['email']),
         'customerPhone' => echelbee_firestore_string($payload['phone']),
         'address' => echelbee_firestore_string($address !== '' ? $address : $location),
         'location' => echelbee_firestore_string($location),
         'contactPerson' => echelbee_firestore_string($payload['contact'] ?? ''),
+        'machineBrand' => echelbee_firestore_string($payload['make'] ?? ''),
         'machineModel' => echelbee_firestore_string($payload['model'] ?? ''),
         'machineSerialNumber' => echelbee_firestore_string($payload['serial'] ?? ''),
         'description' => echelbee_firestore_string($payload['issue']),
