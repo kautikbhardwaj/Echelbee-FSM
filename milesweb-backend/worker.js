@@ -199,7 +199,7 @@ function createWorker({ db, monitoring, attendance, machines, notifications, eve
           collection,
           next.catch((error) => {
             ready.delete(collection);
-            log("Event processing " + collection, error.code || error.name);
+            log("Event processing " + collection, error.stack || error.message || error.code || error.name);
             unsubscribe();
             retryListener(collection, () => watchEvents(collection, field, handler).catch((e) => log(collection, e.code || e.name)), error);
           }),

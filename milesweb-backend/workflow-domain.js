@@ -286,4 +286,4 @@ function counterUsage(readings,options={}){
   }
   return {totals,periods:[...periods.values()],verifiedReadings:ordered.length,firstObservedAt:ordered[0]?.observedAt||null,lastObservedAt:ordered.at(-1)?.observedAt||null};
 }
-module.exports = { IST, text, millis, dayKey, monthKey, digest, serialKey, brandKey, attendancePolicy, policyForDate, classifyPunches, monthDays, leaveBalances, payrollCalculation, parseCounterText, normalizeCounterReadings, counterAnomalies, counterUsage };
+module.exports = { IST, text, millis, dayKey, monthKey, digest, serialKey, brandKey, round, attendancePolicy, policyForDate, classifyPunches, monthDays, leaveBalances, payrollCalculation, parseCounterText, normalizeCounterReadings, counterAnomalies, counterUsage };

@@ -228,7 +228,6 @@ function createAttendanceWorkflows(c) {
   actions.attendanceMonth = async ({ auth, data }) => {
     const { who, employee } = await target(auth, data.userId, false);
     const summary = await monthly(employee.uid, data.period);
-    await reconcileLateProposals(employee,summary);
     const [approval, payroll] = await Promise.all([db.doc('monthlyAttendance/' + summary.id).get(), db.doc('payrollEntries/' + summary.id).get()]);
     return wire({ ...(approval.get('locked')&&approval.get('snapshot')?approval.get('snapshot'):summary), sourceInputsChanged:approval.get('locked')&&approval.get('inputHash')!==summary.inputHash, approval: approval.data() || { status: 'open' }, payrollStatus: payroll.get('status') || 'not_processed' });
   };

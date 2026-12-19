@@ -123,8 +123,8 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
       const ready = !primary.configured || primary.ready;
       if (!ready) res.writeHead(503);
       return res.end(JSON.stringify({
-        build: 89,
-        version: "1.1.70",
+        build: 92,
+        version: "1.1.73",
         ...workerStatus,
         ready,
         workerReady: workerStatus.ready,
@@ -266,7 +266,7 @@ function createHttpServer({ authApi, sessions, worker, relational, primaryStore 
         }),
       );
       if (code === "internal")
-        console.error("Backend request failed", error.code || error.name);
+        console.error("Backend request failed", name, error.stack || error.message || error.code || error.name);
     }
   });
 }
@@ -458,7 +458,7 @@ async function main() {
   const server = createHttpServer({ authApi, sessions, worker, relational, primaryStore, identity, publicServiceMachineOptions: machines.publicServiceMachineOptions });
   const port = Number(process.env.PORT || config.port || 3000);
   server.listen(port, "0.0.0.0", () =>
-    console.log("FSM backend build 77 listening on port " + port),
+    console.log("FSM backend build 92 listening on port " + port),
   );
   relational.start();
   await worker.start();
