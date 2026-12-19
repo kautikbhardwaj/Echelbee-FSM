@@ -189,18 +189,50 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
   }
 
   Future<void> _showMachines(String command, String normalized) async {
-    final query = _machineSearchTerm(command);
-    final response = await callFsmBackend('machineDirectory', {
-      'search': query,
-      'pageSize': 100,
+    final filters = _machineFiltersFromPhrase(command);
+    final responseRows = <Map<String, dynamic>>[];
+    var offset = 0;
+    do {
+      final response = await callFsmBackend('machineDirectory', {
+        'pageSize': 500,
+        'offset': offset,
+      });
+      responseRows.addAll(_maps(response['rows']));
+      final next = response['nextOffset'];
+      if (next is! num) break;
+      offset = next.toInt();
+    } while (offset >= 0 && responseRows.length < 10000);
+
+    final terms = _machineSearchTerms(command);
+    final rows = responseRows.where((row) {
+      for (final entry in filters.entries) {
+        final value = _machineFieldValue(row, entry.key);
+        if (!_containsNormalized(value, entry.value)) return false;
+      }
+      if (terms.isEmpty) return true;
+      final searchable = _normalize(_machineSearchableText(row));
+      return terms.every(searchable.contains);
+    }).toList();
+    rows.sort((a, b) {
+      final org = '${a['organizationName'] ?? a['customerName'] ?? ''}'
+          .compareTo('${b['organizationName'] ?? b['customerName'] ?? ''}');
+      return org != 0
+          ? org
+          : '${a['serialNumber'] ?? ''}'.compareTo(
+              '${b['serialNumber'] ?? ''}',
+            );
     });
-    final rows = _maps(response['rows']);
+    final label = filters.isNotEmpty
+        ? filters.entries
+              .map((e) => '${_machineFieldLabel(e.key)}: ${e.value}')
+              .join(' · ')
+        : terms.join(' ');
     setState(() {
-      _rows = rows;
+      _rows = rows.take(100).toList();
       _resultKind = 'machines';
       _answer = rows.isEmpty
-          ? 'No machines matched “${query.isEmpty ? command : query}”. Search by serial number, organization, make, or model.'
-          : 'Found ${response['total'] ?? rows.length} machine${(response['total'] ?? rows.length) == 1 ? '' : 's'}${query.isEmpty ? '' : ' for “$query”'}.';
+          ? 'No machines matched${label.isEmpty ? '' : ' “$label”'}. Search by organization, serial number, make, model, location, department, contact, or any recorded machine detail.'
+          : 'Found ${rows.length} machine${rows.length == 1 ? '' : 's'}${label.isEmpty ? '' : ' for “$label”'}. Open a result to see its complete record, counters, and service history.';
     });
     voice.speakVoiceResponse(_answer);
   }
@@ -297,7 +329,7 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
           ListTile(
             leading: const CircleAvatar(child: Icon(Icons.graphic_eq_rounded)),
             title: const Text('FSM voice assistant'),
-            subtitle: const Text('Ask about attendance or machines'),
+            subtitle: const Text('Ask about attendance or any machine detail'),
             trailing: IconButton(
               tooltip: 'Close',
               onPressed: () => Navigator.pop(context),
@@ -506,22 +538,233 @@ class _AttendanceResult extends StatelessWidget {
   );
 }
 
-class _MachineResultCard extends StatelessWidget {
+class _MachineResultCard extends StatefulWidget {
   const _MachineResultCard({required this.row});
   final Map<String, dynamic> row;
+
   @override
-  Widget build(BuildContext context) => Card(
-    child: ListTile(
-      leading: const Icon(Icons.print_outlined),
-      title: Text(
-        '${row['machineMake'] ?? row['brand'] ?? row['manufacturer'] ?? 'Machine'} · ${row['model'] ?? 'Model not recorded'}',
+  State<_MachineResultCard> createState() => _MachineResultCardState();
+}
+
+class _MachineResultCardState extends State<_MachineResultCard> {
+  bool _expanded = false;
+  bool _loading = false;
+  String? _error;
+  Map<String, dynamic>? _details;
+
+  Future<void> _loadDetails() async {
+    final id = '${widget.row['id'] ?? ''}'.trim();
+    if (id.isEmpty || _details != null || _loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final details = await callFsmBackend('machineDetails', {'machineId': id});
+      if (mounted) setState(() => _details = details);
+    } catch (error) {
+      if (mounted) setState(() => _error = _safeError(error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final row = widget.row;
+    final machine = _map(_details?['machine']).isEmpty
+        ? row
+        : _map(_details?['machine']);
+    final contacts = machine['contactPersons'] is List
+        ? (machine['contactPersons'] as List).whereType<Map>().toList()
+        : const <Map>[];
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        leading: const Icon(Icons.print_outlined),
+        title: Text(
+          '${machine['machineMake'] ?? machine['brand'] ?? machine['manufacturer'] ?? 'Machine'} · ${machine['model'] ?? machine['machineName'] ?? 'Model not recorded'}',
+        ),
+        subtitle: Text(
+          'Serial ${machine['serialNumber'] ?? '—'} · ${machine['organizationName'] ?? machine['customerName'] ?? 'Organization not recorded'}\n${machine['location'] ?? machine['siteAddress'] ?? ''} · ${machine['serviceMode'] ?? 'on call'}',
+        ),
+        initiallyExpanded: false,
+        onExpansionChanged: (expanded) {
+          setState(() => _expanded = expanded);
+          if (expanded) _loadDetails();
+        },
+        children: [
+          if (_loading) const LinearProgressIndicator(),
+          if (_error != null)
+            ListTile(
+              leading: const Icon(Icons.error_outline),
+              title: Text(_error!),
+            ),
+          if (_expanded && !_loading)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _detailGrid(machine),
+                  if (contacts.isNotEmpty) ...[
+                    const Divider(),
+                    Text(
+                      'Contact people',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    for (final person in contacts)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          person['id'] == machine['primaryContactId']
+                              ? Icons.star
+                              : Icons.person_outline,
+                        ),
+                        title: Text(
+                          '${person['name'] ?? 'Contact'}${person['id'] == machine['primaryContactId'] ? ' · Primary' : ''}',
+                        ),
+                        subtitle: Text(
+                          '${person['phone'] ?? 'No phone'}${person['email'] == null ? '' : ' · ${person['email']}'}',
+                        ),
+                      ),
+                  ],
+                  _historySection(
+                    'Latest counters',
+                    _maps(_details?['counters']),
+                    const [
+                      'observedAt',
+                      'createdAt',
+                      'source',
+                      'status',
+                      'total',
+                      'bwTotal',
+                      'colorTotal',
+                      'copierBw',
+                      'copierColor',
+                      'printerBw',
+                      'printerColor',
+                      'scanner',
+                      'fax',
+                    ],
+                  ),
+                  _historySection(
+                    'Service history',
+                    _maps(_details?['service']),
+                    null,
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
-      subtitle: Text(
-        'Serial ${row['serialNumber'] ?? '—'} · ${row['organizationName'] ?? row['customerName'] ?? 'Organization not recorded'}\n${row['location'] ?? row['siteAddress'] ?? ''} · ${row['serviceMode'] ?? 'on call'}',
-      ),
-      isThreeLine: true,
-    ),
-  );
+    );
+  }
+
+  Widget _detailGrid(Map<String, dynamic> machine) {
+    const preferredKeys = [
+      'organizationName',
+      'customerName',
+      'branch',
+      'machineMake',
+      'brand',
+      'manufacturer',
+      'model',
+      'machineName',
+      'serialNumber',
+      'assetId',
+      'department',
+      'location',
+      'siteAddress',
+      'city',
+      'state',
+      'postalCode',
+      'serviceMode',
+      'status',
+      'verificationStatus',
+      'installationDate',
+      'warrantyStartDate',
+      'warrantyEndDate',
+      'warrantyUntil',
+      'amcStartDate',
+      'amcEndDate',
+      'contractNumber',
+      'contractType',
+      'contractStatus',
+      'lastServiceDate',
+      'lastServiceMeterReading',
+      'nextServiceDate',
+      'nextCounterDueDate',
+      'assignedEngineerUsername',
+      'installationEngineerUsername',
+      'primaryContactName',
+      'primaryContactPhone',
+      'contactEmail',
+      'remarks',
+    ];
+    const internalKeys = {
+      'id',
+      'customerId',
+      'createdByUid',
+      'createdByUsername',
+      'updatedByUid',
+      'updatedByUsername',
+      'historyReaderUids',
+      'mergedInto',
+      'revision',
+      'contactPersons',
+      'createdAt',
+      'updatedAt',
+    };
+    final keys = <String>{
+      ...preferredKeys,
+      ...machine.keys.where((key) => !internalKeys.contains(key)),
+    }.toList();
+    final rows = keys
+        .where(
+          (key) => machine[key] != null && '${machine[key]}'.trim().isNotEmpty,
+        )
+        .map(
+          (key) => MapEntry(
+            _machineFieldLabel(key),
+            _displayMachineValue(machine[key]),
+          ),
+        )
+        .toList();
+    return Wrap(
+      spacing: 20,
+      runSpacing: 10,
+      children: rows
+          .map(
+            (entry) => SizedBox(
+              width: 300,
+              child: Text('${entry.key}: ${entry.value}', softWrap: true),
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  Widget _historySection(
+    String title,
+    List<Map<String, dynamic>> items,
+    List<String>? preferred,
+  ) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(),
+        Text(title, style: Theme.of(context).textTheme.titleSmall),
+        for (final item in items.take(20))
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(_formatDetailMap(item, preferred)),
+          ),
+      ],
+    );
+  }
 }
 
 class _MachineVoiceForm extends StatefulWidget {
@@ -716,16 +959,261 @@ Map<String, String> _machineFieldsFromPhrase(String command) {
   };
 }
 
-String _machineSearchTerm(String command) => command
-    .replaceAll(
-      RegExp(
-        r'\b(show|find|search|look up|locate|machine|machines|printer|copier|serial number|serial|please|for|the|a|of)\b',
-        caseSensitive: false,
-      ),
-      ' ',
-    )
-    .replaceAll(RegExp(r'\s+'), ' ')
-    .trim();
+const _machineAliases = <String, List<String>>{
+  'organization': [
+    'organization(?: name)?',
+    'org(?:anization)?',
+    'company',
+    'customer',
+    'account',
+  ],
+  'serialNumber': ['serial(?: number| no)?', 's ?n', 'asset serial'],
+  'machineMake': ['machine make', 'make', 'brand', 'manufacturer'],
+  'model': ['machine model', 'model'],
+  'location': ['machine location', 'location', 'site', 'address', 'branch'],
+  'department': ['department', 'dept'],
+  'contact': [
+    'contact person',
+    'contact name',
+    'contact number',
+    'phone',
+    'mobile',
+  ],
+  'serviceMode': ['service mode', 'amc', 'on call', 'on-call'],
+  'status': ['verification status', 'machine status', 'status'],
+  'assetId': ['asset id', 'asset tag'],
+};
+
+Map<String, String> _machineFiltersFromPhrase(String command) {
+  final filters = <String, String>{};
+  final allAliases = _machineAliases.values.expand((items) => items).toList()
+    ..sort((a, b) => b.length.compareTo(a.length));
+  final boundary = allAliases.map((alias) => '(?:$alias)').join('|');
+  for (final entry in _machineAliases.entries) {
+    final aliases = entry.value.map((alias) => '(?:$alias)').join('|');
+    final match = RegExp(
+      '(?:$aliases)\\s*(?:(?:is|number|no\\.?|equals|called|named|में|है|नंबर)\\s*)?[:=]?\\s*(.+?)(?=\\s*(?:,|;|\\band\\b|\\b(?:$boundary)\\b)|(?![\\s\\S]))',
+      caseSensitive: false,
+      unicode: true,
+    ).firstMatch(command);
+    final value =
+        match?.group(1)?.trim().replaceAll(RegExp(r'[.?!,;]+$'), '') ?? '';
+    if (value.isNotEmpty) filters[entry.key] = value;
+  }
+  return filters;
+}
+
+List<String> _machineSearchTerms(String command) {
+  if (_machineFiltersFromPhrase(command).isNotEmpty) return const [];
+  const ignored = {
+    'show',
+    'find',
+    'search',
+    'look',
+    'up',
+    'locate',
+    'get',
+    'give',
+    'tell',
+    'list',
+    'fetch',
+    'details',
+    'detail',
+    'information',
+    'info',
+    'data',
+    'machine',
+    'machines',
+    'printer',
+    'copier',
+    'serial',
+    'number',
+    'please',
+    'for',
+    'the',
+    'a',
+    'an',
+    'of',
+    'is',
+    'are',
+    'with',
+    'and',
+    'in',
+    'at',
+    'from',
+    'about',
+    'me',
+    'my',
+    'all',
+    'on',
+    'रिकॉर्ड',
+    'मशीन',
+    'दिखाओ',
+    'बताओ',
+    'खोजो',
+    'की',
+    'का',
+    'के',
+    'में',
+    'मुझे',
+    'जानकारी',
+    'निकालो',
+  };
+  return _normalize(command)
+      .split(' ')
+      .where((word) => word.length > 1 && !ignored.contains(word))
+      .toSet()
+      .toList();
+}
+
+String _machineFieldValue(Map<String, dynamic> row, String field) {
+  final keys = switch (field) {
+    'organization' => ['organizationName', 'customerName', 'customerId'],
+    'serialNumber' => ['serialNumber'],
+    'machineMake' => ['machineMake', 'brand', 'manufacturer'],
+    'model' => ['model', 'machineName', 'machineType'],
+    'location' => [
+      'location',
+      'siteAddress',
+      'branch',
+      'city',
+      'state',
+      'postalCode',
+    ],
+    'department' => ['department'],
+    'contact' => [
+      'contactName',
+      'contactPhone',
+      'contactEmail',
+      'primaryContactName',
+      'primaryContactPhone',
+      'contactPersons',
+    ],
+    'serviceMode' => ['serviceMode', 'contractType', 'contractStatus'],
+    'status' => ['status', 'verificationStatus', 'needsReview'],
+    'assetId' => ['assetId'],
+    _ => [field],
+  };
+  return _normalize(
+    keys.map((key) => _displayMachineValue(row[key])).join(' '),
+  );
+}
+
+String _machineSearchableText(Map<String, dynamic> row) => _normalize(
+  row.entries
+      .where(
+        (entry) => !{
+          'id',
+          'customerId',
+          'createdByUid',
+          'createdByUsername',
+          'updatedByUsername',
+          'createdAt',
+          'updatedAt',
+          'historyReaderUids',
+          'revision',
+          'mergedInto',
+        }.contains(entry.key),
+      )
+      .map((entry) => _displayMachineValue(entry.value))
+      .join(' '),
+);
+
+bool _containsNormalized(String source, String query) {
+  final normalizedSource = _normalize(source);
+  final normalizedQuery = _normalize(query);
+  if (normalizedQuery.isEmpty) return true;
+  if (normalizedQuery.replaceAll(' ', '').length >= 5 &&
+      normalizedQuery
+          .replaceAll(' ', '')
+          .runes
+          .every((rune) => rune >= 48 && rune <= 57)) {
+    return normalizedSource
+        .replaceAll(' ', '')
+        .contains(normalizedQuery.replaceAll(' ', ''));
+  }
+  return normalizedSource.contains(normalizedQuery);
+}
+
+String _displayMachineValue(Object? value) {
+  if (value == null) return '';
+  if (value is Map) {
+    return value.entries
+        .map((entry) => '${entry.key}: ${_displayMachineValue(entry.value)}')
+        .where((part) => !part.endsWith(': '))
+        .join(' · ');
+  }
+  if (value is Iterable) {
+    return value
+        .map(_displayMachineValue)
+        .where((part) => part.isNotEmpty)
+        .join(' · ');
+  }
+  if (value is Timestamp) return value.toDate().toLocal().toString();
+  return '$value';
+}
+
+String _formatDetailMap(Map<String, dynamic> item, List<String>? preferred) {
+  final keys = preferred ?? item.keys.where((key) => key != 'id').toList();
+  return keys
+      .where((key) => item[key] != null && '${item[key]}'.trim().isNotEmpty)
+      .map(
+        (key) =>
+            '${_machineFieldLabel(key)}: ${_displayMachineValue(item[key])}',
+      )
+      .join(' · ');
+}
+
+String _machineFieldLabel(String key) {
+  final labels = {
+    'organizationName': 'Organization',
+    'customerName': 'Customer',
+    'machineMake': 'Make',
+    'brand': 'Make',
+    'manufacturer': 'Manufacturer',
+    'model': 'Model',
+    'machineName': 'Machine',
+    'serialNumber': 'Serial number',
+    'siteAddress': 'Address',
+    'serviceMode': 'Service cover',
+    'verificationStatus': 'Record status',
+    'installationDate': 'Installed',
+    'warrantyStartDate': 'Warranty starts',
+    'warrantyEndDate': 'Warranty ends',
+    'warrantyUntil': 'Warranty until',
+    'amcStartDate': 'AMC starts',
+    'amcEndDate': 'AMC ends',
+    'contractNumber': 'Contract number',
+    'contractType': 'Contract type',
+    'contractStatus': 'Contract status',
+    'lastServiceDate': 'Last service',
+    'lastServiceMeterReading': 'Last meter reading',
+    'nextServiceDate': 'Next service',
+    'nextCounterDueDate': 'Counter due',
+    'assignedEngineerUsername': 'Assigned engineer',
+    'installationEngineerUsername': 'Installation engineer',
+    'primaryContactName': 'Primary contact',
+    'primaryContactPhone': 'Primary phone',
+    'contactEmail': 'Contact email',
+    'contactPersons': 'Contacts',
+    'observedAt': 'Read at',
+    'createdAt': 'Recorded at',
+    'bwTotal': 'B&W total',
+    'colorTotal': 'Colour total',
+    'copierBw': 'Copier B&W',
+    'copierColor': 'Copier colour',
+    'printerBw': 'Printer B&W',
+    'printerColor': 'Printer colour',
+    'total': 'Total counter',
+  };
+  return labels[key] ??
+      key
+          .replaceAllMapped(
+            RegExp(r'([a-z])([A-Z])'),
+            (match) => '${match[1]} ${match[2]}',
+          )
+          .replaceFirst(key[0], key[0].toUpperCase());
+}
 
 bool _isAttendanceQuery(String query) => [
   'attendance',
@@ -740,8 +1228,21 @@ bool _isMachineCreate(String query) =>
       r'\b(add|create|register|new)\b.*\b(machine|printer|copier)\b|\b(machine|printer|copier)\b.*\b(add|create|register)\b',
     ).hasMatch(query) ||
     query.contains('मशीन जोड़');
-bool _isMachineQuery(String query) =>
-    ['machine', 'serial', 'printer', 'copier', 'मशीन'].any(query.contains);
+bool _isMachineQuery(String query) => [
+  'machine',
+  'serial',
+  'printer',
+  'copier',
+  'मशीन',
+  'organization',
+  'customer',
+  'department',
+  'amc',
+  'manufacturer',
+  'make',
+  'model',
+  'asset id',
+].any(query.contains);
 String _normalize(String value) => value
     .toLowerCase()
     .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
