@@ -75,6 +75,12 @@ function createMachineWorkflows(c) {
       const changes = {};
       for (const key of fields) if (typeof input[key] === 'string') changes[key] = clean(input[key], key === 'remarks' || key === 'siteAddress' ? 2000 : 200);
       const incoming = { ...changes, brand, manufacturer: brand, serialNumber: clean(input.serialNumber), serialKey: serial };
+      const incomingContacts = Array.isArray(input.contactPersons) ? input.contactPersons
+        .filter(person => person && typeof person === 'object')
+        .map(person => ({
+          name: clean(person.name, 150), phone: clean(person.phone, 40),
+          email: clean(person.email, 254), source: clean(person.source || source, 60),
+        })).filter(person => person.name && person.phone) : [];
       const protectedFields = ['brand','serialKey','model','customerId','customerName','organizationName','siteAddress'];
       const conflicts = Object.entries(incoming).filter(([key, value]) => protectedFields.includes(key) && before[key] && value && before[key] !== value && !(key === 'brand' && before[key] === 'UNIDENTIFIED'));
       const adminVerifiedEdit = who.role === 'admin' && input.confirmVerifiedChange === true;
@@ -88,7 +94,18 @@ function createMachineWorkflows(c) {
           tx.delete(db.doc('machineIdentities/' + digest([brandKey(before.brand || before.manufacturer), before.serialKey])));
         }
         const complete = brand !== 'UNIDENTIFIED' && !!serial && !!incoming.model && !!(incoming.organizationName || incoming.customerName);
-        const next = { ...incoming, customerName: incoming.customerName || incoming.organizationName || before.customerName || '', organizationName: incoming.organizationName || incoming.customerName || before.organizationName || '', serviceMode: ['amc', 'on_call'].includes(incoming.serviceMode) ? incoming.serviceMode : before.serviceMode || 'on_call', status: incoming.status || before.status || 'installed', verificationStatus: adminVerifiedEdit && complete ? 'verified' : before.verificationStatus === 'verified' ? 'verified' : complete ? 'pending_verification' : 'incomplete', needsReview: outstandingCounters.size>0 || (!(adminVerifiedEdit && complete) && before.verificationStatus !== 'verified'), isDeleted: false, createdByUid: before.createdByUid || who.uid, createdByUsername: before.createdByUsername || who.username, historyReaderUids: [...new Set([...(before.historyReaderUids || []), ...(who.role === 'employee' ? [who.uid] : [])])], createdAt: before.createdAt || stamp(), updatedAt: stamp(), updatedByUsername: who.username, revision: Number(before.revision || 0) + 1 };
+        const previousContacts = Array.isArray(before.contactPersons) ? before.contactPersons : [];
+        const legacyContact = before.contactName && before.contactPhone
+          ? [{ name: before.contactName, phone: before.contactPhone, email: before.contactEmail || '', source: 'existing_machine_record' }]
+          : [];
+        const contacts = [...previousContacts, ...legacyContact, ...incomingContacts];
+        const seenContacts = new Set();
+        const contactPersons = contacts.filter(person => {
+          const key = person.phone.replace(/\D/g, '') || person.name.toLowerCase();
+          if (!key || seenContacts.has(key)) return false;
+          seenContacts.add(key); return true;
+        });
+        const next = { ...incoming, contactPersons, customerName: incoming.customerName || incoming.organizationName || before.customerName || '', organizationName: incoming.organizationName || incoming.customerName || before.organizationName || '', serviceMode: ['amc', 'on_call'].includes(incoming.serviceMode) ? incoming.serviceMode : before.serviceMode || 'on_call', status: incoming.status || before.status || 'installed', verificationStatus: adminVerifiedEdit && complete ? 'verified' : before.verificationStatus === 'verified' ? 'verified' : complete ? 'pending_verification' : 'incomplete', needsReview: outstandingCounters.size>0 || (!(adminVerifiedEdit && complete) && before.verificationStatus !== 'verified'), isDeleted: false, createdByUid: before.createdByUid || who.uid, createdByUsername: before.createdByUsername || who.username, historyReaderUids: [...new Set([...(before.historyReaderUids || []), ...(who.role === 'employee' ? [who.uid] : [])])], createdAt: before.createdAt || stamp(), updatedAt: stamp(), updatedByUsername: who.username, revision: Number(before.revision || 0) + 1 };
         if (adminVerifiedEdit) { next.verifiedByUsername = who.username; next.verifiedAt = stamp(); }
         tx.set(ref, next, { merge: true });
         if(next.verificationStatus!=='verified')tx.set(masterReviewRef,{machineId:ref.id,source,status:'pending',submittedByUsername:who.username,reason:'Complete or verify the manufacturer, serial number, model and customer details.',createdAt:masterReview.get('createdAt')||stamp(),updatedAt:stamp()},{merge:true});
@@ -359,10 +376,19 @@ function createMachineWorkflows(c) {
       work.customerId=await ensureCustomer({customerName:work.customerName||work.organizationName,siteAddress:work.address||work.organizationAddress||'',contactPhone:work.customerPhone||work.phone||'',contactName:work.contactPerson||'',contactEmail:work.customerEmail||''},owner);
       await event.data.after.ref.set({customerId:work.customerId},{merge:true});
     }
+    const websiteMachineDetailsComplete = !!(
+      (work.organizationName || work.customerName) &&
+      (work.address || work.organizationAddress) && work.location &&
+      (work.contactPerson || work.contactName) &&
+      (work.customerPhone || work.contactPhone || work.phone) && model && serialNumber
+    );
+    if (!work.machineId && work.source === 'website_service_form' && !websiteMachineDetailsComplete) return;
     if (!serialNumber && !model && !work.machineId) return;
     const marker = digest([event.params.id, work.reportData, work.status, work.assignedEngineerUids || [], serialNumber, model]);
     const prior = await db.doc('machineSourceEvents/' + marker).get(); if (prior.exists) return;
-    const machineId = await upsert(owner, { id: work.machineId || null, serialNumber, model, ...(work.machineBrand || values.brand || /\b(RICOH|SHARP)\b/i.test(model) ? {brand:work.machineBrand || values.brand || model}:{}), customerName: work.customerName || work.organizationName || '', customerId: work.customerId || '', siteAddress: work.address || work.organizationAddress || '', contactPhone: work.customerPhone || work.phone || work.contactPhone || '', location: work.location || '', remarks: 'Linked from ' + (work.workType || 'service') + ' work order' }, { source: work.workType || 'service', sourceId: event.params.id });
+    const contactName = work.contactPerson || work.contactName || '';
+    const contactPhone = work.customerPhone || work.phone || work.contactPhone || '';
+    const machineId = await upsert(owner, { id: work.machineId || null, serialNumber, model, ...(work.machineBrand || values.brand || /\b(RICOH|SHARP)\b/i.test(model) ? {brand:work.machineBrand || values.brand || model}:{}), customerName: work.customerName || work.organizationName || '', organizationName: work.organizationName || work.customerName || '', customerId: work.customerId || '', siteAddress: work.address || work.organizationAddress || '', contactName, contactPhone, contactEmail: work.customerEmail || '', contactPersons: contactName && contactPhone ? [{ name: contactName, phone: contactPhone, email: work.customerEmail || '', source: work.source || work.workType || 'service' }] : [], location: work.location || '', remarks: 'Linked from ' + (work.workType || 'service') + ' work order' }, { source: work.source || work.workType || 'service', sourceId: event.params.id });
     const machine = db.doc('machines/' + machineId);
     await db.runTransaction(async tx => {
       const [markerDoc, m] = await tx.getAll(prior.ref, machine);

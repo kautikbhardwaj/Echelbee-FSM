@@ -826,6 +826,7 @@ class MachineLifecycleDetail extends StatefulWidget {
 
 class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
   late Future<Map<String, dynamic>> _data;
+  String? _selectedContactPhone;
   @override
   void initState() {
     super.initState();
@@ -1058,6 +1059,21 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
       builder: (data) {
         final m = workflowMap(data['machine']);
         final counters = workflowRows(data['counters']);
+        final contacts = workflowRows(m['contactPersons']);
+        if (contacts.isEmpty && '${m['contactName'] ?? ''}'.isNotEmpty) {
+          contacts.add({
+            'name': m['contactName'],
+            'phone': m['contactPhone'] ?? '',
+            'email': m['contactEmail'] ?? '',
+          });
+        }
+        final contactPhones = contacts
+            .map((person) => '${person['phone'] ?? ''}')
+            .where((phone) => phone.isNotEmpty)
+            .toSet();
+        final selectedContact = contactPhones.contains(_selectedContactPhone)
+            ? _selectedContactPhone
+            : (contactPhones.isEmpty ? null : contactPhones.first);
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
@@ -1195,6 +1211,37 @@ class _MachineLifecycleDetailState extends State<MachineLifecycleDetail> {
               'Machine details',
               style: Theme.of(context).textTheme.titleLarge,
             ),
+            if (contacts.length > 1)
+              DropdownButtonFormField<String>(
+                initialValue: selectedContact,
+                decoration: const InputDecoration(
+                  labelText: 'Service contact people',
+                  prefixIcon: Icon(Icons.contacts_outlined),
+                ),
+                items: contacts
+                    .where((person) => '${person['phone'] ?? ''}'.isNotEmpty)
+                    .map(
+                      (person) => DropdownMenuItem<String>(
+                        value: '${person['phone']}',
+                        child: Text(
+                          '${person['name'] ?? 'Contact'} · ${person['phone']}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (phone) =>
+                    setState(() => _selectedContactPhone = phone),
+              )
+            else if (contacts.isNotEmpty)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.contacts_outlined),
+                title: const Text('Service contact'),
+                subtitle: Text(
+                  '${contacts.first['name'] ?? ''} · ${contacts.first['phone'] ?? ''}',
+                ),
+              ),
             ...[
                   'branch',
                   'siteAddress',

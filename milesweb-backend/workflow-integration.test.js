@@ -148,6 +148,25 @@ test('machine bulk import preserves missing identities, raw fields and retries w
  await assert.rejects(machine.actions.machineBulkImport({auth:auth(a),data}),/Administrator/);
 });
 
+test('complete website service requests register one machine and retain additional contacts',async()=>{
+ const serial=prefix+'-WEB-SERVICE-MACHINE';
+ const makeWork=(contactPerson,customerPhone)=>({source:'website_service_form',workType:'service',status:'unassigned',customerName:'Synthetic Website Organization',organizationName:'Synthetic Website Organization',address:'12 Synthetic Road, Jaipur',location:'Jaipur',contactPerson,customerPhone,machineModel:'SHARP BP-20M31',machineSerialNumber:serial,customerEmail:'',updatedAt:Timestamp.now()});
+ const firstRef=db.doc('serviceCalls/'+prefix+'_website_service_one'),first=makeWork('Synthetic Reporter One','+911234567890');
+ await firstRef.set(first);await machine.indexWorkOrder({params:{id:firstRef.id},data:{after:{data:()=>first,ref:firstRef}}});
+ const firstLinked=(await firstRef.get()).get('machineId');assert.ok(firstLinked);
+ const secondRef=db.doc('serviceCalls/'+prefix+'_website_service_two'),second=makeWork('Synthetic Reporter Two','+919876543210');
+ await secondRef.set(second);await machine.indexWorkOrder({params:{id:secondRef.id},data:{after:{data:()=>second,ref:secondRef}}});
+ const secondLinked=(await secondRef.get()).get('machineId');assert.equal(secondLinked,firstLinked);
+ const record=(await db.doc('machines/'+firstLinked).get()).data();
+ assert.equal(record.serialNumber,serial);
+ assert.deepEqual(record.contactPersons.map(person=>person.name).sort(),['Synthetic Reporter One','Synthetic Reporter Two']);
+ assert.equal(record.contactPersons.length,2);
+ const incomplete=makeWork('Synthetic Reporter Three','+911112223334');delete incomplete.location;
+ const incompleteRef=db.doc('serviceCalls/'+prefix+'_website_service_incomplete');await incompleteRef.set(incomplete);
+ await machine.indexWorkOrder({params:{id:incompleteRef.id},data:{after:{data:()=>incomplete,ref:incompleteRef}}});
+ assert.equal((await incompleteRef.get()).get('machineId'),undefined);
+});
+
 
 test('overlapping approved leave remains visible for review and blocks month approval',async()=>{
  const uid=prefix+'_overlap';await db.doc('users/'+uid).set({username:'synthetic_overlap',fullName:'Synthetic Overlap',role:'employee',accountStatus:'active',dateOfJoining:'2026-10-31'});
