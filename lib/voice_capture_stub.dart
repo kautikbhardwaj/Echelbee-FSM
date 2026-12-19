@@ -1,5 +1,7 @@
 typedef VoiceTextCallback = void Function(String text);
 typedef VoiceErrorCallback = void Function(String error);
+typedef VoiceWakeCallback = void Function();
+typedef VoiceStateCallback = void Function(bool enabled);
 
 bool get voiceCaptureSupported => false;
 void startVoiceCapture(
@@ -11,4 +13,21 @@ void startVoiceCapture(
 }
 
 void stopVoiceCapture() {}
-void speakVoiceResponse(String text) {}
+void speakVoiceResponse(String text, {VoiceTextCallback? onInterrupt}) {}
+void stopSpeaking() {}
+List<String> availableSpeechVoices() => const [];
+void setSpeechSettings(String voice, double rate) {}
+void autoStartWakeWord(
+  VoiceWakeCallback onWake,
+  VoiceErrorCallback onError,
+  VoiceStateCallback onState, {
+  String language = 'en-IN',
+}) => onState(false);
+void enableWakeWord(
+  VoiceWakeCallback onWake,
+  VoiceErrorCallback onError,
+  VoiceStateCallback onState, {
+  String language = 'en-IN',
+}) => onState(false);
+void disableWakeWord() {}
+void pauseWakeWord() {}

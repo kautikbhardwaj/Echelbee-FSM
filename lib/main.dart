@@ -22,6 +22,9 @@ import 'attendance_archive.dart';
 import 'admin_features.dart';
 import 'admin_communications.dart';
 import 'admin_voice_assistant.dart';
+import 'voice_capture_stub.dart'
+    if (dart.library.js_interop) 'voice_capture_web.dart'
+    as voice;
 import 'android_app_updates.dart';
 import 'employee_lifecycle.dart';
 import 'field_operations.dart';
@@ -622,6 +625,8 @@ class _PortalHeader extends StatelessWidget {
     this.pageTitle,
     this.onSettings,
     this.onAssistant,
+    this.onWakeWordToggle,
+    this.wakeWordEnabled = false,
   });
 
   final String role;
@@ -631,6 +636,8 @@ class _PortalHeader extends StatelessWidget {
   final VoidCallback onSignOut;
   final VoidCallback? onSettings;
   final VoidCallback? onAssistant;
+  final VoidCallback? onWakeWordToggle;
+  final bool wakeWordEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -738,6 +745,18 @@ class _PortalHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (onAssistant != null)
+            IconButton(
+              tooltip: wakeWordEnabled
+                  ? 'Turn voice mic off'
+                  : 'Turn voice mic on',
+              onPressed: onWakeWordToggle,
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                wakeWordEnabled ? Icons.mic_rounded : Icons.mic_off_rounded,
+                color: wakeWordEnabled ? scheme.primary : palette.headerText,
+              ),
+            ),
           if (onAssistant != null)
             IconButton(
               tooltip: 'Open voice assistant',
@@ -1412,6 +1431,8 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   Timer? _adminShiftHeartbeat;
   bool _adminShiftReady = false;
   bool _adminShiftClaiming = false;
+  bool _voiceWakeEnabled = false;
+  bool _voiceAssistantOpen = false;
   final _employeeAttendanceKey = GlobalKey<_AdminEmployeeAttendancePageState>();
   Timer? _trashPurgeTimer;
   Timer? _monthlyPayrollTimer;
@@ -1423,6 +1444,16 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (kIsWeb) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        voice.autoStartWakeWord(_onVoiceWakeWord, _showVoiceWakeError, (
+          enabled,
+        ) {
+          if (mounted) setState(() => _voiceWakeEnabled = enabled);
+        });
+      });
+    }
     if (_canAdminUseLocation) unawaited(_initializeAdminShift());
     final notificationLink = kIsWeb
         ? Uri.base.queryParameters['notification']
@@ -1542,6 +1573,46 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
     } finally {
       _adminShiftClaiming = false;
     }
+  }
+
+  void _onVoiceWakeWord() {
+    unawaited(_openVoiceAssistant(fromWakeWord: true));
+  }
+
+  void _showVoiceWakeError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _setVoiceWakeEnabled(bool enabled) {
+    if (!kIsWeb) return;
+    if (!enabled) {
+      voice.disableWakeWord();
+      if (mounted) setState(() => _voiceWakeEnabled = false);
+      return;
+    }
+    voice.enableWakeWord(_onVoiceWakeWord, _showVoiceWakeError, (value) {
+      if (mounted) setState(() => _voiceWakeEnabled = value);
+    });
+  }
+
+  Future<void> _openVoiceAssistant({bool fromWakeWord = false}) async {
+    if (_voiceAssistantOpen || !mounted) return;
+    _voiceAssistantOpen = true;
+    voice.pauseWakeWord();
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AdminVoiceAssistantDialog(
+        initialPrompt: fromWakeWord
+            ? 'Yes, what task should I help with?'
+            : null,
+        wakeWordEnabled: _voiceWakeEnabled,
+        onWakeWordChanged: _setVoiceWakeEnabled,
+      ),
+    );
+    _voiceAssistantOpen = false;
+    if (mounted && _voiceWakeEnabled) _setVoiceWakeEnabled(true);
   }
 
   Future<void> _heartbeatAdminShift() async {
@@ -1890,12 +1961,12 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                         ),
                         onSignOut: _adminSignOut,
                         onAssistant: kIsWeb
-                            ? () => showDialog<void>(
-                                context: context,
-                                builder: (_) =>
-                                    const AdminVoiceAssistantDialog(),
-                              )
+                            ? () => unawaited(_openVoiceAssistant())
                             : null,
+                        onWakeWordToggle: kIsWeb
+                            ? () => _setVoiceWakeEnabled(!_voiceWakeEnabled)
+                            : null,
+                        wakeWordEnabled: _voiceWakeEnabled,
                       ),
                       if (_canAdminUseLocation && _index == 0)
                         _AdminSelfAttendancePanel(

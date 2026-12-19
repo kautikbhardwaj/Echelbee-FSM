@@ -4,12 +4,21 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import 'fsm_backend.dart';
+import 'primary_data_store.dart';
 import 'voice_capture_stub.dart'
     if (dart.library.js_interop) 'voice_capture_web.dart'
     as voice;
 
 class AdminVoiceAssistantDialog extends StatefulWidget {
-  const AdminVoiceAssistantDialog({super.key});
+  const AdminVoiceAssistantDialog({
+    super.key,
+    this.initialPrompt,
+    required this.wakeWordEnabled,
+    required this.onWakeWordChanged,
+  });
+  final String? initialPrompt;
+  final bool wakeWordEnabled;
+  final ValueChanged<bool> onWakeWordChanged;
 
   @override
   State<AdminVoiceAssistantDialog> createState() =>
@@ -21,17 +30,63 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
   bool _listening = false;
   bool _working = false;
   String _voiceLanguage = 'en-IN';
+  double _speechRate = 1.05;
+  String _speechVoice = '';
+  List<String> _speechVoices = const [];
   String? _error;
-  String _answer =
-      'Try “Show Amit’s attendance for November” or “Find machine serial 12345”.';
+  late String _answer = widget.initialPrompt ?? _helpAnswer;
   List<Map<String, dynamic>> _rows = [];
   Map<String, dynamic>? _attendance;
   String? _attendanceDate;
   String _resultKind = '';
+  String _recordsTitle = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshSpeechVoices();
+    if (widget.initialPrompt != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _speak(widget.initialPrompt!);
+      });
+    }
+  }
+
+  void _speak(String text) => voice.speakVoiceResponse(
+    text,
+    onInterrupt: (command) {
+      if (!mounted || _working || _listening || command.trim().isEmpty) return;
+      setState(() {
+        _input.text = command;
+        _listening = false;
+      });
+      unawaited(_run(command));
+    },
+  );
+
+  Future<void> _refreshSpeechVoices() async {
+    var voices = voice.availableSpeechVoices();
+    for (var attempt = 0; voices.isEmpty && attempt < 8; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      voices = voice.availableSpeechVoices();
+    }
+    if (!mounted) return;
+    setState(() {
+      _speechVoices = voices;
+      if (_speechVoice.isEmpty && voices.isNotEmpty) {
+        _speechVoice = voices.firstWhere(
+          (item) => item.toLowerCase().contains('en-in'),
+          orElse: () => voices.first,
+        );
+      }
+    });
+    voice.setSpeechSettings(_speechVoice, _speechRate);
+  }
 
   @override
   void dispose() {
     voice.stopVoiceCapture();
+    voice.stopSpeaking();
     _input.dispose();
     super.dispose();
   }
@@ -43,6 +98,9 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
       );
       return;
     }
+    voice.stopSpeaking();
+    voice.pauseWakeWord();
+    voice.stopVoiceCapture();
     setState(() {
       _listening = true;
       _error = null;
@@ -90,13 +148,15 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
         await _showAttendance(command, normalized);
         return;
       }
+      if (_isPortalDataQuery(normalized)) {
+        await _showPortalData(command, normalized);
+        return;
+      }
       if (_isMachineQuery(normalized)) {
         await _showMachines(command, normalized);
         return;
       }
-      setState(
-        () => _answer = 'I can look up employee attendance or find machines right now. For example: “Show Heera’s attendance for December” or “Find machine serial 3289M320152”.',
-      );
+      setState(() => _answer = _helpAnswer);
     } catch (error) {
       setState(() {
         _error = _safeError(error);
@@ -122,38 +182,32 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
     final visibleDays = selectedDay == null
         ? days
         : days.where((row) => '${row['date']}' == selectedDay).toList();
+    final present = _number(data['presentDays']);
+    final halfDays = _number(data['halfDays']);
+    final paidLeave = _number(data['approvedPaidLeaveDays']);
+    final payableDays = present + halfDays * 0.5 + paidLeave;
+    final lateDays = days.where((row) => row['late'] == true).length;
     setState(() {
       _attendance = data;
       _attendanceDate = selectedDay;
       _rows = visibleDays;
       _resultKind = 'attendance';
       _answer = selectedDay == null
-          ? '${data['employeeName'] ?? employee.data()['fullName'] ?? 'Employee'} · ${_monthName(target.period)}\n${data['presentDays'] ?? 0} present · ${data['absentDays'] ?? 0} absent · ${data['halfDays'] ?? 0} half-days · ${data['approvedPaidLeaveDays'] ?? 0} paid leave days.'
-          : '${data['employeeName'] ?? employee.data()['fullName'] ?? 'Employee'} · $selectedDay · ${visibleDays.isEmpty ? 'No attendance record' : _attendanceLabel(visibleDays.first)}';
+          ? '${data['employeeName'] ?? employee.profile['fullName'] ?? 'Employee'} · ${_monthName(target.period)}\n$present present · ${data['absentDays'] ?? 0} absent · $halfDays half-days · $paidLeave paid leave days · $lateDays late arrivals · ${_formatNumber(payableDays)} payable days.'
+          : '${data['employeeName'] ?? employee.profile['fullName'] ?? 'Employee'} · $selectedDay · ${visibleDays.isEmpty ? 'No attendance record' : _attendanceLabel(visibleDays.first)}';
     });
-    voice.speakVoiceResponse(_answer.split('\n').join('. '));
+    _speak(_answer.split('\n').join('. '));
   }
 
-  Future<QueryDocumentSnapshot<Map<String, dynamic>>?> _chooseEmployee() async {
-    final people =
-        (await FirebaseFirestore.instance
-                .collection('users')
-                .where('role', isEqualTo: 'employee')
-                .get())
-            .docs
-            .where(
-              (doc) =>
-                  doc.data()['isDeleted'] != true &&
-                  doc.data()['accountStatus'] != 'disabled',
-            )
-            .toList()
-          ..sort(
-            (a, b) => '${a.data()['fullName'] ?? ''}'.compareTo(
-              '${b.data()['fullName'] ?? ''}',
-            ),
-          );
+  Future<_VoiceEmployee?> _chooseEmployee() async {
+    final people = await _voiceEmployees();
+    people.sort(
+      (a, b) => '${a.profile['fullName'] ?? ''}'.compareTo(
+        '${b.profile['fullName'] ?? ''}',
+      ),
+    );
     if (!mounted) return null;
-    return showDialog<QueryDocumentSnapshot<Map<String, dynamic>>>(
+    return showDialog<_VoiceEmployee>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Choose the employee'),
@@ -164,7 +218,7 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
             itemCount: people.length,
             itemBuilder: (context, index) {
               final person = people[index];
-              final data = person.data();
+              final data = person.profile;
               return ListTile(
                 leading: const Icon(Icons.person_outline),
                 title: Text(
@@ -227,14 +281,125 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
               .map((e) => '${_machineFieldLabel(e.key)}: ${e.value}')
               .join(' · ')
         : terms.join(' ');
+    final wantsCount = RegExp(
+      r'\b(how many|count|total number|total machines)\b',
+    ).hasMatch(_normalize(command));
+    final makeCounts = <String, int>{};
+    for (final row in rows) {
+      final make =
+          '${row['machineMake'] ?? row['brand'] ?? row['manufacturer'] ?? 'Unspecified'}';
+      makeCounts[make] = (makeCounts[make] ?? 0) + 1;
+    }
     setState(() {
       _rows = rows.take(100).toList();
       _resultKind = 'machines';
       _answer = rows.isEmpty
           ? 'No machines matched${label.isEmpty ? '' : ' “$label”'}. Search by organization, serial number, make, model, location, department, contact, or any recorded machine detail.'
+          : wantsCount
+          ? 'There ${rows.length == 1 ? 'is' : 'are'} ${rows.length} matching machine${rows.length == 1 ? '' : 's'}${label.isEmpty ? '' : ' for $label'}${makeCounts.length > 1 ? '. By make: ${makeCounts.entries.map((entry) => '${entry.key} ${entry.value}').join(', ')}' : ''}.'
           : 'Found ${rows.length} machine${rows.length == 1 ? '' : 's'}${label.isEmpty ? '' : ' for “$label”'}. Open a result to see its complete record, counters, and service history.';
     });
-    voice.speakVoiceResponse(_answer);
+    _speak(_answer);
+  }
+
+  Future<void> _showPortalData(String command, String normalized) async {
+    final section = _portalDataSection(normalized);
+    if (section == null) return;
+    final rawRows = await const PrimaryDataStore()
+        .query(collectionPath: section.collection, limit: 1000)
+        .timeout(const Duration(seconds: 25));
+    var rows = rawRows.map(_flattenPrimaryRow).toList();
+    if (section.installationOnly) {
+      rows = rows.where(_isInstallationRecord).toList();
+    }
+
+    final employee = await _findEmployee(normalized);
+    if (employee != null) {
+      final profile = employee.profile;
+      final needles = <String>{
+        employee.id,
+        '${profile['username'] ?? ''}',
+        '${profile['employeeId'] ?? ''}',
+        '${profile['fullName'] ?? ''}',
+      }.map(_normalize).where((value) => value.isNotEmpty).toList();
+      rows = rows.where((row) {
+        final ownerValues = [
+          'userId',
+          'employeeId',
+          'employeeUid',
+          'engineerUid',
+          'assignedEngineerUid',
+          'username',
+          'employeeName',
+          'engineerName',
+          'assignedTo',
+          'requestedBy',
+          'ownerUid',
+        ].map((key) => _normalize(_displayMachineValue(row[key])));
+        final ownerText = ownerValues.join(' ');
+        return needles.any(ownerText.contains);
+      }).toList();
+    }
+
+    final dateRange = _voiceDateRange(normalized);
+    if (dateRange != null) {
+      rows = rows.where((row) {
+        final date = _recordDate(row);
+        return date != null &&
+            !date.isBefore(dateRange.start) &&
+            date.isBefore(dateRange.endExclusive);
+      }).toList();
+    }
+
+    final terms = _genericSearchTerms(normalized, section.words);
+    if (terms.isNotEmpty) {
+      rows = rows.where((row) {
+        final searchable = _normalize(_machineSearchableText(row));
+        return terms.every(searchable.contains);
+      }).toList();
+    }
+    rows.sort((a, b) {
+      final dateA = _recordDate(a) ?? DateTime(1970);
+      final dateB = _recordDate(b) ?? DateTime(1970);
+      return dateB.compareTo(dateA);
+    });
+
+    final complete = rows
+        .where((row) => _statusBucket(row) == 'completed')
+        .length;
+    final pending = rows.where((row) => _statusBucket(row) == 'pending').length;
+    final onHold = rows.where((row) => _statusBucket(row) == 'on hold').length;
+    final rejected = rows
+        .where((row) => _statusBucket(row) == 'rejected')
+        .length;
+    final amount = section.isPayroll
+        ? rows.fold<double>(0, (sum, row) => sum + _recordAmount(row))
+        : null;
+    final filterLabel = [
+      if (employee != null)
+        '${employee.profile['fullName'] ?? employee.profile['username'] ?? 'employee'}',
+      if (dateRange != null) dateRange.label,
+      if (terms.isNotEmpty) terms.join(' '),
+    ].join(' · ');
+    final summary = StringBuffer(
+      '${section.title}: ${rows.length} record${rows.length == 1 ? '' : 's'}',
+    );
+    if (filterLabel.isNotEmpty) summary.write(' · $filterLabel');
+    if (complete + pending + onHold + rejected > 0) {
+      summary.write(
+        '\n$complete completed · $pending pending · $onHold on hold · $rejected rejected',
+      );
+    }
+    if (amount != null)
+      summary.write('\nTotal recorded amount: ₹${_formatNumber(amount)}');
+
+    setState(() {
+      _recordsTitle = section.title;
+      _rows = rows.take(40).toList();
+      _resultKind = 'portalRecords';
+      _answer = summary.toString();
+    });
+    _speak(summary.toString().replaceAll('\n', '. '));
   }
 
   Future<void> _createMachine(String command) async {
@@ -282,33 +447,18 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
       _answer =
           'Machine record saved for ${fields['organizationName']}. Record ID: ${result['machineId']}.';
     });
-    voice.speakVoiceResponse(
-      'Machine record saved for ${fields['organizationName']}.',
-    );
+    _speak('Machine record saved for ${fields['organizationName']}.');
   }
 
-  Future<QueryDocumentSnapshot<Map<String, dynamic>>?> _findEmployee(
-    String command,
-  ) async {
-    final docs =
-        (await FirebaseFirestore.instance
-                .collection('users')
-                .where('role', isEqualTo: 'employee')
-                .get())
-            .docs
-            .where(
-              (doc) =>
-                  doc.data()['isDeleted'] != true &&
-                  doc.data()['accountStatus'] != 'disabled',
-            )
-            .toList();
+  Future<_VoiceEmployee?> _findEmployee(String command) async {
+    final docs = await _voiceEmployees();
     docs.sort(
-      (a, b) => '${b.data()['fullName'] ?? ''}'.length.compareTo(
-        '${a.data()['fullName'] ?? ''}'.length,
+      (a, b) => '${b.profile['fullName'] ?? ''}'.length.compareTo(
+        '${a.profile['fullName'] ?? ''}'.length,
       ),
     );
     for (final doc in docs) {
-      final data = doc.data();
+      final data = doc.profile;
       final candidates = [
         data['fullName'],
         data['username'],
@@ -317,6 +467,21 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
       if (candidates.any(command.contains)) return doc;
     }
     return null;
+  }
+
+  Future<List<_VoiceEmployee>> _voiceEmployees() async {
+    final rows = await const PrimaryDataStore()
+        .query(collectionPath: 'users', limit: 1000)
+        .timeout(const Duration(seconds: 20));
+    return rows
+        .map(_flattenPrimaryRow)
+        .where((row) {
+          return row['role'] == 'employee' &&
+              row['isDeleted'] != true &&
+              row['accountStatus'] != 'disabled';
+        })
+        .map((row) => _VoiceEmployee('${row['id'] ?? ''}', row))
+        .toList();
   }
 
   @override
@@ -329,7 +494,11 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
           ListTile(
             leading: const CircleAvatar(child: Icon(Icons.graphic_eq_rounded)),
             title: const Text('FSM voice assistant'),
-            subtitle: const Text('Ask about attendance or any machine detail'),
+            subtitle: Text(
+              widget.wakeWordEnabled
+                  ? 'Mic on · Say “Hey HLB” or ask about portal data'
+                  : 'Ask about portal data, attendance, or machines',
+            ),
             trailing: IconButton(
               tooltip: 'Close',
               onPressed: () => Navigator.pop(context),
@@ -375,6 +544,8 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
                     rows: _rows,
                     selectedDate: _attendanceDate,
                   ),
+                if (_resultKind == 'portalRecords')
+                  _PortalDataResult(title: _recordsTitle, rows: _rows),
                 if (_resultKind == 'machines')
                   ..._rows.map((row) => _MachineResultCard(row: row)),
                 if (_resultKind == 'created')
@@ -405,6 +576,36 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
                           setState(() => _voiceLanguage = value ?? 'en-IN'),
                     ),
                     const SizedBox(width: 8),
+                    if (_speechVoices.isNotEmpty)
+                      Flexible(
+                        flex: 2,
+                        child: DropdownButton<String>(
+                          isExpanded: true,
+                          value: _speechVoices.contains(_speechVoice)
+                              ? _speechVoice
+                              : _speechVoices.first,
+                          underline: const SizedBox.shrink(),
+                          hint: const Text('Voice'),
+                          items: _speechVoices
+                              .map(
+                                (item) => DropdownMenuItem(
+                                  value: item,
+                                  child: Text(
+                                    item,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              )
+                              .toList(growable: false),
+                          onChanged: (value) {
+                            if (value == null) return;
+                            voice.stopSpeaking();
+                            setState(() => _speechVoice = value);
+                            voice.setSpeechSettings(_speechVoice, _speechRate);
+                          },
+                        ),
+                      ),
+                    if (_speechVoices.isNotEmpty) const SizedBox(width: 8),
                     Expanded(
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -431,6 +632,39 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
                     ),
                   ],
                 ),
+                Row(
+                  children: [
+                    const Icon(Icons.speed_rounded, size: 18),
+                    const SizedBox(width: 8),
+                    const Text('Speech'),
+                    Expanded(
+                      child: Slider(
+                        min: .75,
+                        max: 1.3,
+                        divisions: 11,
+                        value: _speechRate,
+                        label: '${_speechRate.toStringAsFixed(2)}×',
+                        onChanged: (value) {
+                          setState(() => _speechRate = value);
+                          voice.setSpeechSettings(_speechVoice, value);
+                        },
+                      ),
+                    ),
+                    Text('${_speechRate.toStringAsFixed(2)}×'),
+                    IconButton(
+                      tooltip: widget.wakeWordEnabled
+                          ? 'Turn wake-word microphone off'
+                          : 'Turn wake-word microphone on',
+                      onPressed: () =>
+                          widget.onWakeWordChanged(!widget.wakeWordEnabled),
+                      icon: Icon(
+                        widget.wakeWordEnabled
+                            ? Icons.mic_rounded
+                            : Icons.mic_off_rounded,
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -441,6 +675,7 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
                         maxLines: 3,
                         textInputAction: TextInputAction.send,
                         onSubmitted: (_) => _run(),
+                        onChanged: (_) => voice.stopSpeaking(),
                         decoration: const InputDecoration(
                           hintText: 'Speak or type a request…',
                           border: OutlineInputBorder(),
@@ -463,6 +698,11 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
                         _listening ? Icons.stop_rounded : Icons.mic_rounded,
                       ),
                     ),
+                    IconButton(
+                      tooltip: 'Stop speech and listen',
+                      onPressed: _working ? null : _listen,
+                      icon: const Icon(Icons.record_voice_over_rounded),
+                    ),
                     const SizedBox(width: 6),
                     FilledButton.icon(
                       onPressed: _working ? null : _run,
@@ -474,7 +714,7 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
                 const SizedBox(height: 6),
                 Text(
                   voice.voiceCaptureSupported
-                      ? 'The portal does not record or store audio. Speech recognition is provided by your browser.'
+                      ? 'Audio is processed by your browser speech service while the mic is on. Audio is not stored in the portal. Say something while it speaks to interrupt.'
                       : 'Voice input is unavailable here; typing remains available.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -534,6 +774,51 @@ class _AttendanceResult extends StatelessWidget {
               ),
         ],
       ),
+    ),
+  );
+}
+
+class _PortalDataResult extends StatelessWidget {
+  const _PortalDataResult({required this.title, required this.rows});
+  final String title;
+  final List<Map<String, dynamic>> rows;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        ),
+        if (rows.isEmpty)
+          const ListTile(title: Text('No matching records were found.')),
+        for (final row in rows.take(40))
+          ExpansionTile(
+            dense: true,
+            title: Text(
+              '${row['title'] ?? row['subject'] ?? row['organizationName'] ?? row['employeeName'] ?? row['fullName'] ?? row['customerName'] ?? row['workOrderNumber'] ?? row['id'] ?? 'Record'}',
+            ),
+            subtitle: Text(
+              [
+                if (_recordDate(row) case final date?)
+                  '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}',
+                if (row['status'] != null) '${row['status']}',
+                if (row['username'] != null) '@${row['username']}',
+              ].join(' · '),
+            ),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(_formatDetailMap(row, null)),
+                ),
+              ),
+            ],
+          ),
+      ],
     ),
   );
 }
@@ -860,6 +1145,494 @@ class _AttendancePeriod {
   final String period;
   final String? day;
 }
+
+class _VoiceEmployee {
+  const _VoiceEmployee(this.id, this.profile);
+  final String id;
+  final Map<String, dynamic> profile;
+}
+
+class _VoiceDateRange {
+  const _VoiceDateRange(this.start, this.endExclusive, this.label);
+  final DateTime start;
+  final DateTime endExclusive;
+  final String label;
+}
+
+_VoiceDateRange? _voiceDateRange(String query) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  if (query.split(' ').contains('today') || query.split(' ').contains('आज')) {
+    return _VoiceDateRange(today, today.add(const Duration(days: 1)), 'Today');
+  }
+  if (query.split(' ').contains('yesterday') ||
+      query.split(' ').contains('कल')) {
+    final date = today.subtract(const Duration(days: 1));
+    return _VoiceDateRange(date, today, 'Yesterday');
+  }
+  if (query.contains('this week') || query.contains('इस सप्ताह')) {
+    final start = today.subtract(Duration(days: today.weekday - 1));
+    return _VoiceDateRange(
+      start,
+      start.add(const Duration(days: 7)),
+      'This week',
+    );
+  }
+  if (query.contains('last week') ||
+      query.contains('previous week') ||
+      query.contains('पिछले सप्ताह')) {
+    final thisWeek = today.subtract(Duration(days: today.weekday - 1));
+    final start = thisWeek.subtract(const Duration(days: 7));
+    return _VoiceDateRange(start, thisWeek, 'Last week');
+  }
+  if (query.contains('last 7 days') || query.contains('past 7 days')) {
+    final start = today.subtract(const Duration(days: 6));
+    return _VoiceDateRange(
+      start,
+      today.add(const Duration(days: 1)),
+      'Last 7 days',
+    );
+  }
+  if (query.contains('last 30 days') || query.contains('past 30 days')) {
+    final start = today.subtract(const Duration(days: 29));
+    return _VoiceDateRange(
+      start,
+      today.add(const Duration(days: 1)),
+      'Last 30 days',
+    );
+  }
+  if (query.contains('this month') || query.contains('इस महीने')) {
+    final start = DateTime(now.year, now.month);
+    return _VoiceDateRange(
+      start,
+      DateTime(now.year, now.month + 1),
+      'This month',
+    );
+  }
+  if (query.contains('last month') ||
+      query.contains('previous month') ||
+      query.contains('पिछले महीने')) {
+    final start = DateTime(now.year, now.month - 1);
+    return _VoiceDateRange(start, DateTime(now.year, now.month), 'Last month');
+  }
+  if (query.contains('this year') || query.contains('इस साल')) {
+    final start = DateTime(now.year);
+    return _VoiceDateRange(start, DateTime(now.year + 1), 'This year');
+  }
+  final day = RegExp(
+    r'\b(20\d{2}-\d{1,2}-\d{1,2}|\d{1,2}[/. -]\d{1,2}[/. -]20\d{2})\b',
+  ).firstMatch(query);
+  if (day != null) {
+    final parsed =
+        DateTime.tryParse(day.group(0)!) ?? _parseVoiceDate(day.group(0)!);
+    if (parsed != null) {
+      final start = DateTime(parsed.year, parsed.month, parsed.day);
+      return _VoiceDateRange(
+        start,
+        start.add(const Duration(days: 1)),
+        _dateLabel(start),
+      );
+    }
+  }
+  if (_hasExplicitPeriod(query)) {
+    if (RegExp(r'\b20\d{2}\b').hasMatch(query) &&
+        !RegExp(
+          r'\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)\b',
+        ).hasMatch(query)) {
+      final year = int.parse(
+        RegExp(r'\b20\d{2}\b').firstMatch(query)!.group(0)!,
+      );
+      return _VoiceDateRange(DateTime(year), DateTime(year + 1), '$year');
+    }
+    final period = _attendancePeriod(query).period.split('-');
+    final start = DateTime(int.parse(period[0]), int.parse(period[1]));
+    return _VoiceDateRange(
+      start,
+      DateTime(start.year, start.month + 1),
+      _monthName(_attendancePeriod(query).period),
+    );
+  }
+  return null;
+}
+
+DateTime? _parseVoiceDate(String value) {
+  final match = RegExp(r'^(\d{1,2})[/. -](\d{1,2})[/. -](20\d{2})$')
+      .firstMatch(value);
+  if (match == null) return null;
+  return DateTime(
+    int.parse(match.group(3)!),
+    int.parse(match.group(2)!),
+    int.parse(match.group(1)!),
+  );
+}
+
+String _dateLabel(DateTime date) =>
+    '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+
+Map<String, dynamic> _flattenPrimaryRow(Map<String, dynamic> row) {
+  final data = row['data'];
+  return {
+    if (data is Map) ...Map<String, dynamic>.from(data),
+    if (row['id'] != null) 'id': row['id'],
+    if (row['path'] != null) 'recordPath': row['path'],
+  };
+}
+
+bool _isInstallationRecord(Map<String, dynamic> row) {
+  final report = row['reportData'] is Map
+      ? Map<String, dynamic>.from(row['reportData'] as Map)
+      : row['report'] is Map
+      ? Map<String, dynamic>.from(row['report'] as Map)
+      : <String, dynamic>{};
+  final templateId = '${report['templateId'] ?? row['templateId'] ?? ''}'
+      .toLowerCase();
+  return '${row['workType'] ?? ''}'.toLowerCase() == 'installation' ||
+      templateId.startsWith('installation');
+}
+
+class _PortalVoiceSection {
+  const _PortalVoiceSection(
+    this.collection,
+    this.title,
+    this.words, {
+    this.isPayroll = false,
+    this.installationOnly = false,
+  });
+  final String collection;
+  final String title;
+  final Set<String> words;
+  final bool isPayroll;
+  final bool installationOnly;
+}
+
+const _voiceSections = <_PortalVoiceSection>[
+  _PortalVoiceSection('leaveRequests', 'Leave requests', {
+    'leave',
+    'leaves',
+    'vacation',
+    'chutti',
+    'छुट्टी',
+  }),
+  _PortalVoiceSection('serviceCalls', 'Service calls', {
+    'service',
+    'call',
+    'calls',
+    'repair',
+    'मरम्मत',
+    'सर्विस',
+  }),
+  _PortalVoiceSection('serviceCalls', 'Installations', {
+    'installation',
+    'installations',
+    'इंस्टॉलेशन',
+    'स्थापना',
+  }, installationOnly: true),
+  _PortalVoiceSection('workOrders', 'Work orders', {
+    'work',
+    'order',
+    'orders',
+    'assignment',
+    'काम',
+    'ऑर्डर',
+  }),
+  _PortalVoiceSection('payrollEntries', 'Payroll', {
+    'payroll',
+    'salary',
+    'payslip',
+    'wages',
+    'वेतन',
+    'तनख्वाह',
+  }, isPayroll: true),
+  _PortalVoiceSection('salesLeads', 'Sales leads', {
+    'lead',
+    'leads',
+    'buyer',
+    'buyers',
+    'opportunity',
+    'बायर',
+    'लीड',
+  }),
+  _PortalVoiceSection('salesTenders', 'Tenders', {
+    'tender',
+    'tenders',
+    'bid',
+    'bids',
+    'निविदा',
+    'टेंडर',
+  }),
+  _PortalVoiceSection('salesQuotations', 'Quotations', {
+    'quote',
+    'quotes',
+    'quotation',
+    'quotations',
+    'कोटेशन',
+  }),
+  _PortalVoiceSection('users', 'Employees', {
+    'employee',
+    'employees',
+    'team',
+    'staff',
+    'कर्मचारी',
+    'स्टाफ',
+  }),
+  _PortalVoiceSection('locations', 'Location history', {
+    'location',
+    'locations',
+    'route',
+    'routes',
+    'लोकेशन',
+    'स्थान',
+  }),
+];
+
+const _helpAnswer =
+    'I can answer attendance, leave, payroll, service call, installation, work order, sales lead, tender, quotation, employee, location, and machine questions. I can add a machine after you review and confirm it.';
+
+_PortalVoiceSection? _portalDataSection(String query) {
+  for (final section in _voiceSections) {
+    if (section.words.any((word) => query.split(' ').contains(word))) {
+      return section;
+    }
+  }
+  return null;
+}
+
+bool _isPortalDataQuery(String query) => _portalDataSection(query) != null;
+
+Set<String> _genericSearchTerms(String query, Set<String> sectionWords) {
+  const ignored = {
+    'show',
+    'find',
+    'search',
+    'look',
+    'up',
+    'locate',
+    'get',
+    'give',
+    'tell',
+    'list',
+    'fetch',
+    'details',
+    'detail',
+    'information',
+    'info',
+    'data',
+    'how',
+    'many',
+    'much',
+    'count',
+    'total',
+    'number',
+    'records',
+    'please',
+    'for',
+    'the',
+    'a',
+    'an',
+    'of',
+    'is',
+    'are',
+    'with',
+    'and',
+    'in',
+    'at',
+    'from',
+    'about',
+    'me',
+    'my',
+    'all',
+    'on',
+    'this',
+    'last',
+    'previous',
+    'past',
+    'month',
+    'year',
+    'week',
+    'day',
+    'days',
+    'within',
+    'during',
+    'since',
+    '7',
+    '30',
+    'today',
+    'yesterday',
+    'completed',
+    'pending',
+    'approved',
+    'rejected',
+    'hold',
+    'held',
+    'status',
+    'record',
+    'what',
+    'was',
+    'were',
+    'did',
+    'has',
+    'have',
+    'been',
+    'do',
+    'does',
+    'करो',
+    'दिखाओ',
+    'बताओ',
+    'खोजो',
+    'कितने',
+    'कितना',
+    'पिछले',
+    'महीने',
+    'दिन',
+    'सप्ताह',
+    'साल',
+    'इस',
+    'आज',
+    'कल',
+    'का',
+    'की',
+    'के',
+    'में',
+    'पर',
+    'कर्मचारी',
+    'दिखाइए',
+  };
+  return query
+      .split(' ')
+      .where(
+        (word) =>
+            word.length > 1 &&
+            !ignored.contains(word) &&
+            !sectionWords.contains(word),
+      )
+      .toSet();
+}
+
+bool _hasExplicitPeriod(String query) =>
+    RegExp(r'\b20\d{2}[-/. ]\d{1,2}[-/. ]\d{1,2}\b').hasMatch(query) ||
+    RegExp(r'\b\d{1,2}[-/. ]\d{1,2}[-/. ]20\d{2}\b').hasMatch(query) ||
+    RegExp(r'\b20\d{2}\b').hasMatch(query) ||
+    [
+      'january',
+      'february',
+      'march',
+      'april',
+      'may',
+      'june',
+      'july',
+      'august',
+      'september',
+      'october',
+      'november',
+      'december',
+      'jan',
+      'feb',
+      'mar',
+      'apr',
+      'jun',
+      'jul',
+      'aug',
+      'sep',
+      'oct',
+      'nov',
+      'dec',
+      'जनवरी',
+      'फरवरी',
+      'मार्च',
+      'अप्रैल',
+      'मई',
+      'जून',
+      'जुलाई',
+      'अगस्त',
+      'सितंबर',
+      'अक्टूबर',
+      'नवंबर',
+      'दिसंबर',
+      'last month',
+      'previous month',
+      'पिछले महीने',
+    ].any(query.contains);
+
+DateTime? _recordDate(Map<String, dynamic> row) {
+  for (final key in [
+    'workDate',
+    'date',
+    'createdAt',
+    'requestedAt',
+    'requestDate',
+    'serviceDate',
+    'completedAt',
+    'resolvedAt',
+    'updatedAt',
+    'checkIn',
+    'startDate',
+    'month',
+  ]) {
+    final value = row[key];
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is Map && value['_seconds'] is num) {
+      return DateTime.fromMillisecondsSinceEpoch(
+        (value['_seconds'] as num).toInt() * 1000,
+        isUtc: true,
+      );
+    }
+    if (value is String) {
+      final parsed = DateTime.tryParse(value);
+      if (parsed != null) return parsed;
+    }
+  }
+  return null;
+}
+
+String _statusBucket(Map<String, dynamic> row) {
+  final status = _normalize(
+    [
+      row['status'],
+      row['state'],
+      row['workflowStatus'],
+      row['approvalStatus'],
+    ].whereType<Object>().join(' '),
+  );
+  if (RegExp(r'\b(hold|on hold|paused)\b').hasMatch(status)) return 'on hold';
+  if (RegExp(r'\b(reject|rejected|denied|cancelled|canceled)\b')
+      .hasMatch(status))
+    return 'rejected';
+  if (RegExp(r'\b(complete|completed|closed|done|approved|resolved|paid)\b')
+      .hasMatch(status))
+    return 'completed';
+  if (RegExp(r'\b(pending|open|review|awaiting|assigned|progress|requested)\b')
+      .hasMatch(status))
+    return 'pending';
+  return 'other';
+}
+
+double _recordAmount(Map<String, dynamic> row) {
+  for (final key in [
+    'netPay',
+    'netSalary',
+    'netAmount',
+    'salaryAmount',
+    'paidAmount',
+    'amount',
+    'finalAmount',
+  ]) {
+    final value = row[key];
+    if (value is num) return value.toDouble();
+    if (value is String) {
+      final parsed = double.tryParse(value.replaceAll(RegExp(r'[^0-9.-]'), ''));
+      if (parsed != null) return parsed;
+    }
+  }
+  return 0;
+}
+
+double _number(Object? value) =>
+    value is num ? value.toDouble() : double.tryParse('$value') ?? 0;
+
+String _formatNumber(double value) => value == value.roundToDouble()
+    ? value.toInt().toString()
+    : value.toStringAsFixed(1);
 
 _AttendancePeriod _attendancePeriod(String query) {
   final iso = RegExp(r'\b(20\d{2})-(\d{1,2})-(\d{1,2})\b').firstMatch(query);
@@ -1245,6 +2018,14 @@ bool _isMachineQuery(String query) => [
 ].any(query.contains);
 String _normalize(String value) => value
     .toLowerCase()
+    .replaceAll(
+      RegExp(
+        r'\b(?:r\s*[- ]\s*i\s*[- ]\s*c\s*[- ]\s*o\s*[- ]\s*h|r\s+i\s+c\s+o\s+h)\b',
+      ),
+      'ricoh',
+    )
+    .replaceAll(RegExp(r'\b(?:recoh|reecoh|ricco|riko)\b'), 'ricoh')
+    .replaceAll(RegExp(r'\b(?:conica|konika)\s+minolta\b'), 'konica minolta')
     .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
