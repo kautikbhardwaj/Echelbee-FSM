@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import 'fsm_backend.dart';
 
@@ -93,12 +94,39 @@ class PrimaryDataStore {
   }
 
   Future<Map<String, dynamic>> getOwnProfile() async {
-    final result = await callFsmBackend('primaryGetOwnProfile', const {});
-    final document = result['document'];
-    if (document is! Map) {
-      throw const FormatException('Invalid account response.');
+    try {
+      final result = await callFsmBackend(
+        'primaryGetOwnProfile',
+        const {},
+      ).timeout(const Duration(seconds: 12));
+      final document = result['document'];
+      if (document is! Map) {
+        throw const FormatException('Invalid account response.');
+      }
+      return Map<String, dynamic>.from(_decodeValue(document) as Map);
+    } catch (primaryError, primaryStackTrace) {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) {
+        Error.throwWithStackTrace(primaryError, primaryStackTrace);
+      }
+      try {
+        // Keep sign-in available if the MySQL profile mirror is temporarily
+        // unavailable. Firestore rules permit an account to read only its own
+        // active profile; the rest of the portal remains MySQL-backed.
+        final snapshot = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .get()
+            .timeout(const Duration(seconds: 12));
+        final profile = snapshot.data();
+        if (!snapshot.exists || profile == null) {
+          Error.throwWithStackTrace(primaryError, primaryStackTrace);
+        }
+        return {'id': uid, 'data': profile};
+      } catch (_) {
+        Error.throwWithStackTrace(primaryError, primaryStackTrace);
+      }
     }
-    return Map<String, dynamic>.from(_decodeValue(document) as Map);
   }
 
   Stream<Map<String, dynamic>?> watchDocument({

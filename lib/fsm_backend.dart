@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 
 const _milesIdentityStorage = FlutterSecureStorage();
 const _milesIdentityTokenKey = 'milesweb_identity_access_token';
+bool? _milesIdentityEnabledCache;
+DateTime? _milesIdentityEnabledCheckedAt;
 const _firebaseOnlyActions = {
   'claimEmployeeDevice',
   'endEmployeeDevices',
@@ -22,6 +24,32 @@ Uri _backendUri(String path) =>
         'http://${kIsWeb ? '127.0.0.1' : '10.0.2.2'}:3001/fsm-api/$path',
       )
     : Uri.https('echelbee.in', '/fsm-api/$path');
+
+Future<bool> _milesIdentityIsEnabled() async {
+  final checkedAt = _milesIdentityEnabledCheckedAt;
+  if (_milesIdentityEnabledCache != null &&
+      checkedAt != null &&
+      DateTime.now().difference(checkedAt) < const Duration(minutes: 1)) {
+    return _milesIdentityEnabledCache!;
+  }
+  try {
+    final response = await http
+        .get(_backendUri('health'))
+        .timeout(const Duration(seconds: 6));
+    if (response.statusCode == 200) {
+      final health = jsonDecode(response.body);
+      if (health is Map && health['milesWebIdentityReady'] is bool) {
+        _milesIdentityEnabledCache = health['milesWebIdentityReady'] as bool;
+        _milesIdentityEnabledCheckedAt = DateTime.now();
+        return _milesIdentityEnabledCache!;
+      }
+    }
+  } catch (_) {
+    // Treat an unknown configuration as enabled so an expired MilesWeb
+    // session still follows the existing forced reauthentication behavior.
+  }
+  return true;
+}
 
 /// Creates the MilesWeb API session after the existing Firebase sign-in has
 /// succeeded. Firebase remains the fallback while the remaining app screens
@@ -172,6 +200,15 @@ Future<Map<String, dynamic>> callFsmBackend(
     } catch (_) {
       milesToken = null;
     }
+  }
+  if (milesToken != null && !await _milesIdentityIsEnabled()) {
+    try {
+      await _milesIdentityStorage.delete(key: _milesIdentityTokenKey);
+    } catch (_) {
+      // Firebase remains the configured sign-in path when MilesWeb identity
+      // is disabled; a stale local token should not block portal startup.
+    }
+    milesToken = null;
   }
   final token = milesToken ?? await firebaseUser.getIdToken();
   if (token == null) {
