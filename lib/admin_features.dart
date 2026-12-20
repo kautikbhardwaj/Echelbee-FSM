@@ -59,7 +59,6 @@ class AdminOverviewPage extends StatefulWidget {
 }
 
 class _AdminOverviewPageState extends State<AdminOverviewPage> {
-  bool _workspaceHome = false;
   late Future<_AdminDashboardData> _data;
   _AdminDashboardData? _lastGoodData;
   Timer? _refreshTimer;
@@ -162,228 +161,372 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
     future: _data,
     builder: (context, snapshot) {
       final data = snapshot.data ?? _lastGoodData;
+      final palette = Theme.of(context).colorScheme;
       return RefreshIndicator(
         onRefresh: () async => _refresh(),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+          padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
           children: [
-            Align(
-              alignment: Alignment.centerRight,
-              child: SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(
-                    value: false,
-                    icon: Icon(Icons.insights_outlined),
-                    label: Text('Insights'),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'YOUR DAILY OVERVIEW',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          letterSpacing: 1.5,
+                          color: palette.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Operations dashboard',
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        'Your people, field work and sales, together in one clear view.',
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: palette.onSurfaceVariant),
+                      ),
+                    ],
                   ),
-                  ButtonSegment(
-                    value: true,
-                    icon: Icon(Icons.apps_outlined),
-                    label: Text('Workspace'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _refresh,
+                  icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                  label: Text(_todayKey()),
+                ),
+                const SizedBox(width: 8),
+                IconButton.outlined(
+                  onPressed: _refresh,
+                  tooltip: 'Refresh dashboard',
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _AdminQuickTools(onOpenTab: widget.onOpenTab),
+            const SizedBox(height: 14),
+            _DashboardHero(
+              administratorName: widget.administratorName,
+              date: _todayKey(),
+              onRefresh: _refresh,
+              onOpenAttendance: widget.onOpenAttendance,
+              onOpenFieldWork: () => widget.onOpenFieldOperations('All'),
+              employeeCount: data?.employees,
+              checkedIn: data?.checkedIn,
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Text(
+                  'At a glance',
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'Today’s key numbers',
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: palette.onSurfaceVariant),
+                ),
+              ],
+            ),
+            const SizedBox(height: 9),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final columns = constraints.maxWidth >= 980
+                    ? 4
+                    : constraints.maxWidth >= 560
+                    ? 2
+                    : 1;
+                const gap = 10.0;
+                final width =
+                    (constraints.maxWidth - gap * (columns - 1)) / columns;
+                final stats = <(String, String, IconData, VoidCallback)>[
+                  (
+                    'Active employees',
+                    data == null ? '—' : '${data.employees}',
+                    Icons.people_outline,
+                    () => widget.onOpenTab(1),
                   ),
-                ],
-                selected: {_workspaceHome},
-                onSelectionChanged: (selection) =>
-                    setState(() => _workspaceHome = selection.first),
-              ),
+                  (
+                    'Punched in today',
+                    data == null ? '—' : '${data.checkedIn}',
+                    Icons.login_rounded,
+                    widget.onOpenAttendance,
+                  ),
+                  (
+                    'Leave to review',
+                    data == null ? '—' : '${data.pendingLeave}',
+                    Icons.event_note_outlined,
+                    () => widget.onOpenTab(2),
+                  ),
+                  (
+                    'Support alerts',
+                    data == null || !data.supportAlertsAvailable
+                        ? '—'
+                        : '${data.supportAlerts}',
+                    Icons.support_agent_outlined,
+                    widget.onOpenNotifications,
+                  ),
+                ];
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final stat in stats)
+                      SizedBox(
+                        width: width,
+                        child: _DashboardMetricCard(
+                          label: stat.$1,
+                          value: stat.$2,
+                          icon: stat.$3,
+                          onTap: stat.$4,
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 10),
-            if (_workspaceHome) ...[
-              _DashboardHero(
-                administratorName: widget.administratorName,
-                date: _todayKey(),
-                onRefresh: _refresh,
-                onOpenAttendance: widget.onOpenAttendance,
-                onOpenFieldWork: () => widget.onOpenFieldOperations('All'),
-                employeeCount: data?.employees,
-                checkedIn: data?.checkedIn,
+            AdminMarketingSummary(
+              onOpen: widget.onOpenSalesCenter,
+              administratorUid: FirebaseAuth.instance.currentUser?.uid ?? '',
+            ),
+            if (snapshot.hasError && data == null) ...[
+              const SizedBox(height: 12),
+              _AdminNotice(
+                text: snapshot.error is FirebaseException
+                    ? firestoreActionError(
+                        snapshot.error as FirebaseException,
+                        'Loading dashboard data',
+                      )
+                    : 'Dashboard data could not be loaded. Check your connection and Admin access.',
+                isError: true,
               ),
-              const SizedBox(height: 14),
-              _AdminWorkspaceLauncher(onOpenTab: widget.onOpenTab),
-              const SizedBox(height: 14),
-              if (data != null)
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final hrm = _AdminHrmSummary(
-                      data: data,
-                      onOpenTab: widget.onOpenTab,
-                      onOpenAttendance: widget.onOpenAttendance,
-                      onOpenNotifications: widget.onOpenNotifications,
-                    );
-                    final fieldWork = _AdminFieldWorkSummary(
-                      onOpen: widget.onOpenFieldOperations,
-                    );
-                    if (constraints.maxWidth < 980) {
-                      return Column(
-                        children: [hrm, const SizedBox(height: 14), fieldWork],
-                      );
-                    }
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: hrm),
-                        const SizedBox(width: 14),
-                        Expanded(child: fieldWork),
-                      ],
-                    );
-                  },
-                ),
-              if (data == null && !snapshot.hasError)
-                const Center(child: CircularProgressIndicator()),
-              if (snapshot.hasError && data == null)
-                _AdminNotice(
-                  text: snapshot.error is FirebaseException
-                      ? firestoreActionError(
-                          snapshot.error as FirebaseException,
-                          'Loading dashboard data',
-                        )
-                      : 'Dashboard data could not be loaded. Check your connection and Admin access.',
-                  isError: true,
-                ),
+            ] else if (data == null) ...[
+              const SizedBox(height: 16),
+              const LinearProgressIndicator(),
             ] else ...[
+              if (!data.supportAlertsAvailable) ...[
+                const SizedBox(height: 8),
+                const _AdminNotice(
+                  text: 'Support alert counts are unavailable until the updated Firestore rules are published.',
+                ),
+              ],
+              const SizedBox(height: 12),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final hero = _DashboardHero(
-                    administratorName: widget.administratorName,
-                    date: _todayKey(),
-                    onRefresh: _refresh,
+                  final hrm = _AdminHrmSummary(
+                    data: data,
+                    onOpenTab: widget.onOpenTab,
                     onOpenAttendance: widget.onOpenAttendance,
-                    onOpenFieldWork: () => widget.onOpenFieldOperations('All'),
-                    employeeCount: data?.employees,
-                    checkedIn: data?.checkedIn,
+                    onOpenNotifications: widget.onOpenNotifications,
                   );
-                  final marketing = AdminMarketingSummary(
-                    onOpen: widget.onOpenSalesCenter,
-                    administratorUid:
-                        FirebaseAuth.instance.currentUser?.uid ?? '',
+                  final fieldWork = _AdminFieldWorkSummary(
+                    onOpen: widget.onOpenFieldOperations,
                   );
-                  final sales = AdminSalesSummary(
-                    onOpen: widget.onOpenSalesCenter,
-                  );
-                  if (constraints.maxWidth < 1500) {
+                  if (constraints.maxWidth < 980)
                     return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        hero,
-                        const SizedBox(height: 8),
-                        _AdminQuickTools(onOpenTab: widget.onOpenTab),
-                        const SizedBox(height: 8),
-                        marketing,
-                        sales,
-                      ],
+                      children: [hrm, const SizedBox(height: 12), fieldWork],
                     );
-                  }
                   return Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        flex: 2,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            hero,
-                            const SizedBox(height: 8),
-                            _AdminQuickTools(onOpenTab: widget.onOpenTab),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            marketing,
-                            const SizedBox(height: 8),
-                            sales,
-                          ],
-                        ),
-                      ),
+                      Expanded(child: hrm),
+                      const SizedBox(width: 12),
+                      Expanded(child: fieldWork),
                     ],
                   );
                 },
               ),
-              if (snapshot.hasError && data == null) ...[
-                _AdminNotice(
-                  text: snapshot.error is FirebaseException
-                      ? firestoreActionError(
-                          snapshot.error as FirebaseException,
-                          'Loading dashboard data',
-                        )
-                      : 'Dashboard data could not be loaded. Check your connection and Admin access.',
-                  isError: true,
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (data == null && !snapshot.hasError) ...[
-                const SizedBox(height: 28),
-                const Center(child: CircularProgressIndicator()),
-              ],
-              if (data != null) ...[
-                StreamBuilder<List<Map<String, dynamic>>>(
-                  stream: const PrimaryDataStore().watchQuery(
-                    collectionPath: 'lateArrivalPenaltyRequests',
-                    filters: [
-                      {'field': 'status', 'operator': '==', 'value': 'pending'},
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final sales = AdminSalesSummary(
+                    onOpen: widget.onOpenSalesCenter,
+                  );
+                  final attention = _DashboardAttentionPanel(
+                    data: data,
+                    onOpenTab: widget.onOpenTab,
+                    onOpenNotifications: widget.onOpenNotifications,
+                  );
+                  if (constraints.maxWidth < 980)
+                    return Column(
+                      children: [sales, const SizedBox(height: 12), attention],
+                    );
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: sales),
+                      const SizedBox(width: 12),
+                      Expanded(child: attention),
                     ],
-                  ),
-                  builder: (context, pendingSnapshot) {
-                    final count = pendingSnapshot.data?.length ?? 0;
-                    if (count == 0) return const SizedBox.shrink();
-                    return Card(
-                      color: Theme.of(context).colorScheme.tertiaryContainer,
-                      child: ListTile(
-                        leading: const Icon(Icons.rule_folder_outlined),
-                        title: Text(
-                          '$count late-arrival deduction(s) need review',
-                        ),
-                        subtitle: const Text(
-                          'No leave or payroll deduction is applied until you approve.',
-                        ),
-                        trailing: const Icon(Icons.arrow_forward),
-                        onTap: () => widget.onOpenTab(2),
-                      ),
-                    );
-                  },
-                ),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final hrm = _AdminHrmSummary(
-                      data: data,
-                      onOpenTab: widget.onOpenTab,
-                      onOpenAttendance: widget.onOpenAttendance,
-                      onOpenNotifications: widget.onOpenNotifications,
-                    );
-                    final fieldWork = _AdminFieldWorkSummary(
-                      onOpen: widget.onOpenFieldOperations,
-                    );
-                    if (constraints.maxWidth < 980) {
-                      return Column(
-                        children: [hrm, const SizedBox(height: 14), fieldWork],
-                      );
-                    }
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: hrm),
-                        const SizedBox(width: 14),
-                        Expanded(child: fieldWork),
-                      ],
-                    );
-                  },
-                ),
-                if (!data.supportAlertsAvailable) ...[
-                  const SizedBox(height: 8),
-                  const _AdminNotice(
-                    text: 'Support alert counts are unavailable until the updated Firestore rules are published.',
-                  ),
-                ],
-              ],
+                  );
+                },
+              ),
             ],
           ],
         ),
       );
     },
   );
+}
+
+class _DashboardMetricCard extends StatelessWidget {
+  const _DashboardMetricCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.onTap,
+  });
+  final String label;
+  final String value;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(13),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(icon, color: scheme.primary, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ),
+              Text(
+                value,
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashboardAttentionPanel extends StatelessWidget {
+  const _DashboardAttentionPanel({
+    required this.data,
+    required this.onOpenTab,
+    required this.onOpenNotifications,
+  });
+  final _AdminDashboardData data;
+  final AdminTabCallback onOpenTab;
+  final VoidCallback onOpenNotifications;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final items = <(String, String, IconData, VoidCallback)>[];
+    if (data.pendingLeave > 0)
+      items.add((
+        'Leave requests need review',
+        '${data.pendingLeave} request(s) awaiting review',
+        Icons.event_note_outlined,
+        () => onOpenTab(2),
+      ));
+    if (data.pendingLatePenalties > 0)
+      items.add((
+        'Late attendance needs review',
+        '${data.pendingLatePenalties} item(s) awaiting review',
+        Icons.rule_folder_outlined,
+        () => onOpenTab(2),
+      ));
+    if (data.supportAlertsAvailable && data.supportAlerts > 0)
+      items.add((
+        'Support alerts need attention',
+        '${data.supportAlerts} open alert(s)',
+        Icons.support_agent_outlined,
+        onOpenNotifications,
+      ));
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.auto_awesome_outlined, color: scheme.primary),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    'Needs your attention',
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Text(
+                  '${items.length}',
+                  style: Theme.of(context).textTheme.labelLarge
+                      ?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (items.isEmpty)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  Icons.check_circle_outline,
+                  color: scheme.tertiary,
+                ),
+                title: const Text('You’re all caught up'),
+                subtitle: Text(
+                  data.supportAlertsAvailable
+                      ? 'No pending leave or attendance reviews.'
+                      : 'No pending leave or attendance reviews. Support alerts unavailable.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              )
+            else
+              for (final item in items)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(item.$3, color: scheme.primary),
+                  title: Text(item.$1),
+                  subtitle: Text(item.$2),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: item.$4,
+                ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 Future<List<Map<String, dynamic>>> _allPrimaryDocuments(
@@ -522,130 +665,6 @@ class _AdminQuickTools extends StatelessWidget {
             onPressed: () => onOpenTab(tab),
           ),
       ],
-    );
-  }
-}
-
-class _AdminWorkspaceLauncher extends StatelessWidget {
-  const _AdminWorkspaceLauncher({required this.onOpenTab});
-
-  final AdminTabCallback onOpenTab;
-
-  static const _items = <(String, String, IconData, int)>[
-    ('Dashboard', 'Today at a glance', Icons.dashboard_outlined, 0),
-    ('Employees', 'Team and attendance', Icons.people_outline, 1),
-    ('Leave', 'Requests and balances', Icons.event_note_outlined, 2),
-    ('Field Work', 'Service and installation', Icons.handyman_outlined, 3),
-    ('Sales', 'Leads, tenders and quotes', Icons.auto_graph_rounded, 4),
-    ('Communications', 'Calls and messages', Icons.forum_outlined, 5),
-    (
-      'Location Tracking',
-      'Team location and routes',
-      Icons.location_searching_outlined,
-      6,
-    ),
-    ('More', 'Payroll and administration', Icons.grid_view_rounded, 7),
-    ('Machines', 'Customer machine records', Icons.print_outlined, 8),
-    (
-      'Attendance approval',
-      'Review and regularize',
-      Icons.approval_outlined,
-      9,
-    ),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Your workspace',
-              style: Theme.of(context).textTheme.titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Open any area directly',
-              style: TextStyle(color: scheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: 14),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final columns = constraints.maxWidth >= 1100
-                    ? 5
-                    : constraints.maxWidth >= 680
-                    ? 4
-                    : constraints.maxWidth >= 430
-                    ? 3
-                    : 2;
-                return GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: _items.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    mainAxisExtent: 98,
-                  ),
-                  itemBuilder: (context, index) {
-                    final (title, subtitle, icon, tab) = _items[index];
-                    return Material(
-                      color: scheme.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(16),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () => onOpenTab(tab),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Icon(icon, color: scheme.primary, size: 22),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    subtitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

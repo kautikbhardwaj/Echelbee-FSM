@@ -55,10 +55,10 @@ String _createSessionId() {
   ).join();
 }
 
-enum _PortalTheme { elegantLight, elegantDark, simpleLight, simpleDark }
+enum _PortalTheme { light, dark }
 
 final ValueNotifier<_PortalTheme> _portalTheme = ValueNotifier(
-  _PortalTheme.elegantLight,
+  _PortalTheme.dark,
 );
 const _defaultPortalTextScale = 1.113;
 final ValueNotifier<double> _portalTextScale = ValueNotifier(
@@ -110,49 +110,7 @@ class _PortalThemePalette {
 }
 
 const _portalPalettes = <_PortalTheme, _PortalThemePalette>{
-  _PortalTheme.elegantLight: _PortalThemePalette(
-    brightness: Brightness.light,
-    background: Color(0xFFF7F5F0),
-    surface: Color(0xFFFFFEFA),
-    primary: Color(0xFFB05A32),
-    onPrimary: Colors.white,
-    secondary: Color(0xFFF5E3D7),
-    onSecondary: Color(0xFF4D281B),
-    tertiary: Color(0xFF8A4B31),
-    onSurface: Color(0xFF272D2B),
-    onSurfaceVariant: Color(0xFF747B73),
-    outline: Color(0xFFE4DFD4),
-    surfaceContainer: Color(0xFFEFECE3),
-    header: Color(0xFFFCFAF6),
-    headerText: Color(0xFF302923),
-    sidebar: Color(0xFFFFFEFA),
-    sidebarText: Color(0xFF747B73),
-    sidebarSelected: Color(0xFFF5E3D7),
-    sidebarSelectedText: Color(0xFF803F28),
-    isElegant: true,
-  ),
-  _PortalTheme.elegantDark: _PortalThemePalette(
-    brightness: Brightness.dark,
-    background: Color(0xFF1C1C19),
-    surface: Color(0xFF272823),
-    primary: Color(0xFFF0A278),
-    onPrimary: Color(0xFF2A1A12),
-    secondary: Color(0xFF4A3026),
-    onSecondary: Color(0xFFF6E1D3),
-    tertiary: Color(0xFFD87A4B),
-    onSurface: Color(0xFFF0EDE4),
-    onSurfaceVariant: Color(0xFFB4B1A6),
-    outline: Color(0xFF46463D),
-    surfaceContainer: Color(0xFF34342E),
-    header: Color(0xFF171815),
-    headerText: Color(0xFFF0EDE4),
-    sidebar: Color(0xFF272823),
-    sidebarText: Color(0xFFB4B1A6),
-    sidebarSelected: Color(0xFF4A3026),
-    sidebarSelectedText: Color(0xFFF0A278),
-    isElegant: true,
-  ),
-  _PortalTheme.simpleLight: _PortalThemePalette(
+  _PortalTheme.light: _PortalThemePalette(
     brightness: Brightness.light,
     background: Color(0xFFF4F6FA),
     surface: Colors.white,
@@ -173,25 +131,25 @@ const _portalPalettes = <_PortalTheme, _PortalThemePalette>{
     sidebarSelectedText: Color(0xFF285AB3),
     isElegant: false,
   ),
-  _PortalTheme.simpleDark: _PortalThemePalette(
+  _PortalTheme.dark: _PortalThemePalette(
     brightness: Brightness.dark,
-    background: Color(0xFF171B22),
-    surface: Color(0xFF222833),
-    primary: Color(0xFF8BAFF4),
-    onPrimary: Color(0xFF17243D),
-    secondary: Color(0xFF303B4E),
-    onSecondary: Color(0xFFDCE7FC),
-    tertiary: Color(0xFF72BCD2),
-    onSurface: Color(0xFFE9EDF4),
-    onSurfaceVariant: Color(0xFFAAB4C3),
-    outline: Color(0xFF3B4554),
-    surfaceContainer: Color(0xFF2B3340),
-    header: Color(0xFF1B2028),
-    headerText: Color(0xFFE9EDF4),
-    sidebar: Color(0xFF202630),
-    sidebarText: Color(0xFFCAD2DE),
-    sidebarSelected: Color(0xFF303B4E),
-    sidebarSelectedText: Color(0xFF9BB9F3),
+    background: Color(0xFF15191F),
+    surface: Color(0xFF202630),
+    primary: Color(0xFF8DB1F7),
+    onPrimary: Color(0xFF18243A),
+    secondary: Color(0xFF2D3542),
+    onSecondary: Color(0xFFE3EAF8),
+    tertiary: Color(0xFF83C5B1),
+    onSurface: Color(0xFFE5E8EF),
+    onSurfaceVariant: Color(0xFFA5AEBB),
+    outline: Color(0xFF38414D),
+    surfaceContainer: Color(0xFF272F3A),
+    header: Color(0xFF15191F),
+    headerText: Color(0xFFE5E8EF),
+    sidebar: Color(0xFF1B2029),
+    sidebarText: Color(0xFFA5AEBB),
+    sidebarSelected: Color(0xFF2D3542),
+    sidebarSelectedText: Color(0xFF9DBAF4),
     isElegant: false,
   ),
 };
@@ -246,10 +204,6 @@ Future<void> _setPortalTheme(_PortalTheme theme) async {
     key: 'theme_mode',
     value: _isDarkTheme(theme) ? 'dark' : 'light',
   );
-  await _secureStorage.write(
-    key: 'echelbee-portal-design',
-    value: _isElegantTheme(theme) ? 'elegant' : 'simple',
-  );
 }
 
 Future<void> _setPortalTextScale(double scale) async {
@@ -261,28 +215,12 @@ Future<void> _setPortalTextScale(double scale) async {
   );
 }
 
-bool _isDarkTheme(_PortalTheme theme) =>
-    theme == _PortalTheme.elegantDark || theme == _PortalTheme.simpleDark;
-
-bool _isElegantTheme(_PortalTheme theme) =>
-    theme == _PortalTheme.elegantLight || theme == _PortalTheme.elegantDark;
+bool _isDarkTheme(_PortalTheme theme) => theme == _PortalTheme.dark;
 
 Future<void> _togglePortalAppearance() async {
   final current = _portalTheme.value;
-  await _setPortalTheme(switch (current) {
-    _PortalTheme.elegantLight => _PortalTheme.elegantDark,
-    _PortalTheme.elegantDark => _PortalTheme.elegantLight,
-    _PortalTheme.simpleLight => _PortalTheme.simpleDark,
-    _PortalTheme.simpleDark => _PortalTheme.simpleLight,
-  });
-}
-
-Future<void> _setPortalDesign(bool elegant) async {
-  final dark = _isDarkTheme(_portalTheme.value);
   await _setPortalTheme(
-    elegant
-        ? (dark ? _PortalTheme.elegantDark : _PortalTheme.elegantLight)
-        : (dark ? _PortalTheme.simpleDark : _PortalTheme.simpleLight),
+    current == _PortalTheme.dark ? _PortalTheme.light : _PortalTheme.dark,
   );
 }
 
@@ -310,7 +248,6 @@ Future<void> _initializeFirebase() async {
     if (user == null) unawaited(clearMilesWebSession());
   });
   final savedTheme = await _secureStorage.read(key: 'portal_theme');
-  final savedDesign = await _secureStorage.read(key: 'echelbee-portal-design');
   final legacyTheme = await _secureStorage.read(key: 'theme_mode');
   final savedTextScale = await _secureStorage.read(key: 'portal_text_scale');
   final parsedTextScale = double.tryParse(savedTextScale ?? '');
@@ -318,18 +255,19 @@ Future<void> _initializeFirebase() async {
       ? _defaultPortalTextScale
       : parsedTextScale.clamp(1.0, 1.5).toDouble();
   final wasDark =
-      savedTheme == _PortalTheme.elegantDark.name ||
-      savedTheme == _PortalTheme.simpleDark.name ||
+      savedTheme == 'simpleDark' ||
+      savedTheme == 'elegantDark' ||
+      savedTheme == _PortalTheme.dark.name ||
       savedTheme == 'midnight' ||
       savedTheme == 'fieldCommandDark' ||
       (savedTheme == null && legacyTheme == 'dark');
-  final simple =
-      savedDesign == 'simple' ||
-      savedTheme == _PortalTheme.simpleLight.name ||
-      savedTheme == _PortalTheme.simpleDark.name;
-  _portalTheme.value = simple
-      ? (wasDark ? _PortalTheme.simpleDark : _PortalTheme.simpleLight)
-      : (wasDark ? _PortalTheme.elegantDark : _PortalTheme.elegantLight);
+  final wasLight =
+      savedTheme == 'simpleLight' ||
+      savedTheme == _PortalTheme.light.name ||
+      (savedTheme == null && legacyTheme == 'light');
+  _portalTheme.value = wasLight && !wasDark
+      ? _PortalTheme.light
+      : _PortalTheme.dark;
   const fullLogoAnimation = Duration(milliseconds: 4600);
   final remainingAnimationTime =
       fullLogoAnimation - DateTime.now().difference(startupStartedAt);
@@ -653,7 +591,7 @@ class _PortalHeader extends StatelessWidget {
         .map((part) => part[0].toUpperCase())
         .join();
     return Container(
-      height: 76,
+      height: compact ? 64 : 58,
       padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 20),
       decoration: BoxDecoration(
         color: palette.header,
@@ -703,10 +641,6 @@ class _PortalHeader extends StatelessWidget {
             ],
           ),
           const Spacer(),
-          _DesignDirectionSwitcher(
-            palette: palette,
-            compact: screenWidth < 700,
-          ),
           PopupMenuButton<double>(
             tooltip: 'Text size · ${(_portalTextScale.value * 100).round()}%',
             onSelected: (value) => unawaited(_setPortalTextScale(value)),
@@ -891,102 +825,6 @@ class _PortalHeader extends StatelessWidget {
   }
 }
 
-class _DesignDirectionSwitcher extends StatelessWidget {
-  const _DesignDirectionSwitcher({required this.palette, this.compact = false});
-
-  final _PortalThemePalette palette;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final selectedElegant = palette.isElegant;
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: palette.surfaceContainer,
-        border: Border.all(color: palette.outline),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _DirectionChoice(
-            label: 'Elegant',
-            icon: Icons.auto_awesome_outlined,
-            compact: compact,
-            selected: selectedElegant,
-            palette: palette,
-            onTap: () => _setPortalDesign(true),
-          ),
-          _DirectionChoice(
-            label: 'Simple',
-            icon: Icons.view_agenda_outlined,
-            compact: compact,
-            selected: !selectedElegant,
-            palette: palette,
-            onTap: () => _setPortalDesign(false),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DirectionChoice extends StatelessWidget {
-  const _DirectionChoice({
-    required this.label,
-    required this.icon,
-    required this.compact,
-    required this.selected,
-    required this.palette,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool compact;
-  final bool selected;
-  final _PortalThemePalette palette;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Material(
-    color: selected ? palette.surface : Colors.transparent,
-    borderRadius: BorderRadius.circular(20),
-    child: InkWell(
-      excludeFromSemantics: false,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Tooltip(
-        message: label,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 9 : 12,
-            vertical: compact ? 8 : 7,
-          ),
-          child: compact
-              ? Icon(
-                  icon,
-                  size: 16,
-                  semanticLabel: label,
-                  color: selected ? palette.primary : palette.onSurfaceVariant,
-                )
-              : Text(
-                  label,
-                  style: TextStyle(
-                    color: selected
-                        ? palette.onSurface
-                        : palette.onSurfaceVariant,
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  ),
-                ),
-        ),
-      ),
-    ),
-  );
-}
-
 class _PortalSidebar extends StatelessWidget {
   const _PortalSidebar({
     required this.role,
@@ -1006,21 +844,21 @@ class _PortalSidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = _portalPalettes[_portalTheme.value]!;
     return Container(
-      width: 256,
+      width: 204,
       color: palette.sidebar,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 24),
+            padding: const EdgeInsets.fromLTRB(14, 20, 14, 22),
             child: Row(
               children: [
                 Container(
-                  width: 38,
-                  height: 38,
+                  width: 36,
+                  height: 36,
                   decoration: BoxDecoration(
                     color: palette.primary,
-                    borderRadius: BorderRadius.circular(13),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   alignment: Alignment.center,
                   child: Text(
@@ -1057,13 +895,13 @@ class _PortalSidebar extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Text(
               'WORKSPACE',
               style: TextStyle(
                 color: palette.sidebarText.withValues(alpha: .6),
-                fontSize: 10,
-                letterSpacing: 1.2,
+                fontSize: 9,
+                letterSpacing: 1.7,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -1076,21 +914,21 @@ class _PortalSidebar extends StatelessWidget {
                 for (var index = 0; index < destinations.length; index++)
                   Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
+                      horizontal: 6,
                       vertical: 2,
                     ),
                     child: Material(
                       color: index == selectedIndex
                           ? palette.sidebarSelected
                           : Colors.transparent,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(7),
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(7),
                         onTap: () => onSelect(index),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
-                            vertical: 11,
+                            vertical: 9,
                           ),
                           child: Row(
                             children: [
@@ -1138,84 +976,6 @@ class _PortalSidebar extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _PortalTopNavigation extends StatelessWidget {
-  const _PortalTopNavigation({
-    required this.destinations,
-    required this.selectedIndex,
-    required this.onSelect,
-  });
-
-  final List<_PortalNavItem> destinations;
-  final int selectedIndex;
-  final ValueChanged<int> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = _portalPalettes[_portalTheme.value]!;
-    return Container(
-      height: 62,
-      decoration: BoxDecoration(
-        color: palette.header,
-        border: Border(bottom: BorderSide(color: palette.outline)),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            const SizedBox(width: 14),
-            for (var index = 0; index < destinations.length; index++)
-              InkWell(
-                onTap: () => onSelect(index),
-                child: Container(
-                  height: 62,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color: index == selectedIndex
-                            ? palette.primary
-                            : Colors.transparent,
-                        width: 2.5,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        index == selectedIndex
-                            ? destinations[index].selectedIcon ??
-                                  destinations[index].icon
-                            : destinations[index].icon,
-                        size: 18,
-                        color: index == selectedIndex
-                            ? palette.primary
-                            : palette.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        destinations[index].label,
-                        style: TextStyle(
-                          color: index == selectedIndex
-                              ? palette.primary
-                              : palette.onSurfaceVariant,
-                          fontSize: 12,
-                          fontWeight: index == selectedIndex
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            const SizedBox(width: 14),
-          ],
-        ),
       ),
     );
   }
@@ -1929,10 +1689,9 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 900;
-            final elegant = _isElegantTheme(_portalTheme.value);
             return Row(
               children: [
-                if (wide && elegant)
+                if (wide)
                   _PortalSidebar(
                     role: 'Admin portal',
                     displayName:
@@ -1980,12 +1739,6 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                           sessionReady: _adminShiftReady,
                           sessionClaiming: _adminShiftClaiming,
                           onRetry: () => unawaited(_initializeAdminShift()),
-                        ),
-                      if (wide && !elegant)
-                        _PortalTopNavigation(
-                          destinations: _adminNavigation,
-                          selectedIndex: _index,
-                          onSelect: (value) => setState(() => _index = value),
                         ),
                       Expanded(
                         child: IndexedStack(
@@ -5285,10 +5038,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 900;
-            final elegant = _isElegantTheme(_portalTheme.value);
             return Row(
               children: [
-                if (wide && elegant)
+                if (wide)
                   _PortalSidebar(
                     role: 'Employee portal',
                     displayName:
@@ -5313,12 +5065,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         ),
                         onSignOut: _signOut,
                       ),
-                      if (wide && !elegant)
-                        _PortalTopNavigation(
-                          destinations: _employeeNavigation,
-                          selectedIndex: _index,
-                          onSelect: (value) => setState(() => _index = value),
-                        ),
                       Expanded(
                         child: IndexedStack(
                           index: _index,
