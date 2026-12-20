@@ -7,6 +7,7 @@
   let wakeCallbacks;
   let wakeRestart;
   let wakeStartId = 0;
+  let wakePermissionStream;
   let selectedVoice = '';
   let speechRate = 1;
   let interruptionRecognizer;
@@ -37,20 +38,27 @@
 
   const normalizeWakePhrase = value => String(value || '')
     .toLowerCase()
+    .replace(/[.,!?;:]+/g, ' ')
     .replace(/\b(?:aitch|age)\s+(?:el|ell|l)\s+(?:bee|b)\b/g, 'hlb')
     .replace(/\b(?:h|aitch)\s*(?:el|ell|l)\s*(?:bee|b)\b/g, 'hlb')
     .replace(/\s+/g, ' ')
     .trim();
 
   const containsWakePhrase = text =>
-    /\b(?:hey|hi|hello)\s+(?:hlb|echelbee|ech\s+el\s+bee|el\s+bee)\b/i
+    /\b(?:hey|hi|hello)\s+(?:hlb|help|echelbee|ech\s+el\s+bee|el\s+bee)\b/i
       .test(normalizeWakePhrase(normalizeBrands(text)));
+
+  const stopWakePermissionStream = () => {
+    wakePermissionStream?.getTracks().forEach(track => track.stop());
+    wakePermissionStream = undefined;
+  };
 
   const releaseWake = () => {
     clearTimeout(wakeRestart);
     wakeRestart = undefined;
     const active = wakeRecognizer;
     wakeRecognizer = undefined;
+    stopWakePermissionStream();
     if (active) {
       active.onend = null;
       try { active.abort(); } catch (_) {}
@@ -70,6 +78,7 @@
     if (!Recognition || !wakeMode || wakeRecognizer) return;
     const recognition = makeRecognition(wakeCallbacks.language, true);
     wakeRecognizer = recognition;
+    recognition.onstart = stopWakePermissionStream;
     recognition.onresult = event => {
       const results = event.results || [];
       const chunks = [];
@@ -131,11 +140,12 @@
         stream.getTracks().forEach(track => track.stop());
         return;
       }
-      stream.getTracks().forEach(track => track.stop());
+      wakePermissionStream = stream;
       wakeCallbacks = callbacks;
       wakeCallbacks.language = callbacks.language || 'en-IN';
       wakeMode = true;
       listenForWakeWord();
+      setTimeout(stopWakePermissionStream, 1500);
     } catch (_) {
       if (startId !== wakeStartId) return;
       wakeMode = false;

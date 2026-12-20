@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const source = fs.readFileSync('web/voice-assistant.js', 'utf8');
+const source = fs.readFileSync('web/speech-control-103.js', 'utf8');
 
 async function createWakeHarness(autoStart = false) {
   class MockRecognition {
@@ -50,6 +50,8 @@ async function checkWake(results) {
   await checkWake([['Hey'], ['H L B']]);
   await checkWake([['Hello aitch el bee']]);
   await checkWake([['Hello HLB', 'Hello help']]);
+  await checkWake([['Hello, H L B']]);
+  await checkWake([['Hey help']]);
   const defaultHarness = await createWakeHarness(true);
   defaultHarness.recognition.onresult({
     results: [['Hello'], ['HLB']].map(alternatives =>
