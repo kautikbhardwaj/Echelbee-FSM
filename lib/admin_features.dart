@@ -252,39 +252,15 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                     employeeCount: data?.employees,
                     checkedIn: data?.checkedIn,
                   );
-                  final approval = SizedBox(
-                    height: 164,
-                    child: Card(
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => widget.onOpenTab(9),
-                        child: Padding(
-                          padding: const EdgeInsets.all(18),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Icon(
-                                Icons.approval_outlined,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                              Text(
-                                'Monthly attendance approval',
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              const Text(
-                                'Review, resolve and lock attendance before payroll',
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                  final marketing = AdminMarketingSummary(
+                    onOpen: widget.onOpenSalesCenter,
+                    administratorUid:
+                        FirebaseAuth.instance.currentUser?.uid ?? '',
                   );
                   if (constraints.maxWidth < 1500) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [hero, const SizedBox(height: 10), approval],
+                      children: [hero, const SizedBox(height: 10), marketing],
                     );
                   }
                   return Row(
@@ -292,12 +268,14 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                     children: [
                       Expanded(flex: 2, child: hero),
                       const SizedBox(width: 14),
-                      Expanded(child: approval),
+                      Expanded(child: marketing),
                     ],
                   );
                 },
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 8),
+              _AdminQuickTools(onOpenTab: widget.onOpenTab),
+              const SizedBox(height: 10),
               if (snapshot.hasError && data == null) ...[
                 _AdminNotice(
                   text: snapshot.error is FirebaseException
@@ -376,11 +354,6 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
               ],
               const SizedBox(height: 14),
               AdminSalesSummary(onOpen: widget.onOpenSalesCenter),
-              const SizedBox(height: 12),
-              AdminMarketingSummary(
-                onOpen: widget.onOpenSalesCenter,
-                administratorUid: FirebaseAuth.instance.currentUser?.uid ?? '',
-              ),
             ],
           ],
         ),
@@ -495,6 +468,38 @@ class _AdminDashboardData {
   final int pendingLatePenalties;
   final int supportAlerts;
   final bool supportAlertsAvailable;
+}
+
+class _AdminQuickTools extends StatelessWidget {
+  const _AdminQuickTools({required this.onOpenTab});
+  final AdminTabCallback onOpenTab;
+
+  static const _tools = <(String, IconData, int)>[
+    ('Attendance approval', Icons.approval_outlined, 9),
+    ('Machines', Icons.print_outlined, 8),
+    ('Team location', Icons.location_searching_outlined, 6),
+    ('Communications', Icons.forum_outlined, 5),
+    ('Payroll', Icons.payments_outlined, 7),
+    ('Leave requests', Icons.event_note_outlined, 2),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final (title, icon, tab) in _tools)
+          ActionChip(
+            avatar: Icon(icon, size: 17, color: scheme.primary),
+            label: Text(title),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => onOpenTab(tab),
+          ),
+      ],
+    );
+  }
 }
 
 class _AdminWorkspaceLauncher extends StatelessWidget {

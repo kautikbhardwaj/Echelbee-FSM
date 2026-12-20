@@ -1491,65 +1491,43 @@ class _AdminMarketingSummaryState extends State<AdminMarketingSummary> {
       final overview = _map(_map(snapshot.data?['overview'])['month']);
       return Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.campaign_outlined,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Marketing performance',
-                          style: Theme.of(context).textTheme.titleLarge
-                              ?.copyWith(fontWeight: FontWeight.w800),
-                        ),
-                        const Text('Website reach and enquiries · SEO/GEO/AEO'),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: widget.onOpen,
-                    icon: const Icon(Icons.arrow_forward_rounded),
-                  ),
-                ],
+              Icon(
+                Icons.campaign_outlined,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Marketing',
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
               ),
               if (snapshot.connectionState == ConnectionState.waiting)
-                const LinearProgressIndicator()
-              else if (snapshot.data == null)
-                const Text(
-                  'Marketing data will appear when the website tracking connection is available.',
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              else
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    Chip(
-                      label: Text(
-                        'Month visits · ' + _fmt(_num(overview['visits'])),
-                      ),
-                    ),
-                    Chip(
-                      label: Text(
-                        'Month enquiries · ' + _fmt(_num(overview['leads'])),
-                      ),
-                    ),
-                  ],
+              else ...[
+                _compactMetric(
+                  'Visits',
+                  snapshot.data == null ? '—' : _fmt(_num(overview['visits'])),
                 ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton.tonalIcon(
-                  onPressed: widget.onOpen,
-                  icon: const Icon(Icons.insights_outlined),
-                  label: const Text('Open marketing dashboard'),
+                const SizedBox(width: 14),
+                _compactMetric(
+                  'Enquiries',
+                  snapshot.data == null ? '—' : _fmt(_num(overview['leads'])),
                 ),
+              ],
+              const SizedBox(width: 6),
+              IconButton(
+                onPressed: widget.onOpen,
+                tooltip: 'Open marketing dashboard',
+                icon: const Icon(Icons.arrow_forward_rounded),
               ),
             ],
           ),
@@ -1558,6 +1536,15 @@ class _AdminMarketingSummaryState extends State<AdminMarketingSummary> {
     },
   );
 }
+
+Widget _compactMetric(String label, String value) => Column(
+  mainAxisSize: MainAxisSize.min,
+  crossAxisAlignment: CrossAxisAlignment.end,
+  children: [
+    Text(value, style: const TextStyle(fontWeight: FontWeight.w800)),
+    Text(label, style: const TextStyle(fontSize: 11)),
+  ],
+);
 
 Widget _panel(BuildContext context, String title, Widget child) => Card(
   child: Padding(
