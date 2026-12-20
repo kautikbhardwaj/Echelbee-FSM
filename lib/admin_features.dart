@@ -241,25 +241,63 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                   isError: true,
                 ),
             ] else ...[
-              _DashboardHero(
-                administratorName: widget.administratorName,
-                date: _todayKey(),
-                onRefresh: _refresh,
-                onOpenAttendance: widget.onOpenAttendance,
-                onOpenFieldWork: () => widget.onOpenFieldOperations('All'),
-                employeeCount: data?.employees,
-                checkedIn: data?.checkedIn,
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final hero = _DashboardHero(
+                    administratorName: widget.administratorName,
+                    date: _todayKey(),
+                    onRefresh: _refresh,
+                    onOpenAttendance: widget.onOpenAttendance,
+                    onOpenFieldWork: () => widget.onOpenFieldOperations('All'),
+                    employeeCount: data?.employees,
+                    checkedIn: data?.checkedIn,
+                  );
+                  final approval = SizedBox(
+                    height: 164,
+                    child: Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => widget.onOpenTab(9),
+                        child: Padding(
+                          padding: const EdgeInsets.all(18),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Icon(
+                                Icons.approval_outlined,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                              Text(
+                                'Monthly attendance approval',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              const Text(
+                                'Review, resolve and lock attendance before payroll',
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                  if (constraints.maxWidth < 1500) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [hero, const SizedBox(height: 10), approval],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 2, child: hero),
+                      const SizedBox(width: 14),
+                      Expanded(child: approval),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 14),
-              ListTile(
-                leading: const Icon(Icons.approval_outlined),
-                title: const Text('Monthly attendance approval'),
-                subtitle: const Text(
-                  'Review, resolve and lock attendance before payroll',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => widget.onOpenTab(9),
-              ),
               if (snapshot.hasError && data == null) ...[
                 _AdminNotice(
                   text: snapshot.error is FirebaseException
@@ -1133,7 +1171,7 @@ class _DashboardHero extends StatelessWidget {
           ),
           LayoutBuilder(
             builder: (context, constraints) {
-              final compact = constraints.maxWidth < 680;
+              final compact = constraints.maxWidth < 960;
               final actions = Wrap(
                 spacing: 10,
                 runSpacing: 8,
