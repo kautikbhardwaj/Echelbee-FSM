@@ -265,9 +265,10 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         hero,
-                        const SizedBox(height: 10),
-                        marketing,
                         const SizedBox(height: 8),
+                        _AdminQuickTools(onOpenTab: widget.onOpenTab),
+                        const SizedBox(height: 8),
+                        marketing,
                         sales,
                       ],
                     );
@@ -275,7 +276,17 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                   return Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(flex: 2, child: hero),
+                      Expanded(
+                        flex: 2,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            hero,
+                            const SizedBox(height: 8),
+                            _AdminQuickTools(onOpenTab: widget.onOpenTab),
+                          ],
+                        ),
+                      ),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
@@ -291,9 +302,6 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                   );
                 },
               ),
-              const SizedBox(height: 8),
-              _AdminQuickTools(onOpenTab: widget.onOpenTab),
-              const SizedBox(height: 10),
               if (snapshot.hasError && data == null) ...[
                 _AdminNotice(
                   text: snapshot.error is FirebaseException
