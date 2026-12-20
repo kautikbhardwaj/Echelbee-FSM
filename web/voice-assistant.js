@@ -156,7 +156,12 @@
       releaseWake();
       wakeMode = false;
       try {
-        current?.abort();
+        if (current) {
+          current.onresult = null;
+          current.onerror = null;
+          current.onend = null;
+          try { current.abort(); } catch (_) {}
+        }
         current = makeRecognition(language || 'en-IN', false);
         current.onresult = event => {
           const results = event.results?.[0];
@@ -168,7 +173,11 @@
           });
           if (candidates[0]) onText(candidates[0]);
         };
-        current.onerror = event => onError(event.error || 'Microphone input failed. Check browser microphone permission.');
+        current.onerror = event => {
+          if (event.error !== 'aborted') {
+            onError(event.error || 'Microphone input failed. Check browser microphone permission.');
+          }
+        };
         current.onend = () => { current = undefined; };
         current.start();
       } catch (error) {
@@ -176,7 +185,14 @@
       }
     },
     stop() {
-      try { current?.abort(); } catch (_) {}
+      try {
+        if (current) {
+          current.onresult = null;
+          current.onerror = null;
+          current.onend = null;
+          current.abort();
+        }
+      } catch (_) {}
       current = undefined;
     },
     stopSpeaking() {
