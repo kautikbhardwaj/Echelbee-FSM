@@ -19,6 +19,7 @@ const { loadFirebaseAuthExport } = require('./firebase-auth-export');
 const { createWorkflowEvents } = require('./workflow-events');
 const { createWorkflowNotifications } = require('./workflow-notifications');
 const { createWorker } = require("./worker");
+const { createMailboxSync } = require("./mailbox-sync");
 
 function decodeMysqlValue(value, db) {
   if (Array.isArray(value)) return value.map((item) => decodeMysqlValue(item, db));
@@ -355,12 +356,14 @@ async function main() {
     config,
   });
   const mysqlActions = primaryStore ? createMysqlPrimaryActions(primaryStore) : {};
+  const mailboxActions = createMailboxSync({ ...context, mailboxes: config.mailboxes || [] });
   const sessions = {
     ...createSessionService({ db, authApi }),
     ...attendance.actions,
     ...machines.actions,
     ...notifications.actions,
     ...mysqlActions,
+    ...mailboxActions,
   };
   if (primaryStore) {
     async function requireAdminEmployeeTarget(request, targetUid) {

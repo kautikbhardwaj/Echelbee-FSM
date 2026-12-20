@@ -178,6 +178,7 @@ Future<Map<String, dynamic>> callFsmBackend(
     'primaryQuery',
     'primaryCommitDocuments',
     'primarySyncEvent',
+    'syncAdminMailboxes',
   };
   if (!actions.contains(action)) {
     throw ArgumentError.value(action, 'action', 'Unknown backend action');
@@ -230,7 +231,13 @@ Future<Map<String, dynamic>> callFsmBackend(
           body: jsonEncode(data),
         )
         .timeout(
-          Duration(seconds: action == 'machineAttachmentUpload' ? 90 : 60),
+          Duration(
+            seconds:
+                action == 'machineAttachmentUpload' ||
+                    action == 'syncAdminMailboxes'
+                ? 120
+                : 60,
+          ),
         );
   } catch (_) {
     throw FirebaseException(

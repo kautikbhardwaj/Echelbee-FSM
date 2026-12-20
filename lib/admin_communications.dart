@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import 'admin_call_transcription.dart';
+import 'fsm_backend.dart';
 
 const _adminMailboxes = <String>[
   'pramod@echelbee.com',
@@ -86,6 +87,40 @@ class _AdminCommunicationsPageState extends State<AdminCommunicationsPage> {
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _syncMailboxes() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final result = await callFsmBackend('syncAdminMailboxes', const {});
+      if (!mounted) return;
+      final fetched = result['newRecords'] ?? 0;
+      final connected = result['mailboxes'] ?? 0;
+      final failures = result['errors'] is List
+          ? (result['errors'] as List).length
+          : 0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            failures == 0
+                ? 'Synced $connected of 4 mailboxes · $fetched new messages.'
+                : 'Synced $connected of 4 mailboxes · $failures need connection setup.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Mailbox sync is not ready. Check the secure mailbox setup.',
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -210,6 +245,7 @@ class _AdminCommunicationsPageState extends State<AdminCommunicationsPage> {
                         onAdd: _saving
                             ? null
                             : () => _addEmail(excludedSenders),
+                        onSync: _saving ? null : _syncMailboxes,
                       ),
                       1 => _CallDashboard(
                         excludedNumbers: excludedNumbers,
@@ -327,9 +363,14 @@ class _SectionChip extends StatelessWidget {
 }
 
 class _EmailDashboard extends StatefulWidget {
-  const _EmailDashboard({required this.excludedSenders, required this.onAdd});
+  const _EmailDashboard({
+    required this.excludedSenders,
+    required this.onAdd,
+    required this.onSync,
+  });
   final Set<String> excludedSenders;
   final VoidCallback? onAdd;
+  final VoidCallback? onSync;
 
   @override
   State<_EmailDashboard> createState() => _EmailDashboardState();
@@ -339,6 +380,12 @@ class _EmailDashboardState extends State<_EmailDashboard> {
   String _mailbox = 'all';
   String _view = 'analyzed';
   String _search = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => widget.onSync?.call());
+  }
 
   @override
   Widget build(
@@ -397,10 +444,35 @@ class _EmailDashboardState extends State<_EmailDashboard> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
         children: [
-          _DataSourceNotice(
-            icon: Icons.mail_lock_outlined,
-            title: 'Mailbox sync is not connected',
-            message: 'These four addresses are ready as mailbox views. Live inbox contents appear after a secure mailbox connection is configured; records added here are admin-entered.',
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final notice = _DataSourceNotice(
+                icon: Icons.mail_lock_outlined,
+                title: 'Secure mailbox dashboard',
+                message: 'Sync the four approved inboxes. Message contents from excluded senders are kept in Other without analysis.',
+              );
+              final button = FilledButton.icon(
+                onPressed: widget.onSync,
+                icon: const Icon(Icons.sync),
+                label: const Text('Sync inboxes'),
+              );
+              if (constraints.maxWidth < 700) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    notice,
+                    Align(alignment: Alignment.centerRight, child: button),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: notice),
+                  const SizedBox(width: 10),
+                  button,
+                ],
+              );
+            },
           ),
           const SizedBox(height: 12),
           Wrap(

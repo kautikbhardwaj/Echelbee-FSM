@@ -5,6 +5,12 @@
   "port": 3000,
   "publicBase": "https://echelbee.in/fsm-api",
   "mailEndpoint": "https://echelbee.in/fsm-portal/api/support-alert.php",
+  "mailboxes": [
+    { "address": "pramod@echelbee.com", "host": "imap.gmail.com", "port": 993, "secure": true, "user": "pramod@echelbee.com", "password": "" },
+    { "address": "support@echelbee.com", "host": "imap.gmail.com", "port": 993, "secure": true, "user": "support@echelbee.com", "password": "" },
+    { "address": "admin@echelbee.in", "host": "mail.echelbee.in", "port": 993, "secure": true, "user": "admin@echelbee.in", "password": "" },
+    { "address": "support@echelbee.in", "host": "mail.echelbee.in", "port": 993, "secure": true, "user": "support@echelbee.in", "password": "" }
+  ],
   "mysql": {
     "enabled": false,
     "host": "localhost",
