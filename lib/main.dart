@@ -1601,18 +1601,22 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
     if (_voiceAssistantOpen || !mounted) return;
     _voiceAssistantOpen = true;
     voice.pauseWakeWord();
-    await showDialog<void>(
-      context: context,
-      builder: (_) => AdminVoiceAssistantDialog(
-        initialPrompt: fromWakeWord
-            ? 'Yes, what task should I help with?'
-            : null,
-        wakeWordEnabled: _voiceWakeEnabled,
-        onWakeWordChanged: _setVoiceWakeEnabled,
-      ),
-    );
-    _voiceAssistantOpen = false;
-    if (mounted && _voiceWakeEnabled) _setVoiceWakeEnabled(true);
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => AdminVoiceAssistantDialog(
+          initialPrompt: fromWakeWord
+              ? 'Yes, what task should I help with?'
+              : null,
+          autoListen: !fromWakeWord,
+          wakeWordEnabled: _voiceWakeEnabled,
+          onWakeWordChanged: _setVoiceWakeEnabled,
+        ),
+      );
+    } finally {
+      _voiceAssistantOpen = false;
+      if (mounted && _voiceWakeEnabled) _setVoiceWakeEnabled(true);
+    }
   }
 
   Future<void> _heartbeatAdminShift() async {

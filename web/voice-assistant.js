@@ -10,6 +10,7 @@
   let selectedVoice = '';
   let speechRate = 1;
   let interruptionRecognizer;
+  const microphonePermissionHelp = 'Chrome is blocking microphone access. Open the site controls beside the address bar, set Microphone to Allow, then reload the portal.';
 
   const normalizeBrands = value => String(value || '')
     .replace(/\b(?:r\s*[- ]\s*i\s*[- ]\s*c\s*[- ]\s*o\s*[- ]\s*h|r\s+i\s+c\s+o\s+h|r[e]?e?\s*coh?|reecoh|ricco|reco|riko)\b/gi, 'Ricoh')
@@ -100,7 +101,7 @@
         wakeMode = false;
         releaseWake();
         wakeCallbacks.onState(false);
-        wakeCallbacks.onError('Microphone access is blocked. Allow it in browser site settings, then turn the mic on here.');
+        wakeCallbacks.onError(microphonePermissionHelp);
       }
     };
     recognition.onend = () => {
@@ -139,7 +140,7 @@
       if (startId !== wakeStartId) return;
       wakeMode = false;
       callbacks.onState(false);
-      callbacks.onError('Microphone permission was not granted. Turn on the mic from the portal header to try again.');
+      callbacks.onError(microphonePermissionHelp);
     }
   };
 
@@ -182,8 +183,11 @@
       try { window.speechSynthesis?.cancel(); } catch (_) {}
       stopInterruptionListening();
     },
-    speak(text, onInterrupt) {
-      if (!('speechSynthesis' in window)) return;
+    speak(text, onInterrupt, onComplete) {
+      if (!('speechSynthesis' in window)) {
+        onComplete?.();
+        return;
+      }
       stopInterruptionListening();
       window.speechSynthesis.cancel();
       const spokenText = normalizeBrands(text);
@@ -194,8 +198,18 @@
       const voices = window.speechSynthesis.getVoices();
       const selected = voices.find(voice => `${voice.name} · ${voice.lang}` === selectedVoice);
       if (selected) utterance.voice = selected;
-      utterance.onend = () => { if (!interrupted) stopInterruptionListening(); };
-      utterance.onerror = () => { if (!interrupted) stopInterruptionListening(); };
+      utterance.onend = () => {
+        if (!interrupted) {
+          stopInterruptionListening();
+          onComplete?.();
+        }
+      };
+      utterance.onerror = () => {
+        if (!interrupted) {
+          stopInterruptionListening();
+          onComplete?.();
+        }
+      };
       window.speechSynthesis.speak(utterance);
       if (Recognition && typeof onInterrupt === 'function') {
         try {

@@ -3,6 +3,7 @@ import 'dart:js_interop';
 typedef VoiceTextCallback = void Function(String text);
 typedef VoiceErrorCallback = void Function(String error);
 typedef VoiceWakeCallback = void Function();
+typedef VoiceCompleteCallback = void Function();
 typedef VoiceStateCallback = void Function(bool enabled);
 
 @JS('window.echFsmVoice.supported')
@@ -15,7 +16,11 @@ external void _start(JSFunction onText, JSFunction onError, JSString language);
 external void _stop();
 
 @JS('window.echFsmVoice.speak')
-external void _speak(JSString text, JSFunction onInterrupt);
+external void _speak(
+  JSString text,
+  JSFunction onInterrupt,
+  JSFunction onComplete,
+);
 
 @JS('window.echFsmVoice.stopSpeaking')
 external void _stopSpeaking();
@@ -69,10 +74,15 @@ void startVoiceCapture(
 }
 
 void stopVoiceCapture() => _stop();
-void speakVoiceResponse(String text, {VoiceTextCallback? onInterrupt}) =>
+void speakVoiceResponse(
+  String text, {
+  VoiceTextCallback? onInterrupt,
+  VoiceCompleteCallback? onComplete,
+}) =>
     _speak(
       text.toJS,
       ((JSString value) => onInterrupt?.call(value.toDart)).toJS,
+      (() => onComplete?.call()).toJS,
     );
 void stopSpeaking() => _stopSpeaking();
 List<String> availableSpeechVoices() =>

@@ -13,10 +13,12 @@ class AdminVoiceAssistantDialog extends StatefulWidget {
   const AdminVoiceAssistantDialog({
     super.key,
     this.initialPrompt,
+    this.autoListen = false,
     required this.wakeWordEnabled,
     required this.onWakeWordChanged,
   });
   final String? initialPrompt;
+  final bool autoListen;
   final bool wakeWordEnabled;
   final ValueChanged<bool> onWakeWordChanged;
 
@@ -47,13 +49,22 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
     _refreshSpeechVoices();
     if (widget.initialPrompt != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _speak(widget.initialPrompt!);
+        if (mounted) {
+          _speak(widget.initialPrompt!, onComplete: () {
+            if (mounted) _listen();
+          });
+        }
+      });
+    } else if (widget.autoListen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _listen();
       });
     }
   }
 
-  void _speak(String text) => voice.speakVoiceResponse(
+  void _speak(String text, {VoidCallback? onComplete}) => voice.speakVoiceResponse(
     text,
+    onComplete: onComplete,
     onInterrupt: (command) {
       if (!mounted || _working || _listening || command.trim().isEmpty) return;
       setState(() {
