@@ -1032,7 +1032,7 @@ class _DashboardHero extends StatelessWidget {
 
     Widget pulseCard() => Container(
       width: 200,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
         color: foreground.withValues(alpha: .09),
         border: Border.all(color: foreground.withValues(alpha: .16)),
@@ -1052,7 +1052,7 @@ class _DashboardHero extends StatelessWidget {
               Icon(Icons.circle, size: 8, color: mutedForeground),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -1074,7 +1074,7 @@ class _DashboardHero extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 9),
+          const SizedBox(height: 5),
           ClipRRect(
             borderRadius: BorderRadius.circular(20),
             child: LinearProgressIndicator(
@@ -1084,7 +1084,7 @@ class _DashboardHero extends StatelessWidget {
               color: foreground.withValues(alpha: .9),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Text(
             total == null || present == null
                 ? 'Loading today’s attendance…'
@@ -1097,7 +1097,7 @@ class _DashboardHero extends StatelessWidget {
 
     return Container(
       clipBehavior: Clip.antiAlias,
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -1134,13 +1134,39 @@ class _DashboardHero extends StatelessWidget {
           LayoutBuilder(
             builder: (context, constraints) {
               final compact = constraints.maxWidth < 680;
+              final actions = Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: onOpenAttendance,
+                    icon: const Icon(Icons.fact_check_outlined, size: 17),
+                    label: const Text('Review attendance'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: foreground,
+                      foregroundColor: scheme.primary,
+                      minimumSize: const Size(0, 36),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: onOpenFieldWork,
+                    icon: const Icon(Icons.build_outlined, size: 17),
+                    label: const Text('Open field work'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: foreground,
+                      side: BorderSide(color: foreground.withValues(alpha: .3)),
+                      minimumSize: const Size(0, 36),
+                    ),
+                  ),
+                ],
+              );
               final details = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 7,
+                      vertical: 5,
                     ),
                     decoration: BoxDecoration(
                       border: Border.all(
@@ -1164,7 +1190,7 @@ class _DashboardHero extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 7),
                   Text(
                     'Good ${DateTime.now().hour < 12
                         ? 'morning'
@@ -1177,7 +1203,7 @@ class _DashboardHero extends StatelessWidget {
                       height: 1.08,
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 520),
                     child: Text(
@@ -1189,49 +1215,26 @@ class _DashboardHero extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 9,
-                    children: [
-                      FilledButton.icon(
-                        onPressed: onOpenAttendance,
-                        icon: const Icon(Icons.fact_check_outlined, size: 17),
-                        label: const Text('Review attendance'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: foreground,
-                          foregroundColor: scheme.primary,
-                          minimumSize: const Size(0, 38),
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: onOpenFieldWork,
-                        icon: const Icon(Icons.build_outlined, size: 17),
-                        label: const Text('Open field work'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: foreground,
-                          side: BorderSide(
-                            color: foreground.withValues(alpha: .3),
-                          ),
-                          minimumSize: const Size(0, 38),
-                        ),
-                      ),
-                    ],
-                  ),
+                  if (compact) ...[const SizedBox(height: 12), actions],
                 ],
               );
 
               if (compact) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [details, const SizedBox(height: 20), pulseCard()],
+                  children: [details, const SizedBox(height: 12), pulseCard()],
                 );
               }
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(child: details),
-                  const SizedBox(width: 24),
+                  const SizedBox(width: 16),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 380),
+                    child: actions,
+                  ),
+                  const SizedBox(width: 16),
                   pulseCard(),
                   const SizedBox(width: 8),
                   Align(
