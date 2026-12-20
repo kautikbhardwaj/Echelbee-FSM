@@ -1031,12 +1031,12 @@ class _DashboardHero extends StatelessWidget {
         : '${weekdays[dateValue.weekday - 1]}, ${dateValue.day} ${months[dateValue.month - 1]}';
 
     Widget pulseCard() => Container(
-      width: 220,
-      padding: const EdgeInsets.all(18),
+      width: 200,
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: foreground.withValues(alpha: .09),
         border: Border.all(color: foreground.withValues(alpha: .16)),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1052,7 +1052,7 @@ class _DashboardHero extends StatelessWidget {
               Icon(Icons.circle, size: 8, color: mutedForeground),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 12),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -1074,7 +1074,7 @@ class _DashboardHero extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 9),
           ClipRRect(
             borderRadius: BorderRadius.circular(20),
             child: LinearProgressIndicator(
@@ -1084,7 +1084,7 @@ class _DashboardHero extends StatelessWidget {
               color: foreground.withValues(alpha: .9),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           Text(
             total == null || present == null
                 ? 'Loading today’s attendance…'
@@ -1097,14 +1097,14 @@ class _DashboardHero extends StatelessWidget {
 
     return Container(
       clipBehavior: Clip.antiAlias,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: gradient,
         ),
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(22),
         boxShadow: isDark
             ? const []
             : [
@@ -1164,32 +1164,32 @@ class _DashboardHero extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 12),
                   Text(
                     'Good ${DateTime.now().hour < 12
                         ? 'morning'
                         : DateTime.now().hour < 17
                         ? 'afternoon'
                         : 'evening'}, $firstName.',
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                       color: foreground,
                       fontWeight: FontWeight.w600,
                       height: 1.08,
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 6),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 520),
                     child: Text(
                       'Your people and service operations, in one clear view. Review what needs attention and keep today moving.',
                       style: TextStyle(
                         color: mutedForeground,
-                        fontSize: 14,
-                        height: 1.6,
+                        fontSize: 13,
+                        height: 1.4,
                       ),
                     ),
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 12),
                   Wrap(
                     spacing: 10,
                     runSpacing: 9,
@@ -1201,7 +1201,7 @@ class _DashboardHero extends StatelessWidget {
                         style: FilledButton.styleFrom(
                           backgroundColor: foreground,
                           foregroundColor: scheme.primary,
-                          minimumSize: const Size(0, 42),
+                          minimumSize: const Size(0, 38),
                         ),
                       ),
                       OutlinedButton.icon(
@@ -1213,7 +1213,7 @@ class _DashboardHero extends StatelessWidget {
                           side: BorderSide(
                             color: foreground.withValues(alpha: .3),
                           ),
-                          minimumSize: const Size(0, 42),
+                          minimumSize: const Size(0, 38),
                         ),
                       ),
                     ],
