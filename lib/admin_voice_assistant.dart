@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import 'fsm_backend.dart';
+import 'field_report_templates.dart';
 import 'primary_data_store.dart';
 import 'voice_capture_stub.dart'
     if (dart.library.js_interop) 'voice_capture_web.dart'
@@ -42,6 +45,8 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
   String? _attendanceDate;
   String _resultKind = '';
   String _recordsTitle = '';
+  Map<String, dynamic>? _taskDraft;
+  String? _lastVoiceCommand;
 
   @override
   void initState() {
@@ -50,9 +55,12 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
     if (widget.initialPrompt != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          _speak(widget.initialPrompt!, onComplete: () {
-            if (mounted) _listen();
-          });
+          _speak(
+            widget.initialPrompt!,
+            onComplete: () {
+              if (mounted) _listen();
+            },
+          );
         }
       });
     } else if (widget.autoListen) {
@@ -62,18 +70,20 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
     }
   }
 
-  void _speak(String text, {VoidCallback? onComplete}) => voice.speakVoiceResponse(
-    text,
-    onComplete: onComplete,
-    onInterrupt: (command) {
-      if (!mounted || _working || _listening || command.trim().isEmpty) return;
-      setState(() {
-        _input.text = command;
-        _listening = false;
-      });
-      unawaited(_run(command));
-    },
-  );
+  void _speak(String text, {VoidCallback? onComplete}) =>
+      voice.speakVoiceResponse(
+        text,
+        onComplete: onComplete,
+        onInterrupt: (command) {
+          if (!mounted || _working || _listening || command.trim().isEmpty)
+            return;
+          setState(() {
+            _input.text = command;
+            _listening = false;
+          });
+          unawaited(_run(command));
+        },
+      );
 
   Future<void> _refreshSpeechVoices() async {
     var voices = voice.availableSpeechVoices();
@@ -150,9 +160,33 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
       _answer = 'Working on that…';
     });
     try {
-      final normalized = _normalize(command);
+      var effectiveCommand = _followUpCommand(command);
+      var normalized = _normalize(effectiveCommand);
+      if (_taskDraft != null) {
+        await _consumeTaskAnswer(command);
+        return;
+      }
+      _lastVoiceCommand = effectiveCommand;
+      if (_isWorkCreate(normalized)) {
+        _beginWorkTask(
+          normalized.contains('installation') ? 'installation' : 'service',
+        );
+        return;
+      }
+      if (_isWorkAssign(normalized)) {
+        await _assignWorkOrder();
+        return;
+      }
+      if (_isWorkUpdate(normalized)) {
+        await _updateWorkOrder(normalized);
+        return;
+      }
+      if (_isDashboardQuery(normalized)) {
+        await _showDashboardOverview();
+        return;
+      }
       if (_isMachineCreate(normalized)) {
-        await _createMachine(command);
+        _beginMachineTask(command);
         return;
       }
       if (_isAttendanceQuery(normalized)) {
@@ -169,6 +203,7 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
       }
       setState(() => _answer = _helpAnswer);
     } catch (error) {
+      _taskDraft = null;
       setState(() {
         _error = _safeError(error);
         _answer = 'I could not complete that request.';
@@ -208,6 +243,65 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
           : '${data['employeeName'] ?? employee.profile['fullName'] ?? 'Employee'} · $selectedDay · ${visibleDays.isEmpty ? 'No attendance record' : _attendanceLabel(visibleDays.first)}';
     });
     _speak(_answer.split('\n').join('. '));
+  }
+
+  Future<void> _showDashboardOverview() async {
+    final store = const PrimaryDataStore();
+    final results = await Future.wait([
+      store.query(collectionPath: 'users', limit: 1000),
+      store.query(collectionPath: 'serviceCalls', limit: 1000),
+      store.query(collectionPath: 'leaveRequests', limit: 1000),
+      store.query(collectionPath: 'salesLeads', limit: 1000),
+      store.query(collectionPath: 'salesTenders', limit: 1000),
+      store.query(collectionPath: 'salesQuotations', limit: 1000),
+      store.query(collectionPath: 'machines', limit: 1000),
+    ]);
+    final employees = results[0]
+        .map(_flattenPrimaryRow)
+        .where(
+          (row) =>
+              row['role'] == 'employee' &&
+              row['isDeleted'] != true &&
+              row['accountStatus'] != 'disabled',
+        )
+        .length;
+    final work = results[1]
+        .map(_flattenPrimaryRow)
+        .where((row) => row['isDeleted'] != true)
+        .toList();
+    final open = work
+        .where(
+          (row) => !{
+            'completed',
+            'closed',
+            'cancelled',
+          }.contains('${row['status']}'.toLowerCase()),
+        )
+        .length;
+    final pendingLeaves = results[2]
+        .map(_flattenPrimaryRow)
+        .where(
+          (row) => {
+            'pending',
+            'submitted',
+            'awaiting_review',
+          }.contains('${row['status']}'.toLowerCase()),
+        )
+        .length;
+    final activeLeads = results[3].length;
+    final activeTenders = results[4].length;
+    final drafts = results[5]
+        .map(_flattenPrimaryRow)
+        .where((row) => '${row['status']}'.toLowerCase().contains('draft'))
+        .length;
+    final machines = results[6]
+        .map(_flattenPrimaryRow)
+        .where((row) => row['isDeleted'] != true)
+        .length;
+    final answer =
+        'Portal overview · ${DateTime.now().toLocal().toString().substring(0, 10)}\n$employees active employees · $open open work orders · $pendingLeaves leave requests awaiting review · $activeLeads sales leads · $activeTenders tenders · $drafts draft quotations · $machines active machines.';
+    setState(() => _answer = answer);
+    _speak(answer.replaceAll('\n', '. '));
   }
 
   Future<_VoiceEmployee?> _chooseEmployee() async {
@@ -413,52 +507,807 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
     _speak(summary.toString().replaceAll('\n', '. '));
   }
 
-  Future<void> _createMachine(String command) async {
-    final seed = _machineFieldsFromPhrase(command);
-    final fields = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (context) => _MachineVoiceForm(initial: seed),
+  void _beginMachineTask(String command) {
+    final values = _machineFieldsFromPhrase(command);
+    _taskDraft = {
+      'kind': 'machine',
+      'step': 0,
+      'values': values,
+      'steps': const [
+        ('organizationName', 'Which organization is this machine for?', true),
+        (
+          'machineMake',
+          'What is the machine make: Ricoh, Sharp, Konica Minolta, or another make?',
+          true,
+        ),
+        (
+          'model',
+          'What is the machine model? Say skip if you do not have it.',
+          false,
+        ),
+        (
+          'serialNumber',
+          'What is the serial number? This identifies the machine record. Say skip if unavailable.',
+          false,
+        ),
+        (
+          'location',
+          'What is the machine location? Say skip if you do not have it.',
+          false,
+        ),
+        (
+          'department',
+          'Which department uses it? Say skip if not applicable.',
+          false,
+        ),
+        (
+          'primaryContactName',
+          'Who is the primary contact? Say skip if unknown.',
+          false,
+        ),
+        (
+          'primaryContactPhone',
+          'What is the primary contact number? Say skip if unknown.',
+          false,
+        ),
+        (
+          'serviceMode',
+          'Is it covered by AMC or on-call service? Say AMC, on-call, or skip.',
+          false,
+        ),
+      ],
+    };
+    _askTaskStep();
+  }
+
+  void _beginWorkTask(String workType) {
+    _taskDraft = {
+      'kind': 'work',
+      'workType': workType,
+      'step': 0,
+      'values': <String, String>{},
+      'steps': const [
+        ('title', 'Give this work order a short title.', true),
+        ('customerName', 'What organization is this for?', true),
+        (
+          'contactPerson',
+          'Who is the contact person? Say skip if unknown.',
+          false,
+        ),
+        (
+          'customerPhone',
+          'What is their contact number? Say skip if unknown.',
+          false,
+        ),
+        (
+          'customerEmail',
+          'What is their email address? Say skip if unknown.',
+          false,
+        ),
+        (
+          'address',
+          'What is the organization address? Say skip if unavailable.',
+          false,
+        ),
+        (
+          'location',
+          'What is the service or installation location? Say skip if unavailable.',
+          false,
+        ),
+        (
+          'machineMake',
+          'What is the machine make? Say skip if unknown.',
+          false,
+        ),
+        (
+          'machineModel',
+          'What is the machine model? Say skip if unknown.',
+          false,
+        ),
+        (
+          'machineSerialNumber',
+          'What is the machine serial number? Say skip if unknown.',
+          false,
+        ),
+        ('description', 'Describe the issue or installation scope.', true),
+        (
+          'engineerName',
+          'Which engineer should I assign? Say skip to leave it unassigned.',
+          false,
+        ),
+        (
+          'isDone',
+          'Is the work already done? Say yes to prepare the report, otherwise say no.',
+          false,
+        ),
+      ],
+    };
+    _askTaskStep();
+  }
+
+  void _askTaskStep() {
+    final draft = _taskDraft;
+    if (draft == null || !mounted) return;
+    final steps = draft['steps'] as List<(String, String, bool)>;
+    var index = draft['step'] as int;
+    final values = draft['values'] as Map<String, String>;
+    while (index < steps.length &&
+        values[steps[index].$1]?.isNotEmpty == true) {
+      index++;
+    }
+    draft['step'] = index;
+    if (index >= steps.length) {
+      unawaited(_reviewVoiceTask());
+      return;
+    }
+    final question = steps[index].$2;
+    setState(() {
+      _answer = question;
+      _resultKind = 'task';
+    });
+    _speak(
+      question,
+      onComplete: () {
+        if (mounted && _taskDraft != null) _listen();
+      },
     );
-    if (fields == null || !mounted) return;
+  }
+
+  Future<void> _consumeTaskAnswer(String answer) async {
+    final draft = _taskDraft;
+    if (draft == null) return;
+    final normalizedAnswer = _normalize(answer);
+    if ([
+      'cancel',
+      'cancel this',
+      'stop this',
+      'रद्द करो',
+    ].contains(normalizedAnswer)) {
+      _taskDraft = null;
+      _setVoiceResult(
+        'The current voice task was cancelled. No changes were saved.',
+      );
+      return;
+    }
+    if ([
+      'go back',
+      'back',
+      'previous',
+      'repeat',
+      'say that again',
+    ].contains(normalizedAnswer)) {
+      final index = draft['step'] as int;
+      draft['step'] = index > 0 ? index - 1 : 0;
+      _askTaskStep();
+      return;
+    }
+    if ([
+      'show details',
+      'what have i entered',
+      'read it back',
+      'summary',
+    ].contains(normalizedAnswer)) {
+      final values = draft['values'] as Map<String, String>;
+      final summary = values.entries
+          .where((entry) => entry.value.trim().isNotEmpty)
+          .map((entry) => '${_machineFieldLabel(entry.key)}: ${entry.value}')
+          .join('. ');
+      final prompt = summary.isEmpty
+          ? 'No details have been entered yet.'
+          : '$summary. I will continue with the next field.';
+      _speak(prompt, onComplete: _askTaskStep);
+      return;
+    }
+    final steps = draft['steps'] as List<(String, String, bool)>;
+    final index = draft['step'] as int;
+    if (index >= steps.length) return;
+    final (key, _, required) = steps[index];
+    final value = answer.trim();
+    final skip =
+        _normalize(value) == 'skip' ||
+        _normalize(value) == 'none' ||
+        _normalize(value) == 'not applicable';
+    if (required && (value.isEmpty || skip)) {
+      final message =
+          'I need this detail to continue. Please say it, or type it below.';
+      setState(() => _answer = message);
+      _speak(message, onComplete: _listen);
+      return;
+    }
+    final values = draft['values'] as Map<String, String>;
+    values[key] = skip ? '' : value;
+    draft['step'] = index + 1;
+    _askTaskStep();
+  }
+
+  Future<void> _reviewVoiceTask() async {
+    final draft = _taskDraft;
+    if (draft == null || !mounted) return;
+    final values = draft['values'] as Map<String, String>;
+    final kind = draft['kind'] as String;
+    if (kind == 'completion') {
+      final workType = draft['workType'] as String;
+      final job = draft['job'] as Map<String, dynamic>;
+      final reportValues = values.entries
+          .where((entry) => entry.value.trim().isNotEmpty)
+          .map(
+            (entry) =>
+                '${_machineFieldLabel(entry.key)}: ${entry.value.trim()}',
+          )
+          .join('\n');
+      final confirmed = await _confirmVoiceSave(
+        'Review completed field report',
+        '${job['title'] ?? job['customerName'] ?? 'Work order'}\n\n$reportValues\n\nA PDF report will be generated. Physical customer signature will remain pending.',
+      );
+      if (confirmed) {
+        await _saveVoiceCompletion(
+          values,
+          draft['template'] as FieldReportTemplate,
+          '${draft['workId']}',
+          workType,
+        );
+      } else {
+        _taskDraft = null;
+        _setVoiceResult(
+          'Completion report cancelled. The work order is unchanged.',
+        );
+      }
+      return;
+    }
+    if (kind == 'machine') {
+      final content = [
+        'Organization: ${values['organizationName']}',
+        'Make: ${values['machineMake']}',
+        'Model: ${_blankLabel(values['model'])}',
+        'Serial number: ${_blankLabel(values['serialNumber'])}',
+        'Location: ${_blankLabel(values['location'])}',
+        'Department: ${_blankLabel(values['department'])}',
+        'Primary contact: ${_blankLabel(values['primaryContactName'])} · ${_blankLabel(values['primaryContactPhone'])}',
+        'Service cover: ${_blankLabel(values['serviceMode'])}',
+      ].join('\n');
+      final confirmed = await _confirmVoiceSave(
+        'Review machine details',
+        content,
+      );
+      if (confirmed)
+        await _saveVoiceMachine(values);
+      else {
+        _taskDraft = null;
+        _setVoiceResult('Machine entry cancelled.');
+      }
+      return;
+    }
+    final content = [
+      'Type: ${draft['workType'] == 'installation' ? 'Installation' : 'Service call'}',
+      'Title: ${values['title']}',
+      'Organization: ${values['customerName']}',
+      'Contact: ${_blankLabel(values['contactPerson'])} · ${_blankLabel(values['customerPhone'])}',
+      'Email: ${_blankLabel(values['customerEmail'])}',
+      'Address: ${_blankLabel(values['address'])}',
+      'Location: ${_blankLabel(values['location'])}',
+      'Machine: ${_blankLabel(values['machineMake'])} ${_blankLabel(values['machineModel'])} · ${_blankLabel(values['machineSerialNumber'])}',
+      'Scope / issue: ${values['description']}',
+      'Engineer: ${_blankLabel(values['engineerName'])}',
+      'Work done now: ${_yes(values['isDone']) ? 'Yes' : 'No'}',
+    ].join('\n');
+    final confirmed = await _confirmVoiceSave('Review field work', content);
+    if (confirmed)
+      await _saveVoiceWork(values, draft['workType'] as String);
+    else {
+      _taskDraft = null;
+      _setVoiceResult('Field work entry cancelled.');
+    }
+  }
+
+  Future<bool> _confirmVoiceSave(String title, String details) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Confirm machine record'),
-        content: Text(
-          'Organization: ${fields['organizationName']}\nMake: ${fields['machineMake']}\nModel: ${fields['model']!.isEmpty ? 'Not provided' : fields['model']}\nSerial: ${fields['serialNumber']!.isEmpty ? 'Not provided' : fields['serialNumber']}\nLocation: ${fields['location']!.isEmpty ? 'Not provided' : fields['location']}\n\nA serial number already registered in the machine database cannot be added again.',
+        title: Text(title),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(child: Text(details)),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Edit'),
+            child: const Text('Cancel'),
           ),
-          FilledButton(
+          FilledButton.icon(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Save machine'),
+            icon: const Icon(Icons.save_outlined),
+            label: const Text('Save'),
           ),
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
-    final make = fields['machineMake']!.trim();
-    final brand = _brandKey(make);
-    final result = await callFsmBackend('machineUpsert', {
-      'machine': {
-        ...fields,
-        'brand': brand,
-        'machineMake': make,
-        'manufacturer': make,
-        'customerName': fields['organizationName'],
-        'organizationName': fields['organizationName'],
-        'source': 'voice_assistant',
+    return confirmed == true;
+  }
+
+  Future<void> _saveVoiceMachine(Map<String, String> values) async {
+    final make = values['machineMake']!.trim();
+    final contacts = <Map<String, dynamic>>[];
+    if ((values['primaryContactName'] ?? '').isNotEmpty ||
+        (values['primaryContactPhone'] ?? '').isNotEmpty) {
+      contacts.add({
+        'id': 'voice_primary',
+        'name': values['primaryContactName'] ?? '',
+        'phone': values['primaryContactPhone'] ?? '',
+      });
+    }
+    final machine = <String, dynamic>{
+      'brand': _brandKey(make),
+      'machineMake': make,
+      'manufacturer': make,
+      'model': values['model'] ?? '',
+      'machineName': values['model'] ?? '',
+      'serialNumber': values['serialNumber'] ?? '',
+      'organizationName': values['organizationName'],
+      'customerName': values['organizationName'],
+      'location': values['location'] ?? '',
+      'department': values['department'] ?? '',
+      'serviceMode': _normalize(values['serviceMode'] ?? '').contains('amc')
+          ? 'amc'
+          : 'on_call',
+      'contactPersons': contacts,
+      if (contacts.isNotEmpty) ...{
+        'primaryContactId': 'voice_primary',
+        'primaryContactName': contacts.first['name'],
+        'primaryContactPhone': contacts.first['phone'],
+      },
+      'source': 'voice_assistant',
+    };
+    final result = await callFsmBackend('machineUpsert', {'machine': machine});
+    _taskDraft = null;
+    _setVoiceResult(
+      'Machine saved. ${values['organizationName']} · $make · ${_blankLabel(values['serialNumber'])}. Record ID ${result['machineId']}.',
+    );
+  }
+
+  Future<void> _saveVoiceWork(
+    Map<String, String> values,
+    String workType,
+  ) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null)
+      throw StateError('Sign in again before creating field work.');
+    final engineer = (values['engineerName'] ?? '').trim().isEmpty
+        ? null
+        : await _findEmployee(_normalize(values['engineerName']!));
+    if ((values['engineerName'] ?? '').trim().isNotEmpty && engineer == null) {
+      throw StateError(
+        'No active employee matched the engineer name. No organization, machine, or work order was saved.',
+      );
+    }
+    final customerRows = await const PrimaryDataStore().query(
+      collectionPath: 'customers',
+      limit: 1000,
+    );
+    final organization = _normalize(values['customerName'] ?? '');
+    final existing = customerRows
+        .map(_flattenPrimaryRow)
+        .where(
+          (row) =>
+              _normalize('${row['name'] ?? row['customerName'] ?? ''}') ==
+                  organization &&
+              row['isDeleted'] != true,
+        )
+        .firstOrNull;
+    final customerId = existing == null
+        ? FirebaseFirestore.instance.collection('customers').doc().id
+        : '${existing['id']}';
+    if (existing == null) {
+      await const PrimaryDataStore().commitAdminChanges([
+        {
+          'path': 'customers/$customerId',
+          'operation': 'set',
+          'merge': false,
+          'data': {
+            'name': values['customerName'],
+            'customerName': values['customerName'],
+            'contactPerson': values['contactPerson'] ?? '',
+            'phone': values['customerPhone'] ?? '',
+            'email': values['customerEmail'] ?? '',
+            'siteAddress': values['address'] ?? '',
+            'createdByUid': user.uid,
+            'createdAt': DateTime.now(),
+          },
+        },
+      ]);
+    }
+    final workId = FirebaseFirestore.instance
+        .collection('serviceCalls')
+        .doc()
+        .id;
+    String? machineId;
+    final serial = (values['machineSerialNumber'] ?? '').trim();
+    final make = (values['machineMake'] ?? '').trim();
+    if (make.isNotEmpty && serial.isNotEmpty) {
+      final machineResult = await callFsmBackend('machineUpsert', {
+        'machine': {
+          'brand': _brandKey(make),
+          'machineMake': make,
+          'manufacturer': make,
+          'model': values['machineModel'] ?? '',
+          'machineName': values['machineModel'] ?? '',
+          'serialNumber': serial,
+          'customerId': customerId,
+          'customerName': values['customerName'],
+          'organizationName': values['customerName'],
+          'location': values['location'] ?? '',
+          'source': 'voice_assistant',
+        },
+      });
+      machineId = machineResult['machineId'] as String?;
+    }
+    final now = DateTime.now();
+    await const PrimaryDataStore().commitAdminChanges([
+      {
+        'path': 'serviceCalls/$workId',
+        'operation': 'set',
+        'merge': false,
+        'data': {
+          'workType': workType,
+          'source': 'voice_assistant',
+          'isDeleted': false,
+          'title': (values['title'] ?? '').trim(),
+          'customerName': values['customerName'],
+          'customerId': customerId,
+          'contactPerson': values['contactPerson'] ?? '',
+          'customerPhone': values['customerPhone'] ?? '',
+          'customerEmail': values['customerEmail'] ?? '',
+          'address': values['address'] ?? '',
+          'location': values['location'] ?? '',
+          'machineMake': make,
+          'machineModel': values['machineModel'] ?? '',
+          'machineSerialNumber': serial,
+          if (machineId != null) ...{
+            'machineId': machineId,
+            'machineRegistrySynced': true,
+          },
+          'description': values['description'],
+          'scope': values['description'],
+          'createdAt': now,
+          'updatedAt': now,
+          'dueAt': now.add(const Duration(hours: 4)),
+          'tatHours': 4,
+          'createdByUid': user.uid,
+          'assignedEngineerUids': engineer == null
+              ? <String>[]
+              : <String>[engineer.id],
+          'assignedToUid': engineer?.id ?? '',
+          'assignedByUid': engineer == null ? '' : user.uid,
+          'assignedAt': engineer == null ? null : now,
+          'assignmentHistory': engineer == null
+              ? <Map<String, dynamic>>[]
+              : <Map<String, dynamic>>[
+                  {
+                    'engineerUids': [engineer.id],
+                    'assignedByUid': user.uid,
+                    'assignedAt': now,
+                    'source': 'voice_assistant',
+                  },
+                ],
+          'status': engineer == null ? 'unassigned' : 'assigned',
+          'statusUpdatedAt': now,
+          'holdReason': '',
+        },
+      },
+    ]);
+    _taskDraft = null;
+    _setVoiceResult(
+      '${workType == 'installation' ? 'Installation' : 'Service call'} created for ${values['customerName']}. ${engineer == null ? 'It is awaiting assignment.' : 'Assigned to ${engineer.profile['fullName'] ?? engineer.profile['username']}.'} Work order ID $workId.',
+    );
+    if (_yes(values['isDone'])) {
+      await _startCompletion(workId, {
+        'id': workId,
+        'workType': workType,
+        'customerName': values['customerName'],
+        'title': values['title'],
+        'description': values['description'],
+      });
+    }
+  }
+
+  Future<void> _assignWorkOrder() async {
+    final jobs = await _loadVoiceWorkOrders();
+    final open = jobs
+        .where(
+          (row) => !{
+            'completed',
+            'closed',
+            'cancelled',
+          }.contains('${row['status']}'.toLowerCase()),
+        )
+        .toList();
+    final job = await _chooseVoiceRecord('Choose an open work order', open);
+    if (job == null) return;
+    final engineer = await _chooseEmployee();
+    if (engineer == null) return;
+    final confirmed = await _confirmVoiceSave(
+      'Confirm assignment',
+      '${job['title'] ?? job['customerName'] ?? 'Work order'}\nAssign to ${engineer.profile['fullName'] ?? engineer.profile['username']}?',
+    );
+    if (!confirmed) return;
+    await callFsmBackend('updateWorkOrder', {
+      'workOrderId': job['id'],
+      'updates': {
+        'addEngineerUids': [engineer.id],
       },
     });
-    setState(() {
-      _resultKind = 'created';
-      _answer =
-          'Machine record saved for ${fields['organizationName']}. Record ID: ${result['machineId']}.';
+    _setVoiceResult(
+      'Work order assigned to ${engineer.profile['fullName'] ?? engineer.profile['username']}.',
+    );
+  }
+
+  Future<void> _updateWorkOrder(String normalized) async {
+    final jobs = await _loadVoiceWorkOrders();
+    final open = jobs
+        .where(
+          (row) => !{
+            'completed',
+            'closed',
+            'cancelled',
+          }.contains('${row['status']}'.toLowerCase()),
+        )
+        .toList();
+    final job = await _chooseVoiceRecord('Choose a work order to update', open);
+    if (job == null) return;
+    final status = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Update work status'),
+        content: Wrap(
+          spacing: 8,
+          children: [
+            for (final item in const [
+              ('assigned', 'Assigned'),
+              ('in_progress', 'In progress'),
+              ('on_hold', 'On hold'),
+              ('completed', 'Work done'),
+            ])
+              ActionChip(
+                label: Text(item.$2),
+                onPressed: () => Navigator.pop(context, item.$1),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (status == null) return;
+    if (status == 'completed') {
+      await _startCompletion('${job['id']}', job);
+      return;
+    }
+    var updates = <String, dynamic>{'status': status};
+    if (status == 'on_hold') {
+      final reason = await _askOneVoiceText('Why is this work on hold?');
+      if (reason == null || reason.trim().isEmpty) return;
+      updates['holdReason'] = reason.trim();
+    }
+    if (!await _confirmVoiceSave(
+      'Confirm work update',
+      '${job['title'] ?? job['customerName'] ?? 'Work order'}\nNew status: ${_voiceStatusLabel(status)}',
+    ))
+      return;
+    await callFsmBackend('updateWorkOrder', {
+      'workOrderId': job['id'],
+      'updates': updates,
     });
-    _speak('Machine record saved for ${fields['organizationName']}.');
+    _setVoiceResult('Work status updated to ${_voiceStatusLabel(status)}.');
+  }
+
+  Future<void> _startCompletion(String workId, Map<String, dynamic> job) async {
+    final workType = '${job['workType'] ?? 'service'}' == 'installation'
+        ? 'installation'
+        : 'service';
+    final template = await FieldReportTemplate.load(workType);
+    final values = <String, String>{
+      for (final field in template.fields)
+        if (field.type != 'checkbox' && !_isVoiceSignatureField(field.name))
+          field.name: '',
+    };
+    values['CustomerName'] = '${job['customerName'] ?? ''}';
+    final questions = <(String, String, bool)>[];
+    for (final field in template.fields) {
+      if (_isVoiceSignatureField(field.name)) continue;
+      questions.add((
+        field.name,
+        '${field.label}? Say skip if blank.',
+        field.name == 'CustomerName' ||
+            (workType == 'service' &&
+                {
+                  'SymptomDescription',
+                  'ActionDescription',
+                }.contains(field.name)),
+      ));
+    }
+    _taskDraft = {
+      'kind': 'completion',
+      'workId': workId,
+      'job': job,
+      'template': template,
+      'workType': workType,
+      'steps': questions,
+      'step': 0,
+      'values': values,
+      'checks': <String, bool>{},
+    };
+    _askTaskStep();
+  }
+
+  Future<void> _saveVoiceCompletion(
+    Map<String, String> values,
+    FieldReportTemplate template,
+    String workId,
+    String workType,
+  ) async {
+    final customerName = values['CustomerName']?.trim() ?? '';
+    final problem = (values['SymptomDescription'] ?? values['CallReason'] ?? '')
+        .trim();
+    final action =
+        (values['ActionDescription'] ?? values['WorkPerformed'] ?? '').trim();
+    if (customerName.isEmpty ||
+        (workType == 'service' && (problem.isEmpty || action.isEmpty))) {
+      throw StateError(
+        workType == 'service'
+            ? 'Customer, problem, and work performed are required to complete a service report.'
+            : 'Customer name is required to complete an installation report.',
+      );
+    }
+    final now = DateTime.now();
+    if (workType == 'service') {
+      values.putIfAbsent('CompletedDate', () => _dateLabel(now));
+      values.putIfAbsent('CompletedTime', () => _clock(now));
+    }
+    final report = <String, dynamic>{
+      'templateId': template.id,
+      'templateValues': values,
+      'checkboxValues':
+          (_taskDraft?['checks'] as Map<String, bool>?) ?? <String, bool>{},
+      'problemFound': problem,
+      'workPerformed': action,
+      'customerName': customerName,
+      'engineerName': 'Administrator voice assistant',
+      'physicalSignaturePending': true,
+      'submittedAt': now.toIso8601String(),
+    };
+    final pdf = await buildFieldReportPdf(
+      template: template,
+      values: values,
+      checkValues: report['checkboxValues'] as Map<String, bool>,
+      customerSignature: null,
+      engineerSignature: null,
+      physicalSignaturePending: true,
+    );
+    final encoded = base64Encode(pdf);
+    if (encoded.length > 850000)
+      throw StateError('The voice report is too large to save.');
+    await callFsmBackend('updateWorkOrder', {
+      'workOrderId': workId,
+      'updates': {
+        'status': 'completed',
+        'reportData': report,
+        'reportPdfBase64': encoded,
+      },
+    });
+    _taskDraft = null;
+    _setVoiceResult(
+      'The ${workType == 'installation' ? 'installation' : 'service'} report is saved and the work order is marked completed. The physical customer signature remains pending.',
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _loadVoiceWorkOrders() async =>
+      (await const PrimaryDataStore().query(
+            collectionPath: 'serviceCalls',
+            limit: 1000,
+          ))
+          .map(_flattenPrimaryRow)
+          .where((row) => row['isDeleted'] != true)
+          .toList();
+
+  Future<Map<String, dynamic>?> _chooseVoiceRecord(
+    String title,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (!mounted || rows.isEmpty) {
+      _setVoiceResult('There are no matching open work orders.');
+      return null;
+    }
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(
+          width: 540,
+          height: 420,
+          child: ListView(
+            children: [
+              for (final row in rows)
+                ListTile(
+                  title: Text(
+                    '${row['title'] ?? row['customerName'] ?? 'Work order'}',
+                  ),
+                  subtitle: Text(
+                    '${row['workType'] ?? 'service'} · ${row['customerName'] ?? ''} · ${_voiceStatusLabel('${row['status'] ?? 'unassigned'}')} · ${row['serviceCallNumber'] ?? row['id']}',
+                  ),
+                  onTap: () => Navigator.pop(context, row),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<String?> _askOneVoiceText(String question) async {
+    final controller = TextEditingController();
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(question),
+          content: TextField(controller: controller, autofocus: true),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, controller.text),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  void _setVoiceResult(String message) {
+    if (!mounted) return;
+    setState(() {
+      _answer = message;
+      _resultKind = 'created';
+      _rows = [];
+    });
+    _speak(message);
+  }
+
+  String _blankLabel(String? value) =>
+      value == null || value.trim().isEmpty ? 'Not provided' : value.trim();
+  bool _yes(String? value) => {
+    'yes',
+    'yeah',
+    'yep',
+    'sure',
+    'correct',
+    'y',
+    'done',
+    'completed',
+    'work done',
+  }.contains(_normalize(value ?? ''));
+  String _followUpCommand(String command) {
+    final normalized = _normalize(command);
+    if (_lastVoiceCommand == null ||
+        !RegExp(r'^(what about|how about|and|now|same for|what if)\b')
+            .hasMatch(normalized))
+      return command;
+    final base = _lastVoiceCommand!.replaceAll(
+      RegExp(
+        r'\b(this|last|previous|past)\s+(month|week|year|7 days|30 days)\b',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+    return '$base $command';
   }
 
   Future<_VoiceEmployee?> _findEmployee(String command) async {
@@ -628,6 +1477,21 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
                                   _input.text = 'Show attendance for ',
                             ),
                             ActionChip(
+                              label: const Text('Service call'),
+                              onPressed: () =>
+                                  _input.text = 'Create a service call',
+                            ),
+                            ActionChip(
+                              label: const Text('Installation'),
+                              onPressed: () =>
+                                  _input.text = 'Create an installation report',
+                            ),
+                            ActionChip(
+                              label: const Text('Assign work'),
+                              onPressed: () =>
+                                  _input.text = 'Assign a pending work order',
+                            ),
+                            ActionChip(
                               label: const Text('Find machine'),
                               onPressed: () =>
                                   _input.text = 'Find machine serial ',
@@ -636,6 +1500,16 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
                               label: const Text('Add machine'),
                               onPressed: () =>
                                   _input.text = 'Add a new machine',
+                            ),
+                            ActionChip(
+                              label: const Text('Leave requests'),
+                              onPressed: () => _input.text =
+                                  'Show leave requests waiting for approval',
+                            ),
+                            ActionChip(
+                              label: const Text('Payroll'),
+                              onPressed: () =>
+                                  _input.text = 'Show payroll this month',
                             ),
                           ],
                         ),
@@ -1063,94 +1937,6 @@ class _MachineResultCardState extends State<_MachineResultCard> {
   }
 }
 
-class _MachineVoiceForm extends StatefulWidget {
-  const _MachineVoiceForm({required this.initial});
-  final Map<String, String> initial;
-  @override
-  State<_MachineVoiceForm> createState() => _MachineVoiceFormState();
-}
-
-class _MachineVoiceFormState extends State<_MachineVoiceForm> {
-  late final fields = <String, TextEditingController>{
-    'organizationName': TextEditingController(
-      text: widget.initial['organizationName'],
-    ),
-    'machineMake': TextEditingController(text: widget.initial['machineMake']),
-    'model': TextEditingController(text: widget.initial['model']),
-    'serialNumber': TextEditingController(text: widget.initial['serialNumber']),
-    'location': TextEditingController(text: widget.initial['location']),
-    'department': TextEditingController(text: widget.initial['department']),
-  };
-  final formKey = GlobalKey<FormState>();
-
-  @override
-  void dispose() {
-    for (final controller in fields.values) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Add machine details'),
-    content: SizedBox(
-      width: 540,
-      child: Form(
-        key: formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            children: [
-              for (final item in [
-                ('organizationName', 'Organization name', true),
-                ('machineMake', 'Machine make', true),
-                ('model', 'Machine model', false),
-                ('serialNumber', 'Serial number', false),
-                ('location', 'Location', false),
-                ('department', 'Department', false),
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: TextFormField(
-                    controller: fields[item.$1],
-                    decoration: InputDecoration(
-                      labelText: item.$2,
-                      border: const OutlineInputBorder(),
-                    ),
-                    validator: item.$3
-                        ? (value) => value == null || value.trim().isEmpty
-                              ? 'Required'
-                              : null
-                        : null,
-                  ),
-                ),
-              const Text(
-                'Serial numbers are unique. If this serial is already registered, the portal will update the existing machine or reject a conflicting record.',
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () {
-          if (!(formKey.currentState?.validate() ?? false)) return;
-          Navigator.pop(
-            context,
-            fields.map((key, value) => MapEntry(key, value.text.trim())),
-          );
-        },
-        child: const Text('Review'),
-      ),
-    ],
-  );
-}
-
 class _AttendancePeriod {
   const _AttendancePeriod(this.period, this.day);
   final String period;
@@ -1317,6 +2103,16 @@ class _PortalVoiceSection {
 }
 
 const _voiceSections = <_PortalVoiceSection>[
+  _PortalVoiceSection('attendanceChangeRequests', 'Attendance corrections', {
+    'regularization',
+    'regularize',
+    'regularization request',
+    'attendance correction',
+    'punch correction',
+    'approval',
+    'approvals',
+    'अनुमति',
+  }),
   _PortalVoiceSection('leaveRequests', 'Leave requests', {
     'leave',
     'leaves',
@@ -1394,10 +2190,59 @@ const _voiceSections = <_PortalVoiceSection>[
     'लोकेशन',
     'स्थान',
   }),
+  _PortalVoiceSection('locationAttemptEvents', 'Location monitoring attempts', {
+    'location failure',
+    'location inactivity',
+    'tracking alert',
+    'failed location',
+    'monitoring attempt',
+  }),
+  _PortalVoiceSection('counterReadings', 'Machine counter readings', {
+    'counter',
+    'meter',
+    'page count',
+    'black and white',
+    'colour counter',
+    'color counter',
+  }),
+  _PortalVoiceSection('customers', 'Organizations', {
+    'organization',
+    'organizations',
+    'customer',
+    'customers',
+    'company',
+    'companies',
+    'client',
+    'clients',
+  }),
+  _PortalVoiceSection('notifications', 'Portal notifications', {
+    'notification',
+    'notifications',
+    'alert',
+    'alerts',
+    'inbox',
+    'communication',
+    'communications',
+    'message',
+    'messages',
+  }),
+  _PortalVoiceSection('holidays', 'Holidays', {
+    'holiday',
+    'holidays',
+    'public holiday',
+    'calendar',
+  }),
+  _PortalVoiceSection('salesProducts', 'Products and catalogue', {
+    'catalog',
+    'catalogue',
+    'product',
+    'products',
+    'pricing',
+  }),
 ];
 
 const _helpAnswer =
-    'I can answer attendance, leave, payroll, service call, installation, work order, sales lead, tender, quotation, employee, location, and machine questions. I can add a machine after you review and confirm it.';
+    'Ask about any portal section, or say: add a machine; create a service call; create an installation report; assign a work order; update work status; show the complete service sheet; check attendance, leave, payroll, sales, machines, contacts, counters, locations, notifications, and approvals. I will ask for missing details one at a time and show the complete record before saving.';
 
 _PortalVoiceSection? _portalDataSection(String query) {
   for (final section in _voiceSections) {
@@ -2012,6 +2857,38 @@ bool _isMachineCreate(String query) =>
       r'\b(add|create|register|new)\b.*\b(machine|printer|copier)\b|\b(machine|printer|copier)\b.*\b(add|create|register)\b',
     ).hasMatch(query) ||
     query.contains('मशीन जोड़');
+bool _isWorkCreate(String query) =>
+    RegExp(
+      r'\b(add|create|new|start|open|raise|log|record)\b.*\b(service call|service request|work order|installation|installation report)\b|\b(service call|service request|work order|installation report)\b.*\b(add|create|new|raise|log)\b',
+    ).hasMatch(query) ||
+    query.contains('नई सर्विस') ||
+    query.contains('इंस्टॉलेशन रिपोर्ट बनाओ');
+bool _isWorkAssign(String query) => RegExp(
+  r'\b(assign|allocate|allot|give)\b.*\b(service|installation|work|call|engineer)\b|\b(assign|allocate|allot)\b.*\b(to|engineer)\b',
+).hasMatch(query);
+bool _isWorkUpdate(String query) => RegExp(
+  r'\b(mark|set|change|update|put|place|complete|finish|close)\b.*\b(work|call|installation|order|status|done|hold)\b|\b(work|service call|installation|order)\b.*\b(done|completed|on hold|in progress|status)\b',
+).hasMatch(query);
+bool _isVoiceSignatureField(String name) =>
+    name.toLowerCase().contains('signature') ||
+    name.toLowerCase().contains('seal');
+bool _isDashboardQuery(String query) => [
+  'dashboard',
+  'overview',
+  'team pulse',
+  'summary',
+  'what needs attention',
+  'आज क्या',
+].any(query.contains);
+String _voiceStatusLabel(String value) => switch (value) {
+  'unassigned' => 'Awaiting assignment',
+  'in_progress' => 'In progress',
+  'on_hold' => 'On hold',
+  'completed' => 'Completed',
+  'closed' => 'Closed',
+  'assigned' => 'Assigned',
+  _ => value,
+};
 bool _isMachineQuery(String query) => [
   'machine',
   'serial',
