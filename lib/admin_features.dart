@@ -257,10 +257,19 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                     administratorUid:
                         FirebaseAuth.instance.currentUser?.uid ?? '',
                   );
+                  final sales = AdminSalesSummary(
+                    onOpen: widget.onOpenSalesCenter,
+                  );
                   if (constraints.maxWidth < 1500) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [hero, const SizedBox(height: 10), marketing],
+                      children: [
+                        hero,
+                        const SizedBox(height: 10),
+                        marketing,
+                        const SizedBox(height: 8),
+                        sales,
+                      ],
                     );
                   }
                   return Row(
@@ -268,7 +277,16 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                     children: [
                       Expanded(flex: 2, child: hero),
                       const SizedBox(width: 14),
-                      Expanded(child: marketing),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            marketing,
+                            const SizedBox(height: 8),
+                            sales,
+                          ],
+                        ),
+                      ),
                     ],
                   );
                 },
@@ -352,8 +370,6 @@ class _AdminOverviewPageState extends State<AdminOverviewPage> {
                   ),
                 ],
               ],
-              const SizedBox(height: 14),
-              AdminSalesSummary(onOpen: widget.onOpenSalesCenter),
             ],
           ],
         ),
