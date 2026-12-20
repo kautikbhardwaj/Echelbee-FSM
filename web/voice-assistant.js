@@ -6,6 +6,7 @@
   let wakeMode = false;
   let wakeCallbacks;
   let wakeRestart;
+  let wakeStartId = 0;
   let selectedVoice = '';
   let speechRate = 1;
   let interruptionRecognizer;
@@ -115,21 +116,27 @@
   };
 
   const beginWakeWord = async (callbacks, persist) => {
+    const startId = ++wakeStartId;
     if (!Recognition || !navigator.mediaDevices?.getUserMedia) {
       callbacks.onError('Wake-word listening is unavailable in this browser. Use Chrome on the secure portal.');
       callbacks.onState(false);
       return;
     }
     if (persist) localStorage.setItem(wakePreferenceKey, 'on');
+    callbacks.onState(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (startId !== wakeStartId) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       stream.getTracks().forEach(track => track.stop());
       wakeCallbacks = callbacks;
       wakeCallbacks.language = callbacks.language || 'en-IN';
       wakeMode = true;
-      wakeCallbacks.onState(true);
       listenForWakeWord();
     } catch (_) {
+      if (startId !== wakeStartId) return;
       wakeMode = false;
       callbacks.onState(false);
       callbacks.onError('Microphone permission was not granted. Turn on the mic from the portal header to try again.');
@@ -232,10 +239,7 @@
       speechRate = Math.max(0.7, Math.min(1.35, Number(rate) || 1));
     },
     autoStartWakeWord(onWake, onError, onState, language) {
-      if (localStorage.getItem(wakePreferenceKey) === 'off') {
-        onState(false);
-        return;
-      }
+      // Default on every portal load; a manual off applies until this page is reopened.
       beginWakeWord({ onWake, onError, onState, language }, false);
     },
     enableWakeWord(onWake, onError, onState, language) {
@@ -245,11 +249,14 @@
       beginWakeWord({ onWake, onError, onState, language }, true);
     },
     disableWakeWord() {
+      wakeStartId++;
       localStorage.setItem(wakePreferenceKey, 'off');
       wakeMode = false;
       releaseWake();
+      wakeCallbacks?.onState(false);
     },
     pauseWakeWord() {
+      wakeStartId++;
       wakeMode = false;
       releaseWake();
     },

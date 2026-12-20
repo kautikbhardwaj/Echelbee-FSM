@@ -4,7 +4,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync('web/voice-assistant.js', 'utf8');
 
-async function createWakeHarness() {
+async function createWakeHarness(autoStart = false) {
   class MockRecognition {
     static latest;
     constructor() { MockRecognition.latest = this; }
@@ -23,13 +23,18 @@ async function createWakeHarness() {
   const context = {
     window,
     navigator,
-    localStorage: { getItem: () => null, setItem() {} },
+    localStorage: { getItem: () => 'off', setItem() {} },
     setTimeout,
     clearTimeout,
   };
   vm.runInNewContext(source, context);
   let wakes = 0;
-  window.echFsmVoice.enableWakeWord(() => wakes++, () => {}, () => {});
+  const onWake = () => wakes++;
+  if (autoStart) {
+    window.echFsmVoice.autoStartWakeWord(onWake, () => {}, () => {});
+  } else {
+    window.echFsmVoice.enableWakeWord(onWake, () => {}, () => {});
+  }
   await new Promise(resolve => setImmediate(resolve));
   return { recognition: MockRecognition.latest, get wakes() { return wakes; } };
 }
@@ -45,6 +50,12 @@ async function checkWake(results) {
   await checkWake([['Hey'], ['H L B']]);
   await checkWake([['Hello aitch el bee']]);
   await checkWake([['Hello HLB', 'Hello help']]);
+  const defaultHarness = await createWakeHarness(true);
+  defaultHarness.recognition.onresult({
+    results: [['Hello'], ['HLB']].map(alternatives =>
+      alternatives.map(transcript => ({ transcript }))),
+  });
+  assert.equal(defaultHarness.wakes, 1);
   process.stdout.write('Wake-word phrase checks passed.\n');
 })().catch(error => {
   process.stderr.write(`${error.stack || error}\n`);
