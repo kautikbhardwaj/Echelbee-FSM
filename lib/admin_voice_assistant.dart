@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'fsm_backend.dart';
 import 'field_report_templates.dart';
 import 'primary_data_store.dart';
+import 'voice_machine_search.dart';
 import 'voice_capture_stub.dart'
     if (dart.library.js_interop) 'voice_capture_web.dart'
     as voice;
@@ -369,8 +370,8 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
         if (!_containsNormalized(value, entry.value)) return false;
       }
       if (terms.isEmpty) return true;
-      final searchable = _normalize(_machineSearchableText(row));
-      return terms.every(searchable.contains);
+      final searchable = _machineSearchableText(row);
+      return terms.every((term) => machineVoiceTextMatches(searchable, term));
     }).toList();
     rows.sort((a, b) {
       final org = '${a['organizationName'] ?? a['customerName'] ?? ''}'
@@ -402,7 +403,7 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
           ? 'No machines matched${label.isEmpty ? '' : ' “$label”'}. Search by organization, serial number, make, model, location, department, contact, or any recorded machine detail.'
           : wantsCount
           ? 'There ${rows.length == 1 ? 'is' : 'are'} ${rows.length} matching machine${rows.length == 1 ? '' : 's'}${label.isEmpty ? '' : ' for $label'}${makeCounts.length > 1 ? '. By make: ${makeCounts.entries.map((entry) => '${entry.key} ${entry.value}').join(', ')}' : ''}.'
-          : 'Found ${rows.length} machine${rows.length == 1 ? '' : 's'}${label.isEmpty ? '' : ' for “$label”'}. Open a result to see its complete record, counters, and service history.';
+          : 'Found ${rows.length} machine${rows.length == 1 ? '' : 's'}${label.isEmpty ? '' : ' for “$label”'}. ${rows.take(3).map(_machineVoiceSummary).join(' ')}';
     });
     _speak(_answer);
   }
@@ -2292,6 +2293,13 @@ Set<String> _genericSearchTerms(String query, Set<String> sectionWords) {
     'and',
     'in',
     'at',
+    'under',
+    'belongs',
+    'belonging',
+    'registered',
+    'listed',
+    'associated',
+    'related',
     'from',
     'about',
     'me',
@@ -2669,6 +2677,13 @@ List<String> _machineSearchTerms(String command) {
     'and',
     'in',
     'at',
+    'under',
+    'belongs',
+    'belonging',
+    'registered',
+    'listed',
+    'associated',
+    'related',
     'from',
     'about',
     'me',
@@ -2697,13 +2712,24 @@ List<String> _machineSearchTerms(String command) {
 
 String _machineFieldValue(Map<String, dynamic> row, String field) {
   final keys = switch (field) {
-    'organization' => ['organizationName', 'customerName', 'customerId'],
-    'serialNumber' => ['serialNumber'],
+    'organization' => [
+      'organizationName',
+      'customerName',
+      'organization',
+      'companyName',
+      'accountName',
+      'siteName',
+      'branchName',
+      'customerId',
+    ],
+    'serialNumber' => ['serialNumber', 'machineSerialNumber', 'serial'],
     'machineMake' => ['machineMake', 'brand', 'manufacturer'],
-    'model' => ['model', 'machineName', 'machineType'],
+    'model' => ['model', 'machineModel', 'machineName', 'machineType'],
     'location' => [
       'location',
       'siteAddress',
+      'address',
+      'streetAddress',
       'branch',
       'city',
       'state',
@@ -2748,20 +2774,32 @@ String _machineSearchableText(Map<String, dynamic> row) => _normalize(
       .join(' '),
 );
 
-bool _containsNormalized(String source, String query) {
-  final normalizedSource = _normalize(source);
-  final normalizedQuery = _normalize(query);
-  if (normalizedQuery.isEmpty) return true;
-  if (normalizedQuery.replaceAll(' ', '').length >= 5 &&
-      normalizedQuery
-          .replaceAll(' ', '')
-          .runes
-          .every((rune) => rune >= 48 && rune <= 57)) {
-    return normalizedSource
-        .replaceAll(' ', '')
-        .contains(normalizedQuery.replaceAll(' ', ''));
+String _machineVoiceSummary(Map<String, dynamic> row) {
+  String first(List<String> keys, [String fallback = 'not recorded']) {
+    for (final key in keys) {
+      final value = _displayMachineValue(row[key]).trim();
+      if (value.isNotEmpty) return value;
+    }
+    return fallback;
   }
-  return normalizedSource.contains(normalizedQuery);
+
+  final organization = first([
+    'organizationName',
+    'customerName',
+    'companyName',
+  ]);
+  final make = first(['machineMake', 'brand', 'manufacturer']);
+  final model = first(['model', 'machineModel', 'machineName']);
+  final serial = first(['serialNumber', 'machineSerialNumber', 'serial']);
+  final location = first(['location', 'siteAddress', 'branch', 'city'], '');
+  final department = first(['department'], '');
+  return '$organization: $make $model, serial $serial'
+      '${location.isEmpty ? '' : ', location $location'}'
+      '${department.isEmpty ? '' : ', department $department'}.';
+}
+
+bool _containsNormalized(String source, String query) {
+  return machineVoiceTextMatches(source, query);
 }
 
 String _displayMachineValue(Object? value) {
@@ -2903,6 +2941,12 @@ bool _isMachineQuery(String query) => [
   'make',
   'model',
   'asset id',
+  'asset number',
+  'device',
+  'equipment',
+  'owned by',
+  'belongs to',
+  'registered under',
 ].any(query.contains);
 String _normalize(String value) => value
     .toLowerCase()
