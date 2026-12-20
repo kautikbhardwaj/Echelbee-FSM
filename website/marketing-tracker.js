@@ -125,6 +125,39 @@
     }
   };
 
+  // Count only accepted website enquiries. Read just the form category and the
+  // server's success flag; customer fields and message text never enter analytics.
+  const installLeadTracking = () => {
+    if (window.__ebLeadFetchTracking || typeof window.fetch !== 'function') return;
+    window.__ebLeadFetchTracking = true;
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async function (input, init) {
+      const response = await originalFetch(input, init);
+      try {
+        const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href);
+        const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        const body = init && init.body;
+        if (url.origin !== location.origin || !/\/send_email\.php$/i.test(url.pathname) || method !== 'POST' || !body) return response;
+        let formType = '';
+        if (body instanceof FormData) formType = String(body.get('form_type') || '').toLowerCase();
+        else if (body instanceof URLSearchParams) formType = String(body.get('form_type') || '').toLowerCase();
+        else return response;
+        response.clone().json().then(result => {
+          if (!analyticsAllowed() || !result || result.success !== true) return;
+          const eventType = formType === 'service_call' ? 'service_lead' : 'contact_lead';
+          post({ eventType });
+          if (typeof window.gtag === 'function') {
+            window.gtag('event', 'generate_lead', {
+              page_location: location.origin + pagePath(),
+              lead_type: eventType === 'service_lead' ? 'service_request' : 'contact'
+            });
+          }
+        }).catch(() => {});
+      } catch (_) { /* preserve the original form response */ }
+      return response;
+    };
+  };
+
   const attachAttribution = form => {
     const values = Object.assign({ eb_page: pagePath(), eb_referrer: cleanReferrer() }, attribution);
     Object.keys(values).forEach(key => {
@@ -157,6 +190,7 @@
     if (!analyticsAllowed()) { clearId(); report('consent-required'); return; }
     if (started) return;
     started = true;
+    installLeadTracking();
     visitorId = id();
     attribution = readAttribution();
     if (!listenersAttached) {
