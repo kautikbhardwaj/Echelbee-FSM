@@ -9,6 +9,7 @@ import 'fsm_backend.dart';
 import 'field_report_templates.dart';
 import 'primary_data_store.dart';
 import 'voice_machine_search.dart';
+import 'voice_learning_store.dart' as learning;
 import 'voice_capture_stub.dart'
     if (dart.library.js_interop) 'voice_capture_web.dart'
     as voice;
@@ -48,10 +49,13 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
   String _recordsTitle = '';
   Map<String, dynamic>? _taskDraft;
   String? _lastVoiceCommand;
+  Map<String, String> _learnedVoiceAliases = {};
+  int _learnedVoiceCount = 0;
 
   @override
   void initState() {
     super.initState();
+    unawaited(_loadVoiceLearning());
     _refreshSpeechVoices();
     if (widget.initialPrompt != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -69,6 +73,48 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
         if (mounted) _listen();
       });
     }
+  }
+
+  Future<void> _loadVoiceLearning() async {
+    final aliases = await learning.loadVoiceAliases();
+    final count = await learning.voiceLearningCount();
+    if (!mounted) return;
+    setState(() {
+      _learnedVoiceAliases = aliases;
+      _learnedVoiceCount = count;
+    });
+  }
+
+  String _applyLearnedVoiceAliases(String command) {
+    var result = command;
+    final aliases = _learnedVoiceAliases.entries.toList()
+      ..sort((a, b) => b.key.length.compareTo(a.key.length));
+    for (final alias in aliases) {
+      result = result.replaceAll(
+        RegExp('\\b${RegExp.escape(alias.key)}\\b', caseSensitive: false),
+        alias.value,
+      );
+    }
+    return result;
+  }
+
+  Future<void> _learnVocabularyFromText(String spoken, String canonical) async {
+    final knownWords = normalizeMachineVoiceText(canonical)
+        .split(' ')
+        .where((word) => word.length >= 4)
+        .toSet();
+    for (final spokenWord in _machineSearchTerms(spoken)
+        .expand((term) => term.split(' '))) {
+      if (spokenWord.length < 4 || knownWords.contains(spokenWord)) continue;
+      final matches = knownWords
+          .where((word) => machineVoiceTextMatches(word, spokenWord))
+          .toList(growable: false);
+      if (matches.length == 1) {
+        await learning.saveVoiceAlias(spokenWord, matches.single);
+        _learnedVoiceAliases[spokenWord] = matches.single;
+      }
+    }
+    _learnedVoiceCount = await learning.voiceLearningCount();
   }
 
   void _speak(String text, {VoidCallback? onComplete}) =>
@@ -148,8 +194,11 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
   }
 
   Future<void> _run([String? raw]) async {
-    final command = (raw ?? _input.text).trim();
+    final spokenCommand = (raw ?? _input.text).trim();
+    final command = _applyLearnedVoiceAliases(spokenCommand);
     if (command.isEmpty || _working) return;
+    unawaited(learning.rememberVoiceUtterance(spokenCommand));
+    unawaited(_loadVoiceLearning());
     FocusScope.of(context).unfocus();
     setState(() {
       _working = true;
@@ -219,6 +268,10 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
     if (employee == null) {
       return;
     }
+    await _learnVocabularyFromText(
+      command,
+      _machineSearchableText(employee.profile),
+    );
     final target = _attendancePeriod(normalized);
     final data = await callFsmBackend('attendanceMonth', {
       'userId': employee.id,
@@ -382,6 +435,9 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
               '${b['serialNumber'] ?? ''}',
             );
     });
+    if (rows.length == 1) {
+      await _learnVocabularyFromText(command, _machineSearchableText(rows.single));
+    }
     final label = filters.isNotEmpty
         ? filters.entries
               .map((e) => '${_machineFieldLabel(e.key)}: ${e.value}')
@@ -469,6 +525,12 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
       final dateB = _recordDate(b) ?? DateTime(1970);
       return dateB.compareTo(dateA);
     });
+    if (rows.length == 1) {
+      await _learnVocabularyFromText(
+        command,
+        _machineSearchableText(rows.single),
+      );
+    }
 
     final complete = rows
         .where((row) => _statusBucket(row) == 'completed')
@@ -1367,6 +1429,26 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
             ),
           ),
           const Divider(height: 1),
+          if (_learnedVoiceCount > 0)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.auto_awesome_outlined, size: 18),
+              title: Text(
+                'Learning your words and phrasing on this browser · $_learnedVoiceCount saved',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              trailing: TextButton(
+                onPressed: () async {
+                  await learning.clearVoiceLearning();
+                  if (!mounted) return;
+                  setState(() {
+                    _learnedVoiceAliases = {};
+                    _learnedVoiceCount = 0;
+                  });
+                },
+                child: const Text('Clear'),
+              ),
+            ),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.all(20),
