@@ -37,7 +37,7 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
   bool _listening = false;
   bool _working = false;
   String _voiceLanguage = 'en-IN';
-  double _speechRate = 1.05;
+  double _speechRate = 1.15;
   String _speechVoice = '';
   List<String> _speechVoices = const [];
   String? _error;
@@ -143,8 +143,20 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
       _speechVoices = voices;
       if (_speechVoice.isEmpty && voices.isNotEmpty) {
         _speechVoice = voices.firstWhere(
-          (item) => item.toLowerCase().contains('en-in'),
-          orElse: () => voices.first,
+          (item) =>
+              item.toLowerCase().contains('en-in') &&
+              RegExp(r'google|natural|neural|premium|female').hasMatch(
+                item.toLowerCase(),
+              ),
+          orElse: () => voices.firstWhere(
+            (item) => item.toLowerCase().contains('en-in'),
+            orElse: () => voices.firstWhere(
+              (item) => RegExp(r'google|natural|neural|premium').hasMatch(
+                item.toLowerCase(),
+              ),
+              orElse: () => voices.first,
+            ),
+          ),
         );
       }
     });
@@ -1608,8 +1620,8 @@ class _AdminVoiceAssistantDialogState extends State<AdminVoiceAssistantDialog> {
                     Expanded(
                       child: Slider(
                         min: .75,
-                        max: 1.3,
-                        divisions: 11,
+                        max: 1.4,
+                        divisions: 13,
                         value: _speechRate,
                         label: '${_speechRate.toStringAsFixed(2)}×',
                         onChanged: (value) {
@@ -2715,8 +2727,7 @@ Map<String, String> _machineFiltersFromPhrase(String command) {
       caseSensitive: false,
       unicode: true,
     ).firstMatch(command);
-    final value =
-        match?.group(1)?.trim().replaceAll(RegExp(r'[.?!,;]+$'), '') ?? '';
+    final value = cleanVoiceFilterValue(match?.group(1) ?? '');
     if (value.isNotEmpty) filters[entry.key] = value;
   }
   return filters;

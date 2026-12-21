@@ -13,6 +13,20 @@ String normalizeMachineVoiceText(String value) => value
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
 
+String cleanVoiceFilterValue(String value) {
+  var clean = normalizeMachineVoiceText(value);
+  clean = clean.replaceFirst(
+    RegExp(r'\b(?:in|from) (?:our |the )?database\b.*$'),
+    '',
+  );
+  clean = clean.replaceFirst(
+    RegExp(r'\b(?:in|from) (?:our |the )?(?:records|system)\b.*$'),
+    '',
+  );
+  clean = clean.replaceFirst(RegExp(r'\b(?:please|thanks|thank you)\b.*$'), '');
+  return clean.trim();
+}
+
 bool machineVoiceTextMatches(String source, String query) {
   final normalizedSource = normalizeMachineVoiceText(source);
   final normalizedQuery = normalizeMachineVoiceText(query);

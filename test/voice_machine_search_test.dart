@@ -25,6 +25,11 @@ void main() {
       expect(machineVoiceTextMatches('3289M320152', '3289 M 320152'), isTrue);
     });
 
+    test('removes trailing request context from machine filters', () {
+      expect(cleanVoiceFilterValue('Ricoh in our database'), 'ricoh');
+      expect(cleanVoiceFilterValue('Sharp from the records please'), 'sharp');
+    });
+
     test('does not treat unrelated organization names as a match', () {
       expect(
         machineVoiceTextMatches('Deepak Roofing Jaipur', 'Delhi Paper'),

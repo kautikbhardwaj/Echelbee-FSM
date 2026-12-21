@@ -219,7 +219,10 @@
       const spokenText = normalizeBrands(text);
       let interrupted = false;
       const utterance = new SpeechSynthesisUtterance(spokenText);
-      utterance.lang = /[\u0900-\u097F]/.test(text) ? 'hi-IN' : 'en-IN';
+      const selectedLanguage = selectedVoice.split(' · ').pop();
+      utterance.lang = /[\u0900-\u097F]/.test(text)
+        ? 'hi-IN'
+        : (/^(en|hi)(-|$)/i.test(selectedLanguage) ? selectedLanguage : 'en-IN');
       utterance.rate = speechRate;
       const voices = window.speechSynthesis.getVoices();
       const selected = voices.find(voice => `${voice.name} · ${voice.lang}` === selectedVoice);
@@ -276,7 +279,7 @@
     },
     setSpeechSettings(name, rate) {
       selectedVoice = name || '';
-      speechRate = Math.max(0.7, Math.min(1.35, Number(rate) || 1));
+      speechRate = Math.max(0.7, Math.min(1.4, Number(rate) || 1));
     },
     autoStartWakeWord(onWake, onError, onState, language) {
       // Default on every portal load; a manual off applies until this page is reopened.
